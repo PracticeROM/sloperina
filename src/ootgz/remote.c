@@ -120,6 +120,25 @@ static bool same(const char *a, const char *b)
   return !*a && !*b;
 }
 
+/* "0x1f", "1f": a hex number that fits 64 bits */
+static bool parse_hex_u64(const char *s, uint64_t *out)
+{
+  if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
+    s += 2;
+  if (!*s)
+    return false;
+  uint64_t v = 0;
+  for (; *s; s++) {
+    int d = *s >= '0' && *s <= '9' ? *s - '0' : *s >= 'a' && *s <= 'f' ? *s - 'a' + 10
+          : *s >= 'A' && *s <= 'F' ? *s - 'A' + 10 : -1;
+    if (d < 0 || v >> 60)
+      return false;
+    v = v * 16 + (uint64_t)d;
+  }
+  *out = v;
+  return true;
+}
+
 /* "12", "-3", "0x1f" */
 static bool parse_int(const char *s, int32_t *out)
 {
@@ -1021,14 +1040,9 @@ static void run_peek(char *args)
   char *word = take_word(&args);
   uint64_t addr = 0;
   int32_t size = 64;
-  for (const char *c = word[0] == '0' && (word[1] == 'x' || word[1] == 'X') ? word + 2 : word; *c; c++) {
-    int d = *c >= '0' && *c <= '9' ? *c - '0' : *c >= 'a' && *c <= 'f' ? *c - 'a' + 10
-          : *c >= 'A' && *c <= 'F' ? *c - 'A' + 10 : -1;
-    if (d < 0) {
-      result(false, "peek: a hex address, then how many bytes (up to 256)");
-      return;
-    }
-    addr = addr * 16 + (uint64_t)d;
+  if (!parse_hex_u64(word, &addr)) {
+    result(false, "peek: a hex address, then how many bytes (up to 256)");
+    return;
   }
   char *count = take_word(&args);
   if (*count && (!parse_int(count, &size) || size < 8 || size > 256)) {
@@ -1051,6 +1065,146 @@ static void run_peek(char *args)
     out_line(text);
   }
   result(true, "peek %#llx %d", (unsigned long long)addr, (int)size);
+}
+
+/* A poke value of `size` bytes: 0x hex (the bits as written) or decimal (a negative one as two's complement) */
+static bool parse_poke_int(const char *s, int size, uint64_t *out)
+{
+  uint64_t bits = size == 8 ? UINT64_MAX : (1ull << (size * 8)) - 1, v = 0;
+  if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+    if (!parse_hex_u64(s, &v) || v > bits)
+      return false;
+    *out = v;
+    return true;
+  }
+  bool negative = *s == '-';
+  if (negative || *s == '+')
+    s++;
+  if (!*s)
+    return false;
+  for (; *s; s++) {
+    if (*s < '0' || *s > '9' || v > (UINT64_MAX - (uint64_t)(*s - '0')) / 10)
+      return false;
+    v = v * 10 + (uint64_t)(*s - '0');
+  }
+  if (negative ? v > bits / 2 + 1 : v > bits)
+    return false;
+  *out = (negative ? 0 - v : v) & bits;
+  return true;
+}
+
+/* A poke float: the digits as one integer divided once by a power of ten, which rounds correctly (both are exact
+ * doubles) for up to 15 digits; parse_decimal's digit-by-digit sum can be a bit off in the last place, which f64
+ * shows. Longer numbers fall back to it */
+static bool parse_poke_float(const char *s, double *out)
+{
+  static const double tens[16] = { 1e0, 1e1, 1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
+                                   1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15 };
+  const char *c = *s == '-' || *s == '+' ? s + 1 : s;
+  uint64_t m = 0;
+  int digits = 0, decimals = 0;
+  bool point = false;
+  for (; (*c >= '0' && *c <= '9') || (*c == '.' && !point); c++) {
+    if (*c == '.') {
+      point = true;
+      continue;
+    }
+    if (++digits > 15)
+      return parse_decimal(s, out);
+    decimals += point;
+    m = m * 10 + (uint64_t)(*c - '0');
+  }
+  if (*c || !digits)
+    return false;
+  double d = (double)m / tens[decimals];
+  *out = *s == '-' ? -d : d;
+  return true;
+}
+
+/* "poke <hex address> <u8|u16|u32|u64|f32|f64> <value>...": writes up to 16 values one after another from that address,
+ * aligned to the type, where the memory is writable; nothing is written if the line has an error. A line for each
+ * value says what was there and what is now. For setting a value the game keeps, such as its random generator's
+ * state */
+static void run_poke(char *args)
+{
+  static const char usage[] = "poke: a hex address, a type (u8 u16 u32 u64 f32 f64), then 1 to 16 values";
+  uint64_t addr = 0, values[16];
+  int n = 0;
+  if (!parse_hex_u64(take_word(&args), &addr)) {
+    result(false, "%s", usage);
+    return;
+  }
+  char *type = take_word(&args);
+  bool is_f32 = same(type, "f32"), is_f64 = same(type, "f64");
+  int size = same(type, "u8") ? 1 : same(type, "u16") ? 2 : same(type, "u32") || is_f32 ? 4
+           : same(type, "u64") || is_f64 ? 8 : 0;
+  if (!size) {
+    result(false, "%s", usage);
+    return;
+  }
+  for (char *w = take_word(&args); *w; w = take_word(&args)) {
+    if (n == 16) {
+      result(false, "%s", usage);
+      return;
+    }
+    if (is_f32 || is_f64) {
+      double d;
+      if (!parse_poke_float(w, &d)) {
+        result(false, "poke: %s isn't a number", w);
+        return;
+      }
+      if (is_f64)
+        memcpy(&values[n++], &d, 8);
+      else {
+        float f = (float)d;
+        uint32_t u;
+        memcpy(&u, &f, 4);
+        values[n++] = u;
+      }
+    } else if (!parse_poke_int(w, size, &values[n++])) {
+      result(false, "poke: %s doesn't fit in %s", w, type);
+      return;
+    }
+  }
+  if (!n) {
+    result(false, "%s", usage);
+    return;
+  }
+  if (addr % (uint64_t)size) {
+    result(false, "poke: %#llx isn't aligned to %s", (unsigned long long)addr, type);
+    return;
+  }
+  if (!addr || !sys_mapped((uintptr_t)addr, (size_t)n * (size_t)size, SYS_PERM_R | SYS_PERM_W)) {
+    result(false, "poke: %#llx isn't writable", (unsigned long long)addr);
+    return;
+  }
+  char text[160];
+  for (int i = 0; i < n; i++) {
+    uintptr_t at = (uintptr_t)addr + (uintptr_t)(i * size);
+    uint64_t was, now;
+    switch (size) {
+    case 1: was = *(volatile uint8_t *)at; *(volatile uint8_t *)at = (uint8_t)values[i]; now = *(volatile uint8_t *)at; break;
+    case 2: was = *(volatile uint16_t *)at; *(volatile uint16_t *)at = (uint16_t)values[i]; now = *(volatile uint16_t *)at; break;
+    case 4: was = *(volatile uint32_t *)at; *(volatile uint32_t *)at = (uint32_t)values[i]; now = *(volatile uint32_t *)at; break;
+    default: was = *(volatile uint64_t *)at; *(volatile uint64_t *)at = values[i]; now = *(volatile uint64_t *)at; break;
+    }
+    if (is_f64) {
+      double dw, dn;
+      memcpy(&dw, &was, 8);
+      memcpy(&dn, &now, 8);
+      snprintf(text, sizeof(text), "%d | %#llx was %.17g now %.17g", line_no, (unsigned long long)at, dw, dn);
+    } else if (is_f32) {
+      uint32_t w32 = (uint32_t)was, n32 = (uint32_t)now;
+      float fw, fn;
+      memcpy(&fw, &w32, 4);
+      memcpy(&fn, &n32, 4);
+      snprintf(text, sizeof(text), "%d | %#llx was %.9g now %.9g", line_no, (unsigned long long)at, (double)fw, (double)fn);
+    } else
+      snprintf(text, sizeof(text), "%d | %#llx was %#llx now %#llx", line_no, (unsigned long long)at,
+               (unsigned long long)was, (unsigned long long)now);
+    out_line(text);
+  }
+  result(true, "poke %#llx %s %d", (unsigned long long)addr, type, n);
 }
 
 /* "doortimer <name>": the door close watch put on the first door of that name (as its actor option does, without
@@ -1965,6 +2119,8 @@ static void run_line(char *line, bool held)
     result(ok, "physdump: %d records, %lld bytes", records, (long long)bytes);
   } else if (same(verb, "peek")) {
     run_peek(args);
+  } else if (same(verb, "poke")) {
+    run_poke(args);
   } else if (same(verb, "doortimer")) {
     run_door_timer(args);
   } else if (same(verb, "aidump")) {

@@ -70,7 +70,8 @@ bool sys_read32(uintptr_t addr, uint32_t *out)
   memcpy(out, (const void *)addr, 4);
   return true;
 }
-bool sys_mapped(uintptr_t addr, size_t size, uint32_t perm) { return true; }
+static bool test_read_only; /* all memory is mapped; with this, none of it writable */
+bool sys_mapped(uintptr_t addr, size_t size, uint32_t perm) { return !(test_read_only && (perm & SYS_PERM_W)); }
 bool link_facing(double *fx, double *fz)
 {
   *fx = facing_x, *fz = facing_z;
@@ -571,6 +572,106 @@ int main(void)
     out_has(" t y=2.000 vy=- hs=- x=1.500 z=-3.000 hand=-1 zr=-1 paused=0 lock=-1 ground=-1 act=-1 wpn=-1\n");
   }
   z64hd_game = &build_1_1_1;
+  /* poke: typed values written in order, aligned, at most 16, only where writable; nothing written on an error */
+  static _Alignas(8) uint8_t poked[160];
+  uint32_t u32;
+  uint16_t u16;
+  uint64_t u64;
+  float f32;
+  char poke_script[768];
+  unsigned long long at = (unsigned long long)(uintptr_t)poked;
+  snprintf(poke_script, sizeof(poke_script),
+           "poke %#llx u32 0xdeadbeef 12\npoke %#llx u32 1\npoke %llx u32 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17\n"
+           "poke %#llx u32\npoke %#llx u32 0x100000000\npoke %#llx u32 5 zz\npoke 0 u32 1\npoke\npoke 0x u32 1\n"
+           "poke 10000000000000000 u32 1\npoke %#llx u32 0x\npoke %#llx i32 1\npoke %#llx u8 256\npoke %#llx u8 -129\n"
+           "poke %#llx f32 x\npoke %#llx u64 18446744073709551616\n",
+           at, at + 2, at, at, at, at, at, at, at, at, at, at);
+  run_script(poke_script);
+  out_has(" 1 ok poke 0x");
+  out_has(" was 0 now 0xdeadbeef\n");
+  out_has(" was 0 now 0xc\n");
+  memcpy(&u32, poked, 4);
+  assert(u32 == 0xdeadbeefu);
+  memcpy(&u32, poked + 4, 4);
+  assert(u32 == 12);
+  out_has(" 2 err poke: 0x");
+  out_has(" isn't aligned to u32\n");
+  out_has(" 3 err poke: a hex address, a type (u8 u16 u32 u64 f32 f64), then 1 to 16 values\n");
+  out_has(" 4 err poke: a hex address, a type");
+  out_has(" 5 err poke: 0x100000000 doesn't fit in u32\n");
+  out_has(" 6 err poke: zz doesn't fit in u32\n");
+  out_has(" 7 err poke: 0 isn't writable\n");
+  out_has(" 8 err poke: a hex address, a type");
+  out_has(" 9 err poke: a hex address, a type");
+  out_has(" 10 err poke: a hex address, a type");
+  out_has(" 11 err poke: 0x doesn't fit in u32\n");
+  out_has(" 12 err poke: a hex address, a type");
+  out_has(" 13 err poke: 256 doesn't fit in u8\n");
+  out_has(" 14 err poke: -129 doesn't fit in u8\n");
+  out_has(" 15 err poke: x isn't a number\n");
+  out_has(" 16 err poke: 18446744073709551616 doesn't fit in u64\n");
+  for (int i = 8; i < (int)sizeof(poked); i++)
+    assert(poked[i] == 0);
+  snprintf(poke_script, sizeof(poke_script),
+           "poke %#llx u8 -1 0x7f -128\npoke %#llx u16 -2 65535\npoke %#llx u64 0x1122334455667788 18446744073709551615\n"
+           "poke %#llx f32 1.5 -2\npoke %#llx u32 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 0xffffffff\n"
+           "poke %#llx f64 0.1 -2.5\npoke %#llx f64 1\npoke %#llx f64 y\npoke %#llx f64 0.3 -.25 123456.789 1234567890123456\n",
+           at + 8, at + 12, at + 16, at + 32, at + 40, at + 104, at + 108, at + 120, at + 120);
+  run_script(poke_script);
+  assert(poked[8] == 0xff && poked[9] == 0x7f && poked[10] == 0x80 && poked[11] == 0);
+  out_has(" was 0 now 0xff\n");
+  memcpy(&u16, poked + 12, 2);
+  assert(u16 == 0xfffe);
+  memcpy(&u16, poked + 14, 2);
+  assert(u16 == 0xffff);
+  memcpy(&u64, poked + 16, 8);
+  assert(u64 == 0x1122334455667788ull);
+  memcpy(&u64, poked + 24, 8);
+  assert(u64 == UINT64_MAX);
+  memcpy(&f32, poked + 32, 4);
+  assert(f32 == 1.5f);
+  memcpy(&f32, poked + 36, 4);
+  assert(f32 == -2.0f);
+  out_has(" was 0 now 1.5\n");
+  out_has(" was 0 now -2\n");
+  out_has(" ok poke 0x");
+  out_has(" f32 2\n");
+  out_has(" u32 16\n");
+  memcpy(&u32, poked + 40 + 60, 4);
+  assert(u32 == 0xffffffffu);
+  double f64;
+  memcpy(&f64, poked + 104, 8);
+  assert(f64 == 0.1);
+  memcpy(&f64, poked + 112, 8);
+  assert(f64 == -2.5);
+  out_has(" was 0 now 0.10000000000000001\n");
+  out_has(" was 0 now -2.5\n");
+  out_has(" ok poke 0x");
+  out_has(" f64 2\n");
+  out_has(" 7 err poke: 0x");
+  out_has(" isn't aligned to f64\n");
+  out_has(" 8 err poke: y isn't a number\n");
+  memcpy(&f64, poked + 120, 8);
+  assert(f64 == 0.3);
+  memcpy(&f64, poked + 128, 8);
+  assert(f64 == -0.25);
+  memcpy(&f64, poked + 136, 8);
+  assert(f64 == 123456.789);
+  memcpy(&f64, poked + 144, 8);
+  assert(f64 == 1234567890123456.0);
+  for (int i = 152; i < (int)sizeof(poked); i++)
+    assert(poked[i] == 0);
+  snprintf(poke_script, sizeof(poke_script), "poke %#llx u32 5\n", at);
+  run_script(poke_script);
+  out_has(" was 0xdeadbeef now 0x5\n");
+  test_read_only = true;
+  snprintf(poke_script, sizeof(poke_script), "poke %#llx u32 7\npeek %#llx 8\n", at, at);
+  run_script(poke_script);
+  test_read_only = false;
+  out_has(" isn't writable\n");
+  out_has(" 2 ok peek 0x");
+  memcpy(&u32, poked, 4);
+  assert(u32 == 5);
   run_script("actors\nactors 3\nactors far\n");
   out_has(" 1 | 2.50 Npc_Kokiri 1.50 2.00 -0.50 0x2140a0\n");
   out_has(" 1 | 4.25 Obj_Sign 5.75 2.00 -3.00 0x2140b0\n");
