@@ -2776,3 +2776,20 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   `actor Npc_Hylia_Zelda_Child` does the same in front of Zelda. The boot event fields
   (`Sequence_ReservedBootEventName`, `EventStarterName`) start an event only through a map load with a real
   `StartPos` starter, so they can't do this.
+
+### 9.50 The awakened Master Sword's glow (1.1.1, checked in game 30th November 2026; 1.0.0's formula the same, not run)
+- **When it shows:** Link's Master Sword glows, with sparkles, as in the last fight with Ganon, when Link is made while
+  the BoolExp `MasterSwordShine` (0xF104E9E1) holds. Setting its inputs changes nothing until Link is made again
+  (a map reload or a map change); the event command `OneShotPlayerEquipmentMasterSwordShine` (and `...NotShine`)
+  in Link's event AI switches it during the Ganon fight. It's a look only: the sword does the same damage.
+- **The formula** is the BoolExp entry's `Values` in `GameData/GameDataList.Product.110.byml` (the same in `.100`),
+  a stack program: `[10, 0x32C58695] [0, 0x06FD4977] [4]`. Opcodes, from other formulas: 0 pushes a Bool field, 10 pushes another
+  BoolExp, 12 then 2 is "this quest's step is at or past", 3 AND, 4 OR, 5 NOT. 0x32C58695 is
+  `[12, 0x746F47C0] [2, 0xA594ED54]`: `Step_Defeat_Ganon` at `Step08` or later (its choices: NotReady?, Ready,
+  Step01 to Step09, Completed?). So: `Step_Defeat_Ganon >= Step08 || DreamWorld_CreateWarp`.
+- **`DreamWorld_CreateWarp`** (0x06FD4977, Bool, reset bits 9, not saved) is the cheap input: no quest changes. Its
+  readers in the game files: every boss room's `Logic/*Stage_*.logic.root.ainb`, and the `SageOfForest`,
+  `SageOfSpirit`, `SageOfWater` and `Defeat_Ganon` event flows. Set by hand it lasted through four map changes
+  (warps and map reloads), so reset bit 0 isn't "cleared on an area change" for it.
+- Checked: adult Link with the Master Sword equipped (through the game's own equipment screen) in Kakariko and its
+  shooting gallery: the Bool set, the map reloaded, the sword glows; the Bool cleared and the map reloaded, it doesn't.

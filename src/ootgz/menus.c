@@ -1385,6 +1385,29 @@ static void build_ammo(void)
   menu_add_return(&m_ammo);
 }
 
+/* The awakened Master Sword, as in the last fight with Ganon. The game makes Link's sword shine when he is made while
+ * its MasterSwordShine formula holds: Step_Defeat_Ganon at Step08 or later, or the Bool DreamWorld_CreateWarp (FINDINGS
+ * 9.50). This sets that Bool, which changes no quest, and reloads the map so Link is made again. The Bool isn't saved
+ * but lasts through map changes; the boss rooms and some sage and Ganon events read it too. */
+#define HASH_DREAMWORLD_CREATE_WARP 0x06FD4977u
+
+static bool get_awakened_sword(menu_item_t *it)
+{
+  (void)it;
+  bool on;
+  return gd_get_bool(HASH_DREAMWORLD_CREATE_WARP, &on) && on;
+}
+
+static void set_awakened_sword(menu_item_t *it, bool on)
+{
+  if (on == get_awakened_sword(it))
+    return; /* d-left/right or a remote set to the value it has: no reload */
+  if (!gd_set_bool(HASH_DREAMWORLD_CREATE_WARP, on))
+    return;
+  age_reload_map(); /* the shine is chosen when Link is made */
+  menu_close();     /* so the reload can be watched */
+}
+
 static void build_equipment(void)
 {
   mask_names[0] = amiibo_mask_names[0] = "none";
@@ -1392,10 +1415,14 @@ static void build_equipment(void)
     mask_names[i + 1] = data_masks[i].label;
   for (int i = 0; i < data_n_amiibo_masks && i < MAX_CHOICES - 1; i++)
     amiibo_mask_names[i + 1] = data_amiibo_masks[i].label;
-  menu_init(&m_equipment, "equipment items", 22);
+  menu_init(&m_equipment, "equipment items", 23);
   menu_add_heading(&m_equipment, "swords");
   add_item(&m_equipment, "kokiri sword", "kokiri sword");
   add_item(&m_equipment, "master sword", "master sword");
+  menu_item_t *awakened = menu_add_check(&m_equipment, "awakened master sword", get_awakened_sword,
+                                         set_awakened_sword, 0);
+  if (awakened)
+    awakened->hint = "the glow of the last fight with ganon (adult link); reloads the map";
   big_swords[0] = find_item("giant's knife");
   big_swords[1] = find_item("broken giant's knife");
   big_swords[2] = find_item("biggoron's sword");
