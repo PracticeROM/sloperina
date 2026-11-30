@@ -2872,3 +2872,407 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
     (e.g. a Kakariko Cucco on the surface ~71 m from the underground grotto), so their physics-to-actor sync never runs
     if `A_POS` isn't also updated immediately. Writing `A_POS`/`A_ROT` alongside `forceSetPosAndRot` lets LOD wake the
     actor (`state 5 -> 4`) within ~2 frames so `L_ACTORS` and `L_HELD` work cleanly in grottos too.
+
+### 9.51 Cucco teleport: the hold's pull, Havok substeps, bounces and skipped collision (1.1.1; measured live over the GDB stub, 29th–30th November 2026; 1.0.0 not checked)
+Picking a Cucco up on its first drowning frame (§9.48) and carrying it until the drown ends makes the drown module
+teleport it to its return point while Link still holds it. Link is then dragged after it for a few frames, at hundreds of
+units/s, through and around Kakariko's collision. Everything below was measured frame by frame with
+`dumps/scripts/cuccotp.py` (local tools, see the end) while the user frame-advanced. Compass: **north is −z, east is +x**.
+
+- **The return point** is the Cucco's frozen `WarpPos` (actor blackboard Vec3f, §9.47; picking it up on the drown's first
+  frame freezes it, §9.48). The teleport (`forceSetPosAndRot` `main+0x4C6630`, called from `main+0x4c8368`, the only
+  `forceSetPosAndRot` on the Cucco in the whole drag; never one on Link) keeps WarpPos's x and z exactly but **raises y**:
+  +11.0 to +11.1 under open sky (four surface points), less under a **static map** ceiling: +4.8, +6.5 and +8.6 at
+  different grotto spots, +4.4 at a roofed spot (1.49, 101.64, 67.16) (twice), +3.5 at (−45.91, 96.85, 36.74). Under an
+  **actor** ceiling it is not capped: the windmill's west doorway (−7.31, 104.62, 44.28), under the windmill house
+  actor, gave the full +11.0. So it seems to lift the drop point about 10 m plus the 1 m raise of §9.47, stopping at
+  static collision only (inferred from these cases, not read in code). The pull aims at this raised point, not at
+  WarpPos: under open sky or an actor roof it aims about 11 m up.
+- **The pull comes from the physics solver, through the hold.** `LiftableConstraint` (string `main+0x3CC1813`, used once,
+  in the lifter setup `main+0x2E48B60`, which stores the result at `lifter+0x1A8`, the hold handle of §9.48). Link's
+  character velocity callback (the `blr` at `main+0x180E7BC`, through `main+0x18D2BC0` to the virtual `main+0x18D2C40`,
+  the "collision store" `lock.c` patches) passes the velocity through unchanged: it is already huge going in.
+  - **Aim:** in open air, exactly at the raised return point (to about 0.3°), at **5 to 7 × the distance per second**
+    (409 units/s from 65 m, 162 from 26 m). Further away means a stronger pull: a bounce that leaves Link further away
+    gives a stronger next frame, it does not waste strength.
+  - **The pull is a fraction of the gap per step, not a speed (30th November, all 34 logged runs):** speed × dt ÷ distance
+    to the target is **0.59** (0.55–0.65) on every frame that starts touching nothing, while dt itself ranged from
+    0.0525 to 0.100 s; the low values (0.1–0.4) are the last frame before a release (the wind-down below). So each step
+    asks to close **about 59% of the remaining distance**, and the "5 to 7 × the distance per second" above is just that
+    at frame-advance's dt of about 0.1. In open air the path in metres is therefore the same at any dt (frame advance or
+    real time); only the speeds scale. A constraint that corrects a fraction of its position error each step would do
+    this (inferred, not read in code). **Exception:** unrestricted (dt 0.026–0.029 s) the teleport frame asked for
+    **81–92%**; later frames went back to 54–65%. Why the first frame differs is open (maybe a different or lagging dt).
+  - **dt is not fixed:** about 0.098–0.100 s under frame advance; in the self-running watcher's first run it was 0.0525 s
+    on the teleport frame and rose 0.0584, 0.0636, 0.0682, 0.0721, each time closing about 13% of the remaining distance
+    to 0.1: a smoothed frame time capped near 0.1 s (inferred). The older frame-advance sessions fit the same rule
+    (0.0868 → 0.0884 → 0.0899, the same 13% step). **Every run before 30th November 17:00 was frame-advanced** (the
+    user confirmed). The teleport frames that started lower (0.061, 0.065, 0.070, 0.087) are runs where frame advance
+    began only a few frames before the teleport. Run 1 was frame-advanced but started at 0.0525, which fits frame
+    advance having begun about 2–3 frames before the teleport, from a real-time value. Run 2 was **unrestricted** (only
+    slowed by the watcher's stops): dt 0.0245 on the teleport frame, 0.0284 on the next. That is the nearest to real play
+    measured so far; real play is probably shorter still (1/30 = 0.033 or 1/60 = 0.017 s; the game's frame rate isn't
+    known here). **So frame-advance runs (dt about 0.1) don't reproduce real-time play:** at 0.0245 s the teleport
+    frame closed 76% of the gap instead of 59%. Results gathered under frame advance need re-checking unrestricted.
+  - **The hold's length may be closer to a time than a frame count** (a weak lead): frame advance gave 3–5 frames of
+    about 0.1 s, unrestricted runs 5–7 shorter frames, totals 0.26–0.33 s where known. Not constant enough to call.
+  - **No momentum:** each frame's pull is aimed afresh from Link's position; the velocity he ended the last frame with is
+    not carried in. Of 77 logged pull frames, those starting with nothing touching Link point at the raised target to
+    within 0.2°–5° at 5.5–6.5 × the distance (per second); the ones off by 20°–65° all started touching something (the
+    floor while standing, or a wall), whose normal parts the solver removed (the slide rule below). An earlier note
+    here claiming the leftover velocity carried over (one frame 48° off) was wrong.
+  - **Length:** 3, 4 or 5 frames, then the hold releases (`lifter+0x2B0` → 0, the Cucco's liftable `+0x2C` 0x3 → 0x7,
+    `lifter+0x264` = 4, probably the drop reason; drop data written at `lifter+0x258..0x2A8`). Not a fixed count: what
+    ends it is open. **Link's velocity is zeroed at the release** (he drops from where he is). The Cucco usually carries on
+    to its return point, once it was left in place beside Link.
+- **The physics record** (`cct_motion_record()`, cct.c: `hknpMotion + 0x10`): position as doubles at `motion+0x10`. The
+  integrator (function `main+0x18DE120`) does `pos += v × dt` at `0x18DF5C4..0x18DF5F0` with the linear velocity at
+  `motion+0x40`; Link's controller step writes the record at `main+0x180E8F4`, the post-step at `main+0x18E1AB0`. The record's
+  `+0x24` / `+0x3C` "requested / after collision velocity" of §5.10 are packed lanes of 4-wide vectors: good signals, not a
+  clean velocity pair.
+- **Substeps (continuous collision):** each physics step is 0.098 s. It is split at every contact: within a substep Link
+  moves in a straight line, exactly `v × dt` (checked to cos 1.000 on every substep of 15 frames), then the velocity is
+  changed and the rest of the step continues. Seen: 0.0018 s + 0.0875 s + 0.0084 s. **At most 5 substeps (4 contacts)
+  a frame**: of 72 logged frames, 19 had 1 substep, 14 had 2, 18 had 3, 8 had 4 and 13 had exactly 5, never more: a
+  cap. **The 5th substep doesn't let the rest of the step through: a frame that needs a 5th substep stops early.**
+  Every 4-substep frame with all its substeps' times known (12) used the whole step (0.091–0.100 s). Of the 10 such
+  5-substep frames, 7 used only **0.014–0.076 s** of about 0.1: the frame ended after the 5th substep and the time left
+  over was dropped (Link didn't move for it). The 3 that used the full step had a long 5th substep (5.5–8.1 m) in open air.
+  So the 4-contact cap ends the frame's motion; it doesn't carry Link on through walls unchecked (30th November,
+  `cuccorun.py` over every logged run).
+- **What a contact does:**
+  - **Reached mid-step:** the velocity's part along the surface normal is **reversed at 20%** (−0.18 to −0.22 on about 40
+    clean contacts), the part along the surface is kept. So speed kept after turning by φ ≈ √(cos²φ + 0.04 sin²φ): 97% at
+    15°, 87% at 30°, 72% at 45°, 52% at 60°, 20% head-on; the direction comes out a little less turned than the wall
+    (45° wall → about 34°). A wall's tilt can boost a part (a north-facing wall leaning west added west speed).
+  - **Some contacts absorb** (ratio about 0): slopes, undersides of overhangs, faces Link is already pressed against.
+  - **Already touching at the frame's start** (inside the start box, below): the solver removes the pull's part into the
+    surface before integrating: a **slide** along it (17.75 m due west along a wall + floor). Facing back at the pull it
+    **cancels** it (53 units/s instead of 400+ against a stone wall and a post).
+  - **Upward-facing slopes** (normal y 0.5 to 0.9) turn a downward pull into an **upward launch** (5 to 19 m up); an
+    upward kick off flat ground can exceed the speed that went in (−106 down → +223 up). **Downward-facing** surfaces
+    (overhangs, a wall's tilted top) do the reverse: an upward pull becomes a downward one.
+  - **Edges and corners give blended normals:** hitting where a stone wall's south face (0.16, −0.12, 0.98), an east
+    face (1, −0.02, 0.05) and the ground meet gave a contact normal (0.73, 0.44, 0.52), and nearby (0.81, −0.12, 0.58):
+    a corner acts like a diagonal surface and can turn a north-west pull east and up (or east and down) in one bounce.
+    The video's solved frame-1 normal (0.83, 0.39, 0.39, below) is of this kind, so an edge may explain it as well as the
+    wooden post.
+  - **A launch ramp:** a small wooden object north of the windmill, about (−7.0, 99.8, 35.5), with a side facing
+    south-east and up (0.53, 0.48, 0.70), threw Link 9 m straight up on the teleport frame, giving a high, clear start.
+  - **4 contacts, then a long 5th substep (seen once):** four quick contacts along the windmill's south base kept about
+    290 units/s westward, then the 5th substep ran 3.4 m (0.015 s); it crossed no static surface, so it says nothing yet
+    about whether collision is still checked.
+  - **The pull winds down before the release:** on the last frame before most releases the pull is far below 6 × the
+    distance (2 units/s at 17 m; gains of 0.8–1.2), so the hold seems to fade rather than stop.
+  - **Standing on the floor at the teleport** puts it in the start box and gives the pull an **upward** part (+57 to
+    +110 units/s instead of the aimed downward part); **airborne, 0.3 m or more up** (mid-jump), the pull is the clean aim
+    at the return point (−103 to −106 down).
+  - **Two vertical walls** (a corner, a V notch) kill the horizontal speed in a few bounces and never touch the vertical
+    part: the pull becomes a straight drop.
+- **Link's collision box** (the `hknpBody` from the cct.c chain, `body_block + (idx % 42) × 0xC0`): `+0x30` position
+  (feet), `+0x3C` 0.1 (margin; 0 during substeps), AABB at `+0x60..0x74` (max x, y, z, min z; min x, y). Standing: 0.7
+  × 1.42 × 0.7, from 0.12 to 0.18 below his feet. At a frame's start it is stretched by about **0.2 s × the value at
+  `motion+0x4C`** (−46.7 there gave 9.5 m; usually about 0; the teleport frame added 0.5 to 1.3 m downward): that value
+  is not the pull and is not identified. **Whole triangles** touching the box (+0.1) are collected, however far they reach
+  (a big ground triangle under his feet was hit 3.5 m away).
+- **When distant collision is skipped:**
+
+  | Frame | Start | Surface on the path | Result |
+  |---|---|---|---|
+  | 1 (teleport) | standing, floor and walls in the box | stone wall 5.7 m away, not touching the box | hit |
+  | 1 (teleport) | 0.2 m above the ground (in the box) | ground along the path | hit |
+  | 2 | in the air, box empty | ground 22 m along, then a stone wall | through both |
+  | 2 | against a stone wall's face | 6 wooden faces from 1.9 m on | through them |
+  | 2 (a video) | 3.3 m above the windmill floor | the 0.4 m floor slab 3.7 m along | through |
+  | 2 | box empty (checked against the static mesh), and the frame-1 end box didn't touch the wall either | the stone wall bounced off in frame 1, 4.6 m along | **hit** |
+  | 3 | | the same wall, 2.8 m along | hit |
+  | 3 | in the air | an **AirWall**, 16.4 m along | **hit** |
+
+  **"A clear start box means a skip" is wrong** (row 6: neither box touched the wall). What does fit, so far:
+  - **Distance along the step** (ordinary geometry): hits at 0.7, 2.1, 2.8, 3.5, 4.6 and 5.7 m; skips at 9.7, 11, 14.7,
+    22 and 32 m. The one exception is the video's floor at 3.7 m, where the windmill's actor collision may have split the
+    step. So: an ordinary wall or floor at least about 9 m along a frame-2-or-later step can be skipped.
+  - **A possible exception:** an east-facing face was hit 12.75 m into a frame-2 step at about (−14.0, 101.7, 25.0),
+    outside the exported mesh (z < 30), so whether it is ordinary geometry, an actor or an air wall is unchecked.
+  - **Air walls are not skipped** (hit at 16.4 m and repeatedly at shorter range): treat them as always solid, except
+    the windmill's west doorway panel below, which Link walked into with no contact.
+  - **Not "per piece":** the touched piece was hit again in one case (instance #80, below) but two faces of the touched
+    piece were passed through in another (#744). Pieces are large meshes with several materials.
+
+  | Run | Surface | Tile, layer, instance (`dumps/scripts/piecelookup.py`) | Result |
+  |---|---|---|---|
+  | A | stone wall touched on frame 1; frame 2 at 4.6 m; frame 3 at 2.8 m | X4_Z4, GroundHighRes, #80 (all three) | hit, hit |
+  | B | stone wall at x −21 touched on frame 1 | X3_Z4, GroundHighRes, #744 | |
+  | B | frame 2: wood at 9.7 m / faces at 11 and 14.7 m | #259 (GroundHighResSmooth) / **#744** | skipped / skipped |
+  | C | frame 2: ground at 22 m, stone wall at 32 m | X3_Z4 ground mesh / #743 | skipped |
+  | H | teleport frame: stone wall at 5.7 m | X3_Z4, #732 | hit |
+
+  The teleport frame has only shown hits (0.7 to 5.7 m). Stopping inside a closed solid leaves Link trapped: its faces
+  collide from the inside (a post 0.8 × 0.9 m, a wooden structure). Repeatability: two runs from about (−9, 100, 35)
+  gave the same frame-1 and frame-2 contacts, normals and ratios.
+- **Kakariko around the well** (`KakarikoVillage_Adult` static tiles; the loading zone from `data/exits.json`):
+  - Zone to BottomOfTheWell: x −1.63..1.37, y 84.19..89.19, z 43.36..46.36.
+  - Above it, under the windmill: the floor y 104.2–104.8 (stone/soil; the crossed slab 104.33–104.73), a lattice of
+    wooden beams y 103.1–104.3 with faces every 0.5 m in all four directions, **open space** y 90–103, a 1 m stone rim at
+    x −3.2 / −2.5 (y 89–90). A pull pointing down through the floor, with the beams killing its sideways part, drops
+    straight into the zone: our reading of a video that did it (frame 0 (−5.75, 102.21, 70.63), frame 1 (−0.30, 107.81,
+    47.98), frame 2 (−1.72, 89.83, 47.47); their return point was the grotto, about (−42.4, 85.9, 10.3)).
+  - The windmill's walls and roof are **actor collision** (`Land_Kakariko_WindmillHouse_A_01`/`_A_02` at (1.44, 104.68,
+    44.27), `Obj_Kakariko_Windmill_A_02` (1.44, 104.88, 44.27), `Obj_Kakariko_Windmill_A_03` (−4.18, 101.02, 44.21) with
+    `FastSpeed` 10, all in `KakarikoVillage_Adult_Alternative`), not in the static tiles: a contact on the windmill's west
+    edge at (−7.4, 110.6, 46.7) has no static triangle. Several contacts on the village's west side (a head-on face at
+    about (−16.6, 102.7, 77.2), an east-facing face near (−17, 103, 75.7)) are also actor collision.
+  - **Air walls (static, material `AirWall`):** a shell round the windmill, about x −7.5..9.5, z 37..54.5, up to y
+    125–130 (its south side about z 47–54.5, double-sided slabs 0.2 m thick, e.g. faces at z 50.00 and 49.78); and an
+    **air-wall layer on the floor over the well**, y 104.3–104.8, x −2.2..5.2, z 40.6–48.0, covering the zone's
+    footprint. The video still went through that spot, so either air walls can be passed in some conditions or that
+    layer doesn't stop Link: unresolved. A thin air-wall panel also stands in the west doorway (x −7.5..−7.3, y
+    104.7–107.8, z 42.8–45.5), next to `FallLiftedCuccoArea` (−7.42, 104.63, 44.13).
+  - **The doorway panel did not stop Link (30th November, one run, return point in the doorway):** start standing at
+    (−28.18, 100.37, 52.43), target (−6.81, 106.21, 43.76) just inside the doorway. F1 flew 14.1 m east with no contact
+    (no static surface on the path), F2 touched a west-facing stone face at about x −11.7, F3–F5 closed in at 36, 38
+    and 14 units/s. F5's body centre crossed the panel's solid west face at x −7.53 with **no contact** and ended at
+    x −7.39, inside the 0.2 m slab, 0.65 m short of the target; his collision box then spanned x −7.7..−6.9, right
+    through it. The hold released on the next frame (lift 0, the Cucco's liftable 0x3 → 0x7) with Link 1.45 m from
+    `FallLiftedCuccoArea`'s point. Reading: this panel doesn't collide with Link (maybe it only stops Cuccos or the
+    camera), and the release was probably the Cucco's own `Animal_Cucco_FallLiftedCuccoWhenInArea` interrupt rather than
+    the pull ending (both inferred: the area's size isn't known). Test: approach the doorway target from another side;
+    if the hold always releases at the same spot, that's the area's edge.
+  - **Unrestricted runs 2–6 (17:26–17:38), same doorway target, analysed with `cuccorun.py`:**
+    - **Link's collision radius is about 0.2 m** (not the 0.35 of the box): every clean contact in these runs came with
+      the body centre 0.18–0.22 m from the face it matched (stone face x −11.69 hit at centre −11.87/−11.91, wooden
+      beam x −10.97 at −11.17, a grass face x −11.30 at −11.50).
+    - **The "stone wall" is a kerb** about 0.65 m thick (west face x −11.69, back face x −11.03, top y about 104.7),
+      built of tall thin triangles (y 97.96–104.72). Behind its face, at **x −11.30, y 104.14–104.66**, a **grass face**
+      (normal exactly (−1, 0, 0)) runs the whole length z 40–50.5; below it the terrain's soil bank (`Ground` layer,
+      normal about (−0.99, 0.16, 0)) at x −11.0 to −11.3; above y 104.8 the wooden beam (x −10.97..−10.63, top 105.86).
+    - **The kerb's stone face was skipped on F1 in runs 2 and 3 and hit in run 4:**
+
+      | Run | Start x | F1 dt | Stone face reached | Result |
+      |---|---|---|---|---|
+      | 4 | −25.43 | 0.0292 | 14.9 m, 0.022 s into the frame | hit (normal (−1, 0.03, 0.01) = the stone's) |
+      | 3 | −27.23 | 0.0285 | 16.9 m, 0.024 s | **skipped**; the grass face 0.39 m behind it hit (normal (−1, 0, 0)) |
+      | 2 | −28.45 | 0.0261 | 18.1 m, 0.024 s | **skipped**; the grass face hit |
+
+      The broadphase isn't the reason: the collision box at the start of the step was already stretched over the whole
+      path (x −27.5..−8.5 in run 3), covering both faces. A triangle seam (z 46.70) lies 5 and 17 cm from the skipped
+      crossings but run 4's hit was only 10 cm further along, inside the same triangle. Further into the frame fits
+      (as in the frame-advance table above), but the grass face behind was hit later still, so distance alone doesn't
+      explain it either. Open.
+    - After the bounce Link slid up the kerb face. In runs 2 and 3 he ended F2 at y 105.3–105.8, from where the pull was
+      almost level and pressed him into the beam for F3/F4–F7, with a normal −0.20 bounce each frame. In run 4 the kerb's
+      tilted top edge (normal (−0.87, 0.49, 0)) and then the beam's top edge kicked him up to y 106.5–106.9, over the
+      beam to the doorway. Runs 5 and 6 started at (−24.2, 100.7, 46.3) beside a wooden post: F1 hit the 5-substep
+      limit (0.0089 / 0.0175 s used), then F2–F3 flew 12–18 m to the kerb area; run 6 reached the doorway, run 5 stopped
+      at x −11.2 (the pull faded to 2 units/s).
+    - **Behind the kerb is a cavity under the turf and the windmill floor:** open from the kerb's inner face (x −11.02)
+      east to the well, y about 89.6–103.6 (the floor slab is y 103.6–104.6; the turf's underside at x −11..−9 is
+      104.1), with a stone ledge at (−10.7, 97.21, 44.0–44.5) and, at z 42.5–46, a surface at y 89.6 over the tunnel
+      (floor about 85.2). The aim point (y 105.06) is just above the floor, so Link under the floor would be pulled up
+      into its underside and held in the cavity until the release.
+    - **Collision is two-sided** (the user's experience of this game, and run 12 below). So the faces Link crossed with
+      no contact (`THROUGH` and the back-side crossings `cuccorun.py` lists, 16 of them across all runs) are all the same
+      unexplained miss, from either side; an earlier note here that back faces don't collide was wrong.
+    - **Run 12 (17:56) got stuck inside the kerb:** start (−23.88, 99.97, 51.44) (`kerbplan.py` predicted the kerb at
+      13.4 m into F1, centre y 103.34; it was 13.5 m, y 103.45). F1 crossed the stone face **with no contact** 13.5 m in,
+      so it isn't a distance threshold (run 4 hit the same face at 14.9 m). The soil bank's face 0.5 m behind stopped him
+      (centre x −11.22). The bounce sent him west and the stone face blocked him from behind (normal (1.00, −0.03,
+      −0.01)). For F2–F6 he was trapped in the 0.3–0.5 m between the stone face and the soil bank, sliding north and
+      south (four 5-substep frames), and the hold released there at (−11.45, 103.63, 46.42).
+    - **The misses on the kerb's stone face follow one triangle so far.** The face is made of tall thin triangles from
+      y 97.96 to 104.72. Every crossing from the west that gave no contact (runs 2, 3, 12, at z 46.75–46.87) was on
+      triangle #13816 in `kak_region.json`: corners (−11.67, 104.72, 46.70), (−11.86, 97.96, 46.66),
+      (−11.86, 97.96, 48.28), so z 46.68 to about 46.7 + (104.72 − y) × 0.234. That is 0.3 m wide at y 103.5, 1.1 m at
+      y 100. The one crossing that hit (run 4) was on #13817 just north of it. From behind, #13816 hit (run 12) and
+      #13814 south of it missed (runs 2 and 3). 4 + 3 cases; why is unknown. (Superseded by the seam result below.)
+    - **Run 13 (18:04) went fully out of bounds.** Start standing at (−24.21, feet 99.56, 52.35), dt 0.0285. F1:
+      at 14.0 m in, the stone face (#13817, the triangle run 4 hit) **missed**; 0.3 m on, a contact with a
+      downward-facing surface (normal (−0.51, −0.86, −0.02), the underside of the turf/kerb top) turned the motion
+      east **and down** (601 → velocity (301, −269, −239)); then the soil bank (#19439) and the kerb's inner face
+      (#13825, from behind) both **missed**, and F1 ended in the cavity at (−9.83, 102.25, 45.79). F2: pulled up
+      into the turf's underside (contact normal (−0.23, −0.97, 0)) at y 103.5. F3: rose to (−7.89, 104.05, 45.06),
+      0.6 m under the ground surface (y 104.65; nothing else between it and y 89.4 there), and the hold released
+      after only 3 frames. The user saw Link fully out of bounds. So it takes three misses in a row plus a downward
+      deflection: the per-triangle pattern above doesn't hold (#13817 missed here).
+    - **Runs 14 and 15 (18:15) repeated run 13 exactly, and run 15 got into the well** (the user's report). Starts
+      standing at (−24.42, 99.54, 52.33) and (−24.09, 99.57, 52.36), dt 0.0303 / 0.0287. Both crossed the kerb at
+      y 103.57–103.58, z 47.14–47.19, 13.8–14.2 m into F1. Both missed the stone face, bounced down and east off the
+      turf's underside (normal about (−0.5, −0.87, 0)), missed the soil bank and the inner face, and ended F1 in the
+      cavity ((−9.21, 101.77, 45.36) and (−9.71, 102.27, 45.80)). Then they were pulled up under the ground and
+      released at (−7.99, 104.04, 44.96) after F3 (run 14) and (−7.93, 104.08, 44.93) after **F5** (run 15, the pull
+      faded to 2–3 units/s on F4–F5). So **from this start the entry into the cavity repeated 3 out of 3**. It seems to depend on
+      crossing the kerb at about y 103.58, z 47.15 (run 12, crossing at 103.45, 46.87, got stuck in the kerb), and the
+      outcome (void in run 13, success in run 15) is decided after the release, which wasn't logged yet. Lead: run
+      15's hold ended at rest after two faded frames, run 13's and 14's while still pulled at about 54 units/s.
+    - **Run 16 (start x −25.06) never reached the kerb's stone face; run 17 (start (−24.50, feet 99.53, 52.32))
+      repeated the cavity entry (4 out of 4 from x −24.1..−24.5), and the watcher logged the fall after the release.** F3 was pushed
+      north by a stone face, so the release was at (−8.14, 103.92, 43.49). Link fell straight down about 1.5–1.7 m a
+      frame, **landed on the tunnel's vault** at y ≈ 90 (its back side: collision is two-sided, as the user said), slid
+      north down its outside to z 41.9, then east along y 86.0–86.6 just outside the tunnel's north wall (z 42.21),
+      and voided at (−7.03, 86.03, 41.99), 0.75 s after the release, respawning at his start. The tunnel at
+      x −8: inside z 42.2–46.2, floor y 85.2, vault crest about y 89.5 at z 44.2. Releases: run 17 z 43.49 (north of
+      the crest, void), run 13 z 45.06 (void), run 15 z 44.93 (success), run 14 z 44.96 (outcome not reported). A
+      placed `Area` 22 × 7 × 4 at (−6.54, 82.4, 44.18) matches the tunnel interior; the void came 0.2 m outside it.
+    - **What success is (user, run 15):** Link landed on top of the tunnel's vault and stayed there; walking east
+      along it reaches the well's loading zone. A void (runs 13, 17) is sliding off a side of the vault. Vault top at
+      x ≈ −8: **flat (y 89.59) for z 43.8–44.6**, 20° slopes for z 43.0–43.7 (falling north) and 44.8–45.4 (falling
+      south), then 48–69° down to the walls (z 42.2 / 46.2). After a 14 m fall (about 35 units/s at impact), a
+      landing on the 20° part turns into a slide off. Releases: run 15 z 44.93 (success), 14 z 44.96 (void), 13 z
+      45.06 (void), 17 z 43.49 (void): all just off the flat top. Runs 14 and 15 released 0.03 m apart at the same
+      height with opposite outcomes, so a landing on the 20° slope is down to chance (1 in 4 here), presumably the
+      landing frame's details. (Run 18 was a release at rest with a southward push, below.) **Frame 2 ends above the middle of
+      the flat top in every run** (z 44.33–44.48, x −8.05..−8.46, y 103.1–104.0), since the aim point is at z 44.36;
+      frame 3 then pushes Link off it (south to about 45.0 in runs 13–15, north to 43.5 in run 17 after a stone face).
+      So a release right after frame 2 (for example by dropping the Cucco, if an input can end the hold that early)
+      would land on the flat top. A release after frame 1 would land on the steep south flank (F1 ends at z 45.4–45.8).
+    - **Run 19 (18:26): pausing with the item wheel before the teleport reset dt to 1/60.** Same start (−23.86,
+      feet 99.60, 52.40), same aim and speed (575 units/s), but dt was 0.0167 s on F1, 0.0200 on F2, 0.0167 on F3
+      and F4, then 0.027 and 0.036: a smoothed frame time that pausing drops to its minimum (1/60). F1 went only 8.9 m
+      (48% of the gap) and stopped 4 m short of the kerb. F2 reached it 2–3 m into the frame and was stopped; F3–F6
+      pressed him against the kerb top by the beam, and the hold released at (−11.2, 105.7, 44.4). **The cavity entry
+      needs F1 to travel past the inner face, about 15 m of the 20.3 m gap, so dt ≥ about 0.025 s.** The watcher's
+      runs had 0.028–0.030, partly because its breakpoint slows the game. Whether normal play (no debugger) gets
+      enough is open: 30 fps (0.033) would, 60 fps (0.0167) wouldn't.
+    - **Sideways drift after the release (runs 18, 19):** run 18 (another cavity entry, released at (−7.93, 104.08,
+      44.95)) drifted south +0.21, 0, +0.18, +0.16 … +0.08 m a frame while falling, plus about +0.02 m east, reaching
+      z 47.02 by the vault's height. That is past its south edge (46.2), so he missed it and fell to y 72 (void). Run
+      19 drifted +0.29, +0.20 before landing on the kerb top; run 17 fell with x and z constant. The game's record of
+      Link's velocity at the release was small (run 18: (0.3, 0.1, 1.4)), so the drift looked like air control; the
+      release frame's own velocity (below) shows it is a push the release gives: (0.48, −1.70, 2.52) in run 18.
+    - **Runs 26–27 (18:33–18:34; in 26 the user jumpslashed after the drop) and the release's push.** `cuccorun.py`
+      had been dropping frames with no integration (Link at rest), so holds were undercounted; fixed. In both runs F2
+      ended over the flat top (z 44.11 / 44.17), then F3–F7 crept north at rest under the ground (pull fading to
+      0–4 units/s) to z 43.30, and the hold released after F8 at (−7.92, 103.93, 43.45 / 43.48). **A release at rest
+      gives a fixed push:** velocity at release (−0.46, −1.70, +2.21) (run 26), (−0.54, −1.70, +2.63) (27),
+      (+0.48, −1.70, +2.52) (18): about 2.2–2.6 units/s south and 1.7 down, held constant through the fall (no
+      drag). Releases while still pulled (17, 25) or with no pull left at the kerb (28) had zero sideways velocity.
+      The jumpslash didn't change it (2.17–2.21 every frame of run 26's fall). Run 26 landed at z 45.58 (lower edge
+      of the south slope) and stayed; run 27 went past the south edge (46.2) and fell beside the tunnel to y 85.9.
+      Run 28 (dt 0.0367) stopped on top of the kerb at (−13.1, 105.6, 44.3) on F1 and never entered the cavity.
+    - **Releases across runs 13–35, by the push the release gives** (the release frame's sideways velocity):
+      none while still pulled (14, 17, 24, 25, 34: falling at 10–21 units/s already, they hit the vault's 20° slope
+      fast and slid off, void); **none at rest (15, 31, 32: released at z 44.80–44.88, landed at z 45.14–45.19 and
+      stayed, 3 out of 3; 15 confirmed a success)**; south at +11° with strength 0.95–3.5 units/s (13, 18, 20, 21, 29,
+      33: void, except 29 stopped at the vault's lip); south at −12° (26, 27); north at −169° (35, void off the north
+      side). The vertical part at rest is always −1.70. **The direction doesn't follow the body's yaw** (Link's body
+      rotation from the dumps, constant through a run and different between runs, probably his facing at the
+      start): yaws 3° and 176° both gave no push, and yaws from −33° to 165° all gave the same southward push. The
+      strength varies with a fixed direction, which looks like stick input applied at the release (inferred; asked
+      the user). Lead recipe: let the hold run out at rest, stick neutral, land on the vault, walk east.
+    - **What decides a hit on the kerb's stone face in F1 (33 crossings, runs 2–43): the seam between triangles.**
+      At the crossing height (y ≈ 103.57) the diagonal edge between #13816 and #13817 is at z ≈ 46.97. Crossings at
+      z 46.93–47.07 (runs 28, 4, 16, 42, 38) all **hit**; crossings inside a triangle (46.76–46.87 on #13816, 3 runs;
+      47.10–47.28 on #13817, 25 runs) all **missed**. dt doesn't decide it directly (hits at dt 0.0292–0.0367,
+      misses at 0.0261–0.0335), but it moves the crossing: at larger dt F1's pull is weaker (552–569 units/s at
+      0.036–0.037 against about 600 at 0.029–0.032) while its sideways part stays similar, so the path turns slightly
+      and the crossing moves north (run 28, dt 0.0367, crossed at 46.93 from nearly run 27's start, which crossed at
+      47.18 with dt 0.0317). The crossing z follows the start z (52.02 → 47.07, 52.16–52.22 → 47.10–47.13,
+      52.33–52.41 → 47.15–47.25, 52.58 → 47.27). **There is also a southern limit:** runs 22 and 44 (crossings z
+      47.27, starts x −23.15 / −23.25, z 52.49–52.58) missed the stone but then hit the soil bank (normal about
+      (−0.91, −0.41, −0.05)) instead of bouncing down off the turf's underside, and got stuck in the kerb (run 24 at
+      47.28 still got in). So the working crossing is about **z 47.10–47.22**; the usual start, x −23.8..−24.1,
+      z 52.3–52.4, gives 47.15–47.22. Run 45 (the user turning the camera with Z held before the teleport) had the
+      largest dt yet, 0.0401, a weaker pull (496 units/s) and hit the seam. The earlier
+      "one bad triangle" reading above is superseded: both triangles miss away from their shared edge.
+    - **The stretched box alone didn't fire the well zone:** F1's end-of-frame box (x −10.1..7.6, y 86.3..102.9,
+      z 31.9..46.1) overlapped `BottomOfTheWell`, and no transition happened. This weakens the Graveyard lead above.
+    - **The kerb's faces so far** (`cuccofaces.py --by-tri`, both logs): #13816 from the front 0 hits, 3 misses; from
+      behind 1 hit. #13814 from behind 2 misses (runs 2 and 3, about 300 units/s mid-frame), 2 hits (run 12, 27–38
+      units/s at a frame's start); from the front 3 hits. #13817, #13813 from the front: hit. The grass faces #13783,
+      #13784 and the soil face #19427: hit every time (5). Run 12's F1 stop at centre x −11.22 matches the kerb's inner
+      face (x −11.02, from behind) about as well as the soil bank face (x −11.10): which one it was is uncertain.
+    - **Behind #13816 at its widest:** the soil bank's face starts at y 100.03–100.23 (higher to the north). Below that
+      the only face before the cavity is the kerb's inner face (x −11.03), which, collision being two-sided, would
+      block too unless missed. Standing on the ground in front (y 99.4) Link's shape reaches about 100.6, so it
+      overlaps the bank's bottom edge.
+    - **The release:** after 5–7 frames. Runs 4 and 6 released at the doorway (0.77 and 1.37 m from
+      `FallLiftedCuccoArea`), runs 2, 3 and 5 about 4 m from it, so the area isn't what ends the hold. Total pull time:
+      0.315 s (run 1, frame advance), 0.327 s (run 3), 0.259 s (run 4).
+    - **Frame 1's pull, unrestricted, is 29.8 × (P − start)** in all 7 clean runs (2–8, two different start spots), to
+      within 1°: P = (−5.61, 105.06, 44.36), 1.2 m east, 1.15 m below and 0.6 m south of the reported target
+      (−6.81, 106.21, 43.76). The speed doesn't depend on that frame's dt (0.009–0.029 s), so how far F1 gets is
+      29.8 × dt of the gap (0.78–0.87 here). Fitted with one target only, so whether the offset is fixed, scales or turns
+      with the target is unknown. `kerbplan.py` uses this to predict F1; it reproduces runs 2–4's kerb crossings to
+      within 0.2 m.
+    - **Run 11 started wedged against a wooden post** at (−23.92, 100.69, 46.19), with five wooden faces 0.29–0.35 m
+      away. They removed the eastward pull, so F1 went straight up. F2 bounced between the underside of a wooden overhang
+      and a stone slope (4 contacts, frame stopped early). F3 shot 7.9 m east and down onto a wooden surface at y 100, to
+      (−13.2, 100.2, 43.6), right in front of the kerb and below the soil bank. F4 hit the kerb's stone face about
+      1 m into the frame, and F5 rode straight up its face to y 106.
+    - **The teleport frame asks for more of the gap:** F1 asked 81%, 87% and 92% in runs 2–4 (dt 0.026–0.029), while every
+      later clean frame asked 54–65%. Frame advance's F1s asked about 59%.
+  - **A hole in the static floor** at about (−14.6, 99, 54): a V of two walls there killed the sideways speed and Link
+    dropped 5.7 m with no static triangle below (probably a gap covered by an actor such as `Land_Kakariko_Rock_A_04`
+    (−12.0, 99.7, 50.7)), then flew underground.
+  - **A loading zone may fire from the stretched box alone (lead, 30th November, one case):** in a run that ended in the
+    Graveyard transition, Link's body was never closer than 1.6 m to the Graveyard zone (feet at (6.11, 101.73, 60.54) at
+    its nearest, body z ≤ 60.9 against the zone's 62.5), and then moved away; but his collision box at the end of that
+    frame was stretched south to z 81.4 (x 5.80–11.00, y 101.65–103.10, z 60.23–81.37) and at the next frame's start to z
+    69.99 (x 3.54–6.46): both overlap the zone. If zones test that box, a box stretched downward 15 m above the well zone
+    could fire it from above the windmill floor. To confirm: catch the frame the transition starts on.
+  - **The Graveyard loading zone** (`Graveyard_Child`, `data/exits.json`): t (8.06, 98.51, 68.53), scale 12 × 6.53 × 5,
+    turned −1.55: about x 5.6–10.6, y 98.5–105.0, z 62.5–74.5, 4 m east of the usual starts near (2, 101.6, 67). It fired
+    when a frame **ended** with Link's box overlapping its top-west corner by about 0.3 m sideways and 0.15 m down.
+- **A reading of the video's frame 1 (a lead, 30th November):** solving for the one bounce that turns a grotto pull
+  (aimed at (−42.4, 90.7, 10.3), gain 6) from frame 0 (−5.75, 102.21, 70.63) into frame 1 (−0.30, 107.81, 47.98) gives
+  a contact 0.021 s in, at about (−10.4, 101.3, 62.9), off a surface facing about (0.83, 0.39, 0.39): it lands within
+  0.2 m of frame 1. A small wooden post stands there (static, about (−10.4, 101.3, 63.6)), with faces (0.89, 0.45,
+  −0.08), (0.49, 0.38, 0.78), (0.76, 0, 0.65): a few quick contacts on it would blend to that direction. The rest of that
+  path crosses stone walls and the windmill's air-wall shell (9 faces), which a re-checked step would hit. The idea
+  that the post used up the frame's 4 contacts and let a 5th substep pass the rest unchecked is **unlikely now**: a
+  frame that reaches its 5th substep stops early instead (above). If the video was recorded in real time, its dt was
+  short, so its frame 1 was not like the frame-advance runs anyway. Assumes the video shows body positions at frame boundaries. A triangle the user
+  suggested, (−12.06, 100.06, 57.59), faces mostly up and south (0.17, 0.78, 0.60) and lies 1.5 m off the line: a
+  bounce off it would end frame 1 near x −23 instead. Test: start at the video's frame 0 with the grotto respawn point.
+- **What a well attempt needs, from all this:** frame 1 (which catches everything) ends in the **air, 0.5 m clear of
+  everything**, below the top of anything frame 2 must cross, with little vertical speed left; frame 2's pull points
+  **down through the windmill floor**, so the return point must be well **below** the floor, and preferably under a
+  ceiling (lower raised target). With the grotto point (−22.36, 84.65, 12.10) the frame-1 end point to aim for is on the
+  line from it through the zone, about 5 to 8 m past it: (2.7, 106.4, 49.0) to (4.3, 108.1, 51.5).
+- **Open:** the real skip rule (distance? something per surface?), tested best by the same wall approached on frame 2
+  from about 5, 8 and 12 m, **unrestricted**; how the pull's fraction of the gap depends on dt; the game's real frame
+  rate (real-time dt); what `motion+0x4C` is; why the teleport frame
+  catches distant surfaces; what ends the hold; whether a loading zone fires when crossed mid-step without ending in it;
+  how the video got past the floor's air-wall layer.
+- **Tools** (in `dumps/`, excluded from git; 1.1.1 offsets):
+  - `dumps/scripts/cuccotp.py`: GDB-stub watcher, run with Windows `py.exe` (see §7). Commands go in a file, one per line:
+    `arm`/`disarm` (break on `forceSetPosAndRot`, logs actor, from → to, caller chain), `linkwatch on|off` (write-watch on
+    Link's x, logs jumps over 1 m), `reclog auto|off` (per Link write: the record's lanes, found live through the cct.c
+    chain), `track <actor>` (an actor's position and liftable state), `vwatch on|off` (who writes over 20 units/s into
+    the record), `probe <off> <label> <reg> <reg|sp>+<off>:<f|d><n>...` (reads when the register is Link's motion; used:
+    `180e7bc` / `180e7c0` around the callback, `18df524` / `18df5f4` around each integrator substep), `dump body|motion|lifter
+    <size>`, `peek`, `brk`, `quit`. Arm only around the trick: the camera and a navmesh actor call `forceSetPosAndRot`
+    every frame, and the probes stop on every physics body.
+  - **Self-running mode (use this):** `dumps/scripts/cucco-start.sh` starts the watcher in `auto on` mode (only the
+    teleport breakpoint; the held Cucco's teleport switches on the probes, Link watch, record log and box dumps; the
+    release turns them off). `dumps/scripts/cucco-live.sh` (second terminal) prints one line per pull frame: the pull and
+    its angle off the aim, each bounce's ratio and normal with what was hit (`static <material>` / `AIRWALL` / `ACTOR?`
+    from the saved meshes), the end position, the lift state, and `BOX IN ZONE` when the end-of-frame collision box
+    overlaps a loading zone. `dumps/scripts/cucco-cmd.sh quit` stops the watcher. Log: `dumps/cucco-teleport/live/`.
+  - `cuccorun.py [log] [--list | --run N | --last K | --all] [--brief]`: whole-run report from the watcher's log (default
+    the live log's last run): per frame dt, the gap to the target and the fraction of it the pull asks for, angle off
+    aim, start-box surfaces, each substep and contact, static faces crossed with no contact (`THROUGH`) or entered by
+    the box's edge (`EDGE`), the end box and zones, and per run the release point and nearest approach to the well zone
+    and `FallLiftedCuccoArea`. Shared code (meshes, zones, log parsing) is in `cuccolib.py`.
+  - `cuccofaces.py [log ...] [--box ...] [--by-tri] [--csv out.csv]`: every face crossing (MISS) and contact (HIT)
+    inside a box (default: the kerb), with triangle, side, metres and seconds into the frame, speed, approach angle
+    and dt; `--by-tri` totals them per triangle and side. Made for comparing many attempts: the user reports that
+    people get into the well this way about 1 time in 50.
+  - `kerbplan.py TX TY TZ [--start X Y Z ...] [--grid] [--dt 0.028] [--offset ...]`: predicts frame 1 from a start
+    toward a target with the fitted unrestricted model, and lists the static faces on the way, where it meets the
+    kerb (height, metres into the frame) and whether it ends in the hollow behind it. `--grid` scans standing starts.
+  - `bounces.py <log> <time>`: per frame the solver velocity, each substep (move, velocity, dt) and each bounce (normal,
+    ratio). `frames.py`: the same log with the collision boxes decoded.
+  - `regionmesh.py <Area> <Map> x0 y0 z0 x1 y1 z1 out.json`: a box of a map's static collision, one tile at a time (a
+    whole Kakariko export, 64 tiles of about 300,000 triangles, ran WSL out of memory twice). `segcheck.py map.json p0 p1
+    [radius]`: the triangles a segment crosses (which side, material, layer) and those near it.
+  - `piecelookup.py <Area> <Map> <tile substrings> "label:x,y,z"...`: which tile, layer and instance the surface at
+    each point belongs to.
+  - Data kept in `dumps/cucco-teleport/`: `kak_region.json` (static mesh x −20..15, y 80..125, z 30..80),
+    `kak_west.json` (x −36..−19, y 90..120, z 30..60), `cuccotp.log` (every run of 29–30 November, decodable with
+    `bounces.py` / `frames.py` from a run's timestamp), `probes.cmd` (the four probes), `pieces.txt`.
+  - The held actor: `[[lifter+0x1B8]+0x40]` when `[[lifter+0x1B8]+0x48]` equals `lifter+0x1C0` (memfile.c `handle_actor`).
+  - **Stub hygiene:** if the client dies with things set, Lichii seems to drop software breakpoints (`z0` then answered
+    `E01`) but kept the hardware watches (`z2` answered `OK` and removed them), and one probe address kept stopping the
+    game even so; a later reconnect got replies out of step and crashed. Closing Lichii clears everything. The watcher
+    now removes everything it set on any exit (`atexit`), and treats unreadable replies as missing data.
