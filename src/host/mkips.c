@@ -82,6 +82,63 @@ static uint32_t insn_tbnz(int rt, uint32_t bit, uint32_t from, uint32_t to)
          (uint32_t)rt;
 }
 
+/* the trail stub's (OOTGZ_TRAIL_OFF): pairs of registers to and from [sp, #off] */
+static uint32_t insn_stp_x(int a, int b, uint32_t off) { return 0xA9000000u | (off / 8 & 0x7F) << 15 | (uint32_t)b << 10 | 31u << 5 | (uint32_t)a; }
+static uint32_t insn_ldp_x(int a, int b, uint32_t off) { return 0xA9400000u | (off / 8 & 0x7F) << 15 | (uint32_t)b << 10 | 31u << 5 | (uint32_t)a; }
+static uint32_t insn_stp_q(int a, int b, uint32_t off) { return 0xAD000000u | (off / 16 & 0x7F) << 15 | (uint32_t)b << 10 | 31u << 5 | (uint32_t)a; }
+static uint32_t insn_ldp_q(int a, int b, uint32_t off) { return 0xAD400000u | (off / 16 & 0x7F) << 15 | (uint32_t)b << 10 | 31u << 5 | (uint32_t)a; }
+static uint32_t insn_str_x_sp(int t, uint32_t off) { return 0xF9000000u | (off / 8) << 10 | 31u << 5 | (uint32_t)t; }
+static uint32_t insn_ldr_x_sp(int t, uint32_t off) { return 0xF9400000u | (off / 8) << 10 | 31u << 5 | (uint32_t)t; }
+static uint32_t insn_sub_sp(uint32_t imm) { return 0xD10003FFu | imm << 10; }
+static uint32_t insn_add_sp(uint32_t imm) { return 0x910003FFu | imm << 10; }
+static uint32_t insn_fmov_d(int d, int n) { return 0x1E604000u | (uint32_t)n << 5 | (uint32_t)d; }
+#define MRS_X17_NZCV 0xD53B4211u
+#define MSR_NZCV_X17 0xD51B4211u
+#define BLR_X16      0xD63F0200u
+#define MOV_X0_X26   0xAA1A03E0u /* orr x0, xzr, x26 */
+
+/* The trail stub: at trail_site (the integrator's store of a body's new X and Y), while [trail_slot] is set, calls
+ * it as void (uintptr_t motion, double x, double y, double z) with the body's new position, every register (and the
+ * flags) kept as they were: it runs mid-function, where any of them may be live. Then the original store. */
+#define TRAIL_FRAME 0x2A0 /* x0-x15, x18 and x30, nzcv (0xA0), q0-q31 (0x200) */
+static int trail_stub(const struct z64hd_build *build, uint32_t at, uint32_t *code)
+{
+  int n = 0, skip_at;
+  code[n++] = STP_X16_X17_PRE;
+  code[n] = insn_adrp(X16, at + 4 * (uint32_t)n, build->trail_slot);
+  n++;
+  code[n++] = insn_ldr_x(X16, X16, build->trail_slot & 0xFFF);
+  int cbz = n++; /* filled in below: to the skip */
+  code[n++] = insn_sub_sp(TRAIL_FRAME);
+  for (int r = 0; r < 16; r += 2)
+    code[n++] = insn_stp_x(r, r + 1, 8 * r);
+  code[n++] = insn_stp_x(18, 30, 0x80);
+  code[n++] = MRS_X17_NZCV;
+  code[n++] = insn_str_x_sp(X17, 0x90);
+  for (int r = 0; r < 32; r += 2)
+    code[n++] = insn_stp_q(r, r + 1, 0xA0 + 16 * r);
+  code[n++] = MOV_X0_X26;
+  code[n++] = insn_fmov_d(2, 1); /* z first: d1 is overwritten next */
+  code[n++] = insn_fmov_d(1, 3);
+  code[n++] = insn_fmov_d(0, 4);
+  code[n++] = BLR_X16;
+  code[n++] = insn_ldr_x_sp(X17, 0x90);
+  code[n++] = MSR_NZCV_X17;
+  for (int r = 0; r < 32; r += 2)
+    code[n++] = insn_ldp_q(r, r + 1, 0xA0 + 16 * r);
+  code[n++] = insn_ldp_x(18, 30, 0x80);
+  for (int r = 0; r < 16; r += 2)
+    code[n++] = insn_ldp_x(r, r + 1, 8 * r);
+  code[n++] = insn_add_sp(TRAIL_FRAME);
+  skip_at = n;
+  code[n++] = LDP_X16_X17_POST;
+  code[n++] = OOTGZ_TRAIL_ORIGINAL;
+  code[n] = insn_b(at + 4 * n, build->trail_site + 4);
+  n++;
+  code[cbz] = insn_cbz_x(X16, at + 4 * cbz, at + 4 * skip_at);
+  return n;
+}
+
 /* --- every build fills every offset (z64hd.h) ---------------------------------------------- */
 
 /* true if name is one of the build's absent fields (a space-separated list) */
@@ -304,6 +361,24 @@ int main(int argc, char **argv)
     uint8_t branch[4];
     put_le32(branch, insn_b(site_at, a));
     write_record(f, site_at, branch, sizeof(branch));
+  }
+  if (build->trail_site) {
+    uint32_t a = build->cave_start + OOTGZ_TRAIL_OFF;
+    uint32_t code[80];
+    int n = trail_stub(build, a, code);
+    if (a < no_void_at + NO_VOID_SIZE || a + 4 * (uint32_t)n > build->cave_end || (build->trail_slot & 7) ||
+        !build->trail_slot) {
+      fprintf(stderr, "no room for the trail stub, or no trail slot, for %s\n", build->version);
+      fclose(f);
+      return 1;
+    }
+    uint8_t bytes[sizeof(code)];
+    for (int k = 0; k < n; k++)
+      put_le32(bytes + 4 * k, code[k]);
+    write_record(f, a, bytes, 4 * (uint32_t)n);
+    uint8_t branch[4];
+    put_le32(branch, insn_b(build->trail_site, a));
+    write_record(f, build->trail_site, branch, sizeof(branch));
   }
   fwrite("EEOF", 1, 4, f);
   if (fclose(f) != 0) {

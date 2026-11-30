@@ -49,6 +49,7 @@ bool overlayui_on_gpu(void)
 #define GROUND_FACE_ALPHA 0.24f /* translucent green/red ground shift shading */
 #define GUARD_FACE_ALPHA 0.24f
 #define HIT_FACE_ALPHA 0.30f    /* an attack's or an invincible body's fill (hitview.c) */  /* a guard's sight on the ground (guardview.c) */
+#define TRAIL_FACE_ALPHA 0.85f /* the cucco teleport trail's contact discs (trail.c) */
 #define GUARD_FAR_ALPHA 0.10f   /* ... its alert sight's further band */
 #define MAX_LINES_DRAWN 1400
 #define MAX_GLOWS 500
@@ -101,6 +102,11 @@ static const gpu_colour_t line_colours[AW_NCOLORS] = {
   [AW_HIT_PICKUP] = { 1.0f, 0.80f, 0.15f, 1 },        /* gold: what Link picks up or catches (hitview.c) */
   [AW_HIT_GUARD] = { 0.30f, 0.95f, 0.45f, 1 },        /* green: where Link's raised shield blocks from (hitview.c) */
   [AW_RESPAWN] = { 1.0f, 0.42f, 0.82f, 1 },           /* pink: where a drowned cucco, dog or horse comes back */
+  [AW_TRAIL_EVEN] = { 1.0f, 0.55f, 0.10f, 1 },        /* orange: the trail's frames 1, 3, 5... (trail.c) */
+  [AW_TRAIL_ODD] = { 0.20f, 0.85f, 1.0f, 1 },         /* cyan: its frames 2, 4, 6... */
+  [AW_TRAIL_JUMP] = { 1.0f, 0.15f, 0.15f, 1 },        /* red: where a step didn't start where the last ended */
+  [AW_TRAIL_NODE] = { 0.96f, 0.96f, 0.96f, 1 },       /* white: the points between the steps */
+  [AW_TRAIL_BOUNCE] = { 1.0f, 0.92f, 0.15f, 1 },      /* yellow: a bounce in a frame, along its normal (trail.c) */
 };
 
 /* budget: the quads the lines may take. Short of them, the glows go first, then the farthest lines. */
@@ -126,7 +132,9 @@ static bool draw_lines(float w, float h, float px, int budget)
     bool guard = (ci >= AW_GUARD_SEARCH && ci <= AW_GUARD_OFF) || (ci >= AW_TALK && ci <= AW_DOOR_IN),
          far = ci >= AW_GUARD_SEARCH_FAR && ci <= AW_GUARD_OFF_FAR;
     bool hit = ci >= AW_HIT_ATTACK && ci <= AW_HIT_GUARD;
-    c.a = (far     ? GUARD_FAR_ALPHA
+    bool trail = ci == AW_TRAIL_BOUNCE; /* the trail's discs: filled */
+    c.a = (trail   ? TRAIL_FACE_ALPHA
+           : far   ? GUARD_FAR_ALPHA
            : hit   ? HIT_FACE_ALPHA
            : guard ? GUARD_FACE_ALPHA
            : (ci == AW_VOID_SHIFT_OK || ci == AW_VOID_SHIFT_FAIL) ? GROUND_FACE_ALPHA

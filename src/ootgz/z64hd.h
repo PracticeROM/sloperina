@@ -114,6 +114,11 @@ struct z64hd_build {
   /* void (player component): the void-out decision, the only store of a non-zero abyss type (FINDINGS 9.25). The
    * patch gates its first instruction (pacibsp) with PATCH_BIT_NO_VOID; 0: not known for this build */
   uint32_t abyss_check;
+  /* the Cucco teleport trail (trail.c): the character integrator's store of a body's new X and Y (stp d4, d3,
+   * [x26, #0x10]; x26 the hknpMotion, the new Z in d1), which the patch sends through a stub that calls the
+   * function at [main+trail_slot] while that's set (8-byte word in main's bss); 0: not known for this build */
+  uint32_t trail_site;
+  uint32_t trail_slot;
   /* the ground map the void check reads (voidmap.c, FINDINGS 9.8): the slot its owner is reached from, and the
    * table of its record formats; 0: not known for this build */
   uint32_t voxel_mgr_ptr;

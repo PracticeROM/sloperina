@@ -41,6 +41,10 @@ void drownview_frame(void);
 #define DROWNVIEW_MAX_LINES 192
 int drownview_lines(float ends[][2][3], uint8_t colours[], int max);
 
+/* the watched cucco's frames until it's put back (the respawn watch's) while it's fading out or hidden, else -1 (also
+ * for an actor that isn't the watched one) */
+float drownview_cucco_respawn_in(uintptr_t actor);
+
 /* debugging: the actor's drowning module, counters and respawn point to the log (remote "aidump") */
 void drownview_dump(uintptr_t actor);
 

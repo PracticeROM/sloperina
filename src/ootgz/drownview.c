@@ -528,6 +528,22 @@ static int stage(const info_t *in, int index, bool running, float sunk)
   }
 }
 
+/* the watched cucco's frames until it's put back, as the respawn watch counts them, while it's fading out or hidden
+ * (the teleport comes when it's put back); -1 otherwise, or for another actor (trail.c's) */
+float drownview_cucco_respawn_in(uintptr_t actor)
+{
+  info_t *in = actor && actor == watched ? info_of(watched) : 0;
+  if (!in || in->kind != DV_CUCCO)
+    return -1;
+  int index = active >= 0 ? in->counters[active].index : last_index;
+  bool running = active >= 0 || (last_index >= 0 && since <= HANDOVER);
+  float rate = per_frame(), scale = rate > 0 ? 1 / rate : 1;
+  float counts = running ? left_of(in, index, 0, false) : 0;
+  float sunk = index == CUCCO_SINK ? left_of(in, CUCCO_SINK, CUCCO_SINK_LEN, true) - counts : 0;
+  int st = stage(in, index, running, sunk);
+  return st == ST_FADING || st == ST_GONE ? counts * scale : -1;
+}
+
 void drownview_text(int which, char *buf, int len)
 {
   info_t *in = watched ? info_of(watched) : 0;
