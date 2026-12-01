@@ -2873,11 +2873,18 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
     if `A_POS` isn't also updated immediately. Writing `A_POS`/`A_ROT` alongside `forceSetPosAndRot` lets LOD wake the
     actor (`state 5 -> 4`) within ~2 frames so `L_ACTORS` and `L_HELD` work cleanly in grottos too.
 
-### 9.51 Cucco teleport: the hold's pull, Havok substeps, bounces and skipped collision (1.1.1; measured live over the GDB stub, 29th–30th November 2026; 1.0.0 not checked)
+### 9.51 Cucco teleport: the hold's pull, Havok substeps, bounces and skipped collision (1.1.1; measured live over the GDB stub and with sloperinaGZ's teleport trail, 29th November–1st December 2026)
 Picking a Cucco up on its first drowning frame (§9.48) and carrying it until the drown ends makes the drown module
 teleport it to its return point while Link still holds it. Link is then dragged after it for a few frames, at hundreds of
 units/s, through and around Kakariko's collision. Everything below was measured frame by frame with
 `dumps/scripts/cuccotp.py` (local tools, see the end) while the user frame-advanced. Compass: **north is −z, east is +x**.
+
+**Timing caveat (1st December 2026):** every run here before 1st December was made in Lichii with its built-in
+"FPS Unlock" patch on (it includes "Dynamic FPS by Dark"; Lichii applies it to 1.1.1 by itself and lists it under the
+game's add-ons). With it the physics step follows the frame time; the unmodified game steps a fixed 1/60 s per frame
+(below). So the dt values, frame 1's share of the gap and everything built on them (starts, which frame reaches the
+kerb, the effect of lag or frame advance) describe the patched game only. The geometry, the contacts and the bounces
+don't depend on it.
 
 - **The return point** is the Cucco's frozen `WarpPos` (actor blackboard Vec3f, §9.47; picking it up on the drown's first
   frame freezes it, §9.48). The teleport (`forceSetPosAndRot` `main+0x4C6630`, called from `main+0x4c8368`, the only
@@ -2893,29 +2900,18 @@ units/s, through and around Kakariko's collision. Everything below was measured 
   character velocity callback (the `blr` at `main+0x180E7BC`, through `main+0x18D2BC0` to the virtual `main+0x18D2C40`,
   the "collision store" `lock.c` patches) passes the velocity through unchanged: it is already huge going in.
   - **Aim:** in open air, exactly at the raised return point (to about 0.3°), at **5 to 7 × the distance per second**
-    (409 units/s from 65 m, 162 from 26 m). Further away means a stronger pull: a bounce that leaves Link further away
+    under frame advance with the patch (409 units/s from 65 m, 162 from 26 m; 28 × on the unmodified game, below). Further away means a stronger pull: a bounce that leaves Link further away
     gives a stronger next frame, it does not waste strength.
-  - **The pull is a fraction of the gap per step, not a speed (30th November, all 34 logged runs):** speed × dt ÷ distance
-    to the target is **0.59** (0.55–0.65) on every frame that starts touching nothing, while dt itself ranged from
-    0.0525 to 0.100 s; the low values (0.1–0.4) are the last frame before a release (the wind-down below). So each step
-    asks to close **about 59% of the remaining distance**, and the "5 to 7 × the distance per second" above is just that
-    at frame-advance's dt of about 0.1. In open air the path in metres is therefore the same at any dt (frame advance or
-    real time); only the speeds scale. A constraint that corrects a fraction of its position error each step would do
-    this (inferred, not read in code). **Exception:** unrestricted (dt 0.026–0.029 s) the teleport frame asked for
-    **81–92%**; later frames went back to 54–65%. Why the first frame differs is open (maybe a different or lagging dt).
-  - **dt is not fixed:** about 0.098–0.100 s under frame advance; in the self-running watcher's first run it was 0.0525 s
-    on the teleport frame and rose 0.0584, 0.0636, 0.0682, 0.0721, each time closing about 13% of the remaining distance
-    to 0.1: a smoothed frame time capped near 0.1 s (inferred). The older frame-advance sessions fit the same rule
-    (0.0868 → 0.0884 → 0.0899, the same 13% step). **Every run before 30th November 17:00 was frame-advanced** (the
-    user confirmed). The teleport frames that started lower (0.061, 0.065, 0.070, 0.087) are runs where frame advance
-    began only a few frames before the teleport. Run 1 was frame-advanced but started at 0.0525, which fits frame
-    advance having begun about 2–3 frames before the teleport, from a real-time value. Run 2 was **unrestricted** (only
-    slowed by the watcher's stops): dt 0.0245 on the teleport frame, 0.0284 on the next. That is the nearest to real play
-    measured so far; real play is probably shorter still (1/30 = 0.033 or 1/60 = 0.017 s; the game's frame rate isn't
-    known here). **So frame-advance runs (dt about 0.1) don't reproduce real-time play:** at 0.0245 s the teleport
-    frame closed 76% of the gap instead of 59%. Results gathered under frame advance need re-checking unrestricted.
-  - **The hold's length may be closer to a time than a frame count** (a weak lead): frame advance gave 3–5 frames of
-    about 0.1 s, unrestricted runs 5–7 shorter frames, totals 0.26–0.33 s where known. Not constant enough to call.
+  - **The unmodified game steps a fixed 1/60 s per frame** (1st December, two trails with Lichii's built-in patches
+    off): each frame's substeps add up to 0.0167 s (step length ÷ speed) while the game showed about 30 fps, so in
+    Kakariko everything moved at half speed; where the game reached 60 fps it moved normally.
+  - **Frame 1 covers 47% of the gap** to the aim point (the target + (1.2, −1.15, 0.6), below) in both: 9.67 of 20.74 m
+    from (−24.13, 100.15, 52.30) and 11.59 of 24.67 m from (−28.45, 100.41, 52.45); the pull was 28 × the gap per
+    second. With a fixed step, the same start should give the same frame 1 every time (two runs so far). Frame 2's first
+    step asked for more: 568/s with 13.1 m left (about 72% of it in a whole frame).
+  - **With the FPS Unlock patch** the step followed the frame time (about 0.1 s under frame advance, 0.017–0.04 s
+    otherwise) and frame 1's share varied with it (46–102%). Those runs are kept below as a record; their timing doesn't
+    carry over to the unmodified game.
   - **No momentum:** each frame's pull is aimed afresh from Link's position; the velocity he ended the last frame with is
     not carried in. Of 77 logged pull frames, those starting with nothing touching Link point at the raised target to
     within 0.2°–5° at 5.5–6.5 × the distance (per second); the ones off by 20°–65° all started touching something (the
@@ -3229,9 +3225,15 @@ units/s, through and around Kakariko's collision. Everything below was measured 
   **down through the windmill floor**, so the return point must be well **below** the floor, and preferably under a
   ceiling (lower raised target). With the grotto point (−22.36, 84.65, 12.10) the frame-1 end point to aim for is on the
   line from it through the zone, about 5 to 8 m past it: (2.7, 106.4, 49.0) to (4.3, 108.1, 51.5).
+- **Through the kerb on frame 2 (1st December, unmodified game, the start console runners have been using):** from
+  (−28.45, 100.41, 52.45) frame 1 ends 6 m short of the kerb at (−17.73, 102.81, 48.75). Frame 2's first step (6.5 m at
+  568/s) ends against the turf's underside at the kerb's top edge, (−11.86, 104.23, 46.43), bounce normal (−0.49, −0.87,
+  0); its next step, 0.8 m, starts within contact distance of the stone face and **goes through it without a contact**
+  (as run 52's frame 2 did). The soil bank behind then stopped him (normal (−0.77, 0.18, 0.62)), and he stayed between
+  the back of the stone face and the soil bank. Getting past the soil bank on that frame is still open.
 - **Open:** the real skip rule (distance? something per surface?), tested best by the same wall approached on frame 2
-  from about 5, 8 and 12 m, **unrestricted**; how the pull's fraction of the gap depends on dt; the game's real frame
-  rate (real-time dt); what `motion+0x4C` is; why the teleport frame
+  from about 5, 8 and 12 m, on the unmodified game; frame 2's share and the later frames' on the unmodified game;
+  what `motion+0x4C` is (it holds the linear velocity, stored z, x, y; +0x40 is angular); why the teleport frame
   catches distant surfaces; what ends the hold; whether a loading zone fires when crossed mid-step without ending in it;
   how the video got past the floor's air-wall layer.
 - **Tools** (in `dumps/`, excluded from git; 1.1.1 offsets):
