@@ -1,7 +1,7 @@
 /* Cucco teleport trail: Link's path through the physics substeps of a Cucco teleport's pull (FINDINGS 9.51), drawn
  * with the air walls' lines until the next teleport.
  *
- * The patch sends the character integrator's store of a body's new position (main+0x18DF5EC in 1.1.1: stp d4, d3,
+ * The patch sends the character integrator's store of a body's new position (main+0x18DF5EC in 1.1.1, 0x1899D8C in 1.0.0: stp d4, d3,
  * [x26, #0x10], x26 the hknpMotion, its position doubles at +0x10 and velocity floats at +0x4C, z x y) through a stub
  * that, while [main+trail_slot] holds a function, calls it with the motion and the new X, Y and Z (mkips.c's
  * trail_stub). That runs once per substep for every character body, maybe on a physics thread, so it does as

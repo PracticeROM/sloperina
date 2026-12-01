@@ -39,7 +39,7 @@ static const struct z64hd_build z64hd_builds[] = {
     .build_id = "33FA6C2C23848282A77E8B88A0A93F4887C55920",
     .revision = 65536,
     /* the base game's item event returns from AddPouch without the separate notification */
-    .absent = "pouch_notify pouch_notify_ptr trail_site trail_slot", /* trail: not looked for in 1.0.0 yet */
+    .absent = "pouch_notify pouch_notify_ptr",
     .nnmain = 0x11C1FB0,
     .mod0 = 0x3BE705C,
     .cave_start = 0x3BE6A00,
@@ -125,6 +125,10 @@ static const struct z64hd_build z64hd_builds[] = {
     .scene_mgr_ptr = 0x4E271E8,
     .safety_search = 0x9444A0,
     .abyss_check = 0x818640, /* v131072's 0x82C510: the same code but for branch targets and its global's offsets */
+    /* v131072's 0x18DF5EC: the whole integrator round it matched by masked signature (129 of 129 words, nowhere else
+     * above 7; read live 30th November 2026, dumps/scripts/sigmatch.py) */
+    .trail_site = 0x1899D8C,
+    .trail_slot = 0x4E2A080, /* the word after the lock slot, as v131072's: past MOD0's bss end (0x4E2A068) */
     .event_state_ptr = 0x4E243E0,
     /* Found the same way (FINDINGS 9.8, 9.11): data through the code that loads it (v131072's loads matched, 9 to 12
      * each, all agreeing), functions by masked signature, vtables slot by slot. The ground map's record formats are

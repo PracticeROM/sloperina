@@ -9,7 +9,7 @@
 
 #include "airwall.h"
 
-/* whether this game and patch have the trail's hook (1.1.1 only so far) */
+/* whether this game and patch have the trail's hook (1.0.0 and 1.1.1, patch v7) */
 bool trail_available(void);
 /* module init, after the frame hook is installed: checks the patch's trail stub and slot */
 void trail_init(void);
