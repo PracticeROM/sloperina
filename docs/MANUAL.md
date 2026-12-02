@@ -404,7 +404,8 @@ Under the list:
 
 - **📁 (known watches)**: the built-in watches: x, y, z, facing, move angle, speed, y speed, camera angle /
   pitch / distance, input, stick, lag, timer, frame, map, air wall, jump height, safety, safety flags, time of
-  day, door closes, drown timer, fade timer, respawn in, drown state, respawn x / y / z. Each can be in the list once. **door closes** is for the
+  day, door closes, drown timer, fade timer, respawn in, drown state, respawn x / y / z, age, next map, exit age,
+  control. Each can be in the list once. **door closes** is for the
   door chosen in the actor browser (its **close timer watch**), and **drown state**, **drown timer**, **fade timer**
   **respawn in** and **respawn x** / **y** / **z** for the animal chosen there (its **drown timer watches**): added from here, they show
   **-** until one is. They're not kept for the next start, since that door or animal will be gone by then.
@@ -413,6 +414,7 @@ Under the list:
   **safety** and **safety flags** show the game's safety section, below.
   **time of day** is the game's clock: **24h** as a gossip stone tells it (`21:05`, the default), **12h**
   (`9:05 PM`) or **sec**, the seconds into the day (0 to 86399). **N/A** while there's no clock (not in play).
+  **age**, **next map**, **exit age** and **control** trace a map change that changes Link's age, below.
 - **+ (custom watch)**: a watch of any memory address. Type the address (D-pad left / right: digit, up / down:
   change it), **L** to add. It starts from your last memory watch, as in gz. One watch per address. Changed your
   mind? **B**, or D-pad left past the first digit to the **x** that takes the folder's place and **L**: no watch is
@@ -446,6 +448,26 @@ of the game's 28). **safety flags** is that setting's switches, as the game pack
 
 So `0x14c8`, as read with `MiniGame_TimeStop` applied, shows as **on save warp grab time**. Any other bit shows as
 a number after the words. Both watches only read; the wrench opens the value in **debug > memory**.
+
+**age**, **next map**, **exit age** and **control** (read from the disassembly of 1.1.1, not yet checked in game)
+are for tracing a map change that changes Link's age. They only read.
+
+- **age**: `Sequence_IsChildhood`, **child** or **adult**.
+- **next map**: the map change the game has reserved (`Sequence_ReservedNextBanc`), then `@` its entrance and `+` its
+  arrival event; **-** when none is waiting.
+- **exit age**: the age a loading zone would send Link to if he touched one now. An exit takes its child map only
+  if the scene manager has a current scene with more than 15 parts, part 15 (the actor manager) is there, and
+  `Sequence_IsChildhood` is true. Otherwise it takes the adult map, so a child can be sent to an adult map by a
+  missing or half-made scene. **ADULT: no scene**, **ADULT: scene part-made** and **ADULT: no actor mgr** say which
+  check failed; every loading screen shows one for a moment. The game also checks which thread the exit runs on;
+  this watch can't.
+- **control**: `Sequence_ControlInEvent` (**Idle**, **ResetGimmick**, **ChangeBancOnEvent**,
+  **MemoryShortageBloodyMoon** ...), then the last value that wasn't Idle and how long ago it was.
+
+Whether they're shown or not, every change of these, of the map (`Sequence_CurrentBanc`) and of the game's pause goes
+to `sloperinaGZ/log.txt` as an `agewatch:` line with the frame and Link's position. A map change line gives the age
+before and after, the last map change reserved before it and the exit age the frame before. The process's used
+memory goes there once a minute.
 
 **timer**: **start/stop timer**, **reset timer**, **reset lag counter** (also shortcuts,
 [1.3](#13-shortcuts-in-the-game)). **reset jump height** is under its own heading, below.
