@@ -16,6 +16,10 @@ typedef enum {
   W_DROWN_STATE, /* "drown state": ... idle, drowning, fading out, hidden, respawned... */
   W_RESPAWN_X, W_RESPAWN_Y, W_RESPAWN_Z, /* "respawn x/y/z": ... where it's put back (its respawn point ring's
                                           * centre; drownview_respawn_point) */
+  W_AGE,        /* "age": Sequence_IsChildhood (agewatch.h) */
+  W_NEXT_MAP,   /* "next map": the map change reserved, its entrance and arrival event */
+  W_EXIT_AGE,   /* "exit age": the age a loading zone would pick now, and why */
+  W_CONTROL,    /* "control": Sequence_ControlInEvent, and the last value that wasn't Idle */
   W_COUNT /* append only: built-in IDs are saved in settings.ini */
 } watch_t;
 

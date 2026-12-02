@@ -541,12 +541,14 @@ static const struct { const char *key; size_t field_offset; } int_keys[] = {
 };
 #define N_INT_KEYS (sizeof(int_keys) / sizeof(*int_keys))
 
-/* "watches=<bits>": the old format, before watch_list: a bit per watch_t, in watch_t order. */
+/* "watches=<bits>": the old format, before watch_list: a bit per watch_t, in watch_t order. It has 32 bits, so
+ * only the first 32 watches (shifting by 32 or more is undefined). */
+#define WATCH_BITS 32
 static void parse_watch_bits(const char *value, snapshot_t *s)
 {
   uint32_t bits = (uint32_t)parse_int(value);
   s->n_watches = 0;
-  for (int w = 0; w < W_COUNT; w++)
+  for (int w = 0; w < W_COUNT && w < WATCH_BITS; w++)
     if (bits >> w & 1)
       s->watches[s->n_watches++] = (uint8_t)w;
 }
