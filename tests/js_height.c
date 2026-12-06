@@ -59,6 +59,7 @@ int save_backup_kinds = SAVE_BACKUP_BOTH;
 bool voidmap_shown, voidmap_ground, voidmap_deadly = true, voidmap_ring = true, voidmap_shift = true, voidmap_areas = true, voidmap_bounds = true, voidmap_xray;
 bool hsstore_shown;
 bool remote_enabled;
+bool high_precision_status;   /* settings puts both back; watches.c reads high_precision_watch */
 bool placer_take_link, tools_show_watches, tools_show_input; /* settings.c: the explorer's and the tools' settings */
 bool freecam_show_watches, markers_beam, markers_shown; /* settings.c: watches in the free camera, the markers */
 bool tod_get(uint32_t *seconds) { (void)seconds; return false; } /* no game clock here */

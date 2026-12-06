@@ -372,6 +372,7 @@ int main(void)
     frame();
   assert(cmd_there && !out_size); /* off: the file is left alone */
   remote_enabled = true;
+  high_precision_status = true;   /* (settings > high precision status: the 9 digits the tests below read) */
 
   /* a script is taken (deleted), its lines run in order, each with a result, then "end" */
   run_script("# a comment\n\nid t1\necho hello  there \r\nnonsense 1\n");
@@ -454,6 +455,14 @@ int main(void)
   out_has(" 1 ok screen=None wheel=closed dialog=closed msg=- event=- frame=");
   out_has(" map=KokiriForest link=yes x=1.5 y=2 z=-3 facing=90 vy=0 hs=0 hand=0 zr=0 lock=0 "
           "ground=0 act=-1 wpn=-1 held=0 menu=0 game_paused=0 warp=-\n");
+
+  /* settings > high precision status off: the 3 decimals (1 for the facing) a script written against the old text
+   * expects, so turning it on is what a tool opts into */
+  high_precision_status = false;
+  run_script("status\n");
+  out_has(" map=KokiriForest link=yes x=1.500 y=2.000 z=-3.000 facing=90.0 vy=0.000 hs=0.000 hand=0 zr=0 lock=0 "
+          "ground=0 act=-1 wpn=-1 held=0 menu=0 game_paused=0 warp=-\n");
+  high_precision_status = true;
 
   /* pause, step and run, as frame advance takes them (ootgz.c), with input and a fire for the frames let through */
   out_size = 0;
@@ -571,17 +580,25 @@ int main(void)
     out_has(" t y=2 vy=- hs=- x=1.5 z=-3 hand=-1 zr=-1 paused=0 lock=-1 ground=-1 act=-1 wpn=-1\n");
   }
   z64hd_game = &build_1_1_1;
-  /* status and trace always give Link's numbers as the game holds them: 9 significant digits, an f32 read back as the
-   * number asked for (the watches show less unless settings > high precision watch: watches.c) */
+  /* settings > high precision status: on, Link's numbers as the game holds them (9 significant digits, an f32 read
+   * back as the number asked for); off, the 3 decimals (1 for the facing) that scripts were written against */
   {
     char text[64];
     link_state_t moving = { .moving = true, .vx = 3, .vy = 6.125f, .vz = -4 };
-    number_text((double)-27.140001297f, text, sizeof(text));
+    number_text((double)-27.140001297f, false, text, sizeof(text));
     assert(!strcmp(text, "-27.1400013"));
-    number_text((double)116.849998f, text, sizeof(text));
+    number_text((double)116.849998f, true, text, sizeof(text));
     assert(!strcmp(text, "116.849998"));
     motion_text(&moving, text, sizeof(text));
     assert(!strcmp(text, "vy=6.125 hs=5"));
+    high_precision_status = false;
+    number_text((double)-27.140001297f, false, text, sizeof(text));
+    assert(!strcmp(text, "-27.140"));
+    number_text((double)116.849998f, true, text, sizeof(text));
+    assert(!strcmp(text, "116.8"));
+    motion_text(&moving, text, sizeof(text));
+    assert(!strcmp(text, "vy=6.125 hs=5.000"));
+    high_precision_status = true;
   }
 
   /* a number condition: one of Link's readings (status shows every one of them) compared with a number */

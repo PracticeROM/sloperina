@@ -47,6 +47,7 @@
 #define STICK_MAX 32767
 
 bool remote_enabled;
+bool high_precision_status; /* settings > high precision status */
 static bool tool_paused(void); /* a camera tool has frame advance's world stopped (remote_paused_by_tool) */
 
 static char script[SCRIPT_MAX];
@@ -643,12 +644,16 @@ static void link_state(link_state_t *s)
   s->weapon = read_s32(read_ptr(actions, OFFSET(action_weapon_slot)), OFFSET(action_id));
 }
 
-/* One of Link's numbers as status and trace print it: the game's own f32, all of it. 9 significant digits read back
- * as the very number the game holds, so a script can compare a place or a speed with the one it asked for (the tools
- * need that; the watches, for reading at a glance, keep their 2 decimals unless settings > high precision watch). */
-static void number_text(double value, char *buf, size_t cap)
+/* One of Link's numbers as status and trace print it, as settings > high precision status says: on, the game's own
+ * f32, all of it (9 significant digits read back as the very number the game holds, so a tool can compare a place or
+ * a speed with the one it asked for); off, the 3 decimals (1 for the facing) a script written against the old text
+ * expects. The watches have a setting of their own (watches.c). */
+static void number_text(double value, bool facing, char *buf, size_t cap)
 {
-  snprintf(buf, cap, "%.9g", value);
+  if (high_precision_status)
+    snprintf(buf, cap, "%.9g", value);
+  else
+    snprintf(buf, cap, facing ? "%.1f" : "%.3f", value);
 }
 
 /* "vy=6.125 hs=5", or "vy=- hs=-" where Link's velocity isn't known */
@@ -656,8 +661,8 @@ static void motion_text(const link_state_t *s, char *buf, size_t cap)
 {
   if (s->moving) {
     char vy[32], hs[32];
-    number_text((double)s->vy, vy, sizeof(vy));
-    number_text((double)hypotf(s->vx, s->vz), hs, sizeof(hs));
+    number_text((double)s->vy, false, vy, sizeof(vy));
+    number_text((double)hypotf(s->vx, s->vz), false, hs, sizeof(hs));
     snprintf(buf, cap, "vy=%s hs=%s", vy, hs);
   } else {
     snprintf(buf, cap, "vy=- hs=-");
@@ -672,9 +677,9 @@ static void trace_line(void)
   link_drawn_pos(&pos);
   link_state(&s);
   char y[32], x[32], z[32], motion[72], text[320];
-  number_text((double)pos.y, y, sizeof(y));
-  number_text((double)pos.x, x, sizeof(x));
-  number_text((double)pos.z, z, sizeof(z));
+  number_text((double)pos.y, false, y, sizeof(y));
+  number_text((double)pos.x, false, x, sizeof(x));
+  number_text((double)pos.z, false, z, sizeof(z));
   motion_text(&s, motion, sizeof(motion));
   snprintf(text, sizeof(text), "%d t y=%s %s x=%s z=%s hand=%d zr=%d paused=%d lock=%d ground=%d act=%d wpn=%d",
            line_no, y, motion, x, z, (int)s.hand, (int)s.zr, (int)(gd_ready() && gd_game_paused(0, 0)),
@@ -1351,10 +1356,10 @@ static void run_status(bool held)
   static const char *const wheel_names[] = { "closed", "opening", "open" };
   int wheel = wheel_phase();
   char x[32], y[32], z[32], facing[32];
-  number_text((double)pos.x, x, sizeof(x));
-  number_text((double)pos.y, y, sizeof(y));
-  number_text((double)pos.z, z, sizeof(z));
-  number_text((double)s.facing, facing, sizeof(facing));
+  number_text((double)pos.x, false, x, sizeof(x));
+  number_text((double)pos.y, false, y, sizeof(y));
+  number_text((double)pos.z, false, z, sizeof(z));
+  number_text((double)s.facing, true, facing, sizeof(facing));
   result(true, "screen=%s wheel=%s dialog=%s msg=%s event=%s frame=%u map=%s link=%s x=%s y=%s z=%s facing=%s %s "
                "hand=%d zr=%d lock=%d ground=%d act=%d wpn=%d held=%d menu=%d game_paused=%d warp=%s",
          screen ? screen : "-", wheel >= 0 && wheel <= 2 ? wheel_names[wheel] : "-", dialog, d.msg[0] ? d.msg : "-", event, (unsigned)frame_counter(), map && map[0] ? map : "?",
