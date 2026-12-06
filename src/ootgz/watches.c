@@ -2,6 +2,7 @@
 
 #include <float.h>
 
+#include "agewatch.h"
 #include "airwall.h"
 #include "cct.h"
 #include "gamedata.h"
@@ -30,6 +31,7 @@ const char *const watch_labels[W_COUNT] = {
   "camera dist", "input", "stick", "lag", "timer", "frame", "map", "air wall", "jump height",
   "safety", "safety flags", "time of day", "door closes", "drown timer",
   "fade timer", "respawn in", "drown state", "respawn x", "respawn y", "respawn z", /* (the label column is 12 wide) */
+  "age", "next map", "exit age", "control",
 };
 const char *const watches_corner_names[GFX_NPLACES] = { "top-left", "top-right", "bottom-left", "bottom-right",
                                                        "top-centre", "bottom-centre", "custom" };
@@ -489,7 +491,8 @@ static const dkind_t kind_of[W_COUNT] = {
   [W_JS_HEIGHT] = DK_F32, [W_SAFETY] = DK_TEXT, [W_SAFETY_FLAGS] = DK_FLAGS, [W_TIME_OF_DAY] = DK_CLOCK,
   [W_DOOR_CLOSE] = DK_TEXT, [W_DROWN] = DK_TEXT, [W_FADE_OUT] = DK_TEXT,
   [W_RESPAWN] = DK_TEXT, [W_DROWN_STATE] = DK_TEXT, [W_RESPAWN_X] = DK_FLOAT, [W_RESPAWN_Y] = DK_FLOAT,
-  [W_RESPAWN_Z] = DK_FLOAT,
+  [W_RESPAWN_Z] = DK_FLOAT, [W_AGE] = DK_TEXT, [W_NEXT_MAP] = DK_TEXT, [W_EXIT_AGE] = DK_TEXT,
+  [W_CONTROL] = DK_TEXT,
 };
 
 /* Each kind's types, in the order of its names below. A float: decimal (f32), whole number (s32) or the
@@ -761,6 +764,18 @@ void watch_text(watch_t watch, char *buf, int len)
         snprintf(buf, len, "%02u:%02u", (unsigned)(t / 3600), (unsigned)(t / 60 % 60));
       break;
     }
+    case W_AGE:
+      agewatch_age_text(buf, len);
+      break;
+    case W_NEXT_MAP:
+      agewatch_next_map_text(buf, len);
+      break;
+    case W_EXIT_AGE:
+      agewatch_exit_age_text(buf, len);
+      break;
+    case W_CONTROL:
+      agewatch_control_text(buf, len);
+      break;
     default:
       break;
   }

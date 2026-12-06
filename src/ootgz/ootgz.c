@@ -13,6 +13,7 @@
  *      safe to call (give items, redraw screens...).
  */
 #include "age.h"
+#include "agewatch.h"
 #include "cheats.h"
 #include "gamedata.h"
 #include "gamefont.h"
@@ -530,6 +531,7 @@ static void frame(void)
   frames_run++;
   sys_frame();
   flaglog_frame(false); /* what the game changed since the last frame, before this module changes anything */
+  agewatch_frame(); /* the same: the game's own changes of age and map, logged */
   command_context();
   input_update();
   remote_frame(false); /* a script's lines (remote.h), as if pressed or chosen now */

@@ -39,7 +39,8 @@ _Static_assert(sizeof(uintptr_t) == 8 && sizeof(float) == 4, "requires a 64-bit 
 _Static_assert(W_X == 0 && W_AIRWALL == 16 && W_JS_HEIGHT == 17, "keep saved watch IDs stable");
 _Static_assert(W_SAFETY == 18 && W_SAFETY_FLAGS == 19 && W_TIME_OF_DAY == 20 && W_DOOR_CLOSE == 21 && W_DROWN == 22 && W_FADE_OUT == 23 &&
                    W_RESPAWN == 24 && W_DROWN_STATE == 25 && W_RESPAWN_X == 26 && W_RESPAWN_Y == 27 &&
-                   W_RESPAWN_Z == 28 && W_COUNT == 29,
+                   W_RESPAWN_Z == 28 && W_AGE == 29 && W_NEXT_MAP == 30 && W_EXIT_AGE == 31 && W_CONTROL == 32 &&
+                   W_COUNT == 33,
                "keep saved watch IDs stable");
 
 uintptr_t z64hd_main;
@@ -159,6 +160,11 @@ bool input_combo(uint32_t mask) { (void)mask; return false; }
 void input_sticks(int32_t *a, int32_t *b, int32_t *c, int32_t *d) { *a = *b = *c = *d = 0; }
 const char *gd_get_str(int field) { (void)field; return "test"; }
 void airwall_link_text(char *buf, int len) { snprintf(buf, len, "outside"); }
+/* agewatch.c isn't part of this test */
+void agewatch_age_text(char *buf, int len) { snprintf(buf, len, "-"); }
+void agewatch_next_map_text(char *buf, int len) { snprintf(buf, len, "-"); }
+void agewatch_exit_age_text(char *buf, int len) { snprintf(buf, len, "-"); }
+void agewatch_control_text(char *buf, int len) { snprintf(buf, len, "-"); }
 void interactview_door_text(char *buf, int len) { snprintf(buf, len, "closed"); }
 void drownview_text(int which, char *buf, int len) { (void)which; snprintf(buf, len, "-"); }
 bool drownview_is_watch(int id) { return id >= W_DROWN && id <= W_RESPAWN_Z; }
