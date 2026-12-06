@@ -9,6 +9,8 @@
  *   flag_log=0|1, flag_log_player_status=0|1, flag_log_story=0|1 (the flag log's three files, flaglog.h)
  *   hookshot_hook_shown=0|1 (draw the hookshot's hook and aim, hsstore.h)
  *   remote_control=0|1 (run the scripts written to remote/cmd.txt, remote.h)
+ *   high_precision_watch=0|1 (settings > high precision watch: the watches' numbers to 9 significant digits, the
+ *   game's own f32, rather than 2 decimals and 1 for an angle; off by default)
  *   hide_in_game_menus=0|1 (no watches, input display or log while the game's pause screen or map is open)
  *   hide_over_item_wheel=0|1 (the same while its item wheel is up)
  *   hide_world_over_item_wheel=0|1 (the world overlays fade out while the item wheel is up; on by default)
@@ -175,6 +177,7 @@ typedef struct {
   int32_t hitboxes_xray;
   int32_t hitboxes_guard;
   int32_t remote_control;
+  int32_t high_precision_watch;
   uint32_t binds[CMD_COUNT]; /* binds.h */
   char archive_folder[SAVE_FOLDER_LEN]; /* where archive now puts them (savebackup.h) */
 } snapshot_t;
@@ -221,6 +224,7 @@ static snapshot_t take_snapshot(void)
   s.frame_advance_in_pause = frame_advance_in_pause;
   s.pause_display = pause_display;
   s.remote_control = remote_enabled;
+  s.high_precision_watch = high_precision_watch;
   memcpy(s.binds, binds, sizeof(s.binds));
   snprintf(s.archive_folder, sizeof(s.archive_folder), "%s", savebackup_archive_folder());
   snprintf(s.lang, sizeof(s.lang), "%s", lang_code());
@@ -331,6 +335,7 @@ static void apply_snapshot(const snapshot_t *s)
   frame_advance_in_pause = s->frame_advance_in_pause != 0;
   pause_display = s->pause_display != 0;
   remote_enabled = s->remote_control != 0;
+  high_precision_watch = s->high_precision_watch != 0;
   savebackup_set_archive_folder(s->archive_folder);
   for (int c = 0; c < CMD_COUNT; c++) /* a needed one left unbound (by hand): its default */
     binds[c] = command_info[c].required && !bind_length(s->binds[c]) ? bind_default((command_t)c) : s->binds[c];
@@ -538,6 +543,7 @@ static const struct { const char *key; size_t field_offset; } int_keys[] = {
   INT_KEY("hitboxes_through_walls", hitboxes_xray),
   INT_KEY("hitboxes_shield_guard", hitboxes_guard),
   INT_KEY("remote_control", remote_control),
+  INT_KEY("high_precision_watch", high_precision_watch),
 };
 #define N_INT_KEYS (sizeof(int_keys) / sizeof(*int_keys))
 
@@ -785,12 +791,13 @@ static void save_settings_file(const snapshot_t *s)
                   (int)s->input_attach, s->archive_folder, (int)s->system_keyboard);
   if (n < (int)sizeof(buf))
     n += snprintf(buf + n, sizeof(buf) - n,
-                  "save_backup_hard_numbered=%d\nremote_control=%d\nhide_world_over_item_wheel=%d\nexplorer_take_link=%d\n"
+                  "save_backup_hard_numbered=%d\nremote_control=%d\nhigh_precision_watch=%d\n"
+                  "hide_world_over_item_wheel=%d\nexplorer_take_link=%d\n"
                   "watches_while_exploring=%d\ninput_display_while_exploring=%d\nwatches_in_free_camera=%d\n"
                   "marker_beams=%d\nmarkers_shown=%d\n",
-                  (int)s->save_backup_numbered, (int)s->remote_control, (int)s->hide_world_over_item_wheel,
-                  (int)s->explorer_take_link, (int)s->tools_watches, (int)s->tools_input, (int)s->freecam_watches,
-                  (int)s->marker_beams, (int)s->markers_shown);
+                  (int)s->save_backup_numbered, (int)s->remote_control, (int)s->high_precision_watch,
+                  (int)s->hide_world_over_item_wheel, (int)s->explorer_take_link, (int)s->tools_watches,
+                  (int)s->tools_input, (int)s->freecam_watches, (int)s->marker_beams, (int)s->markers_shown);
   for (int c = 0; c < CMD_COUNT && n < (int)sizeof(buf); c++) {
     char name[48];
     bind_name(s->binds[c], name, sizeof(name));

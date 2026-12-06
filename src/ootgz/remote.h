@@ -20,13 +20,17 @@
  *                              held meanwhile: no frames pass then)
  *   wait until <condition> [max <frames>]
  *                              the next line runs once the condition holds (control, still, moved, map, dialog,
- *                              nodialog, choice, event, noevent, paused, unpaused, wheel, zr, actor, value: see
- *                              the manual); an error after max frames (1800); held frames don't count, and if
- *                              the script's own pause holds the game it ends with an error
+ *                              nodialog, choice, event, noevent, paused, unpaused, wheel, zr, actor, value, or one
+ *                              of Link's own numbers: x, y, z, facing, vy, hs, act, ground with < <= > >= =: see the
+ *                              manual); an error after max frames (1800); held frames don't count, and if the
+ *                              script's own pause holds the game it ends with an error
  *   repeat <n> ... end         the lines between, that many times (up to four inside one another); with wait
  *                              and input, a sequence of any length
  *   repeat until <condition> [max <rounds>] ... end
  *                              the lines between until the condition holds at the end (100 rounds unless said)
+ *   while <condition> [max <rounds>] ... end
+ *                              the lines between while the condition holds at the end (the same rounds and limit),
+ *                              so "while dialog ... input A ... end" presses A through a message window
  *   onerr stop | go            stop: the script ends at the first line that fails; go (each script's start):
  *                              it carries on
  *   pause                      hold the game, as frame advance does (it needn't be on)
@@ -42,7 +46,10 @@
  *                              (lock: 2 yes, 3 no), whether he's on the ground, his main and weapon action ids,
  *                              whether the game is held; vy to wpn come from the build's offsets (z64hd.h), "-"
  *                              and -1 where it has none. vy and hs are the actor's velocity as the game last set
- *                              it: it can keep a value while Link stands still (after a landing, for one)
+ *                              it: it can keep a value while Link stands still (after a landing, for one). x, y, z,
+ *                              facing, vy and hs are the game's own f32 in full (9 significant digits: a place or a
+ *                              speed reads back as the number asked for, which is what a tool comparing them needs;
+ *                              the watches show less unless settings > high precision watch)
  *   trace <frames> | off       a line for each of the next frames: "<line> t y= vy= hs= x= z= hand= zr= paused=
  *                              lock= ground= act= wpn="
  *   place <x> <y> <z> [facing] Link to that spot of this map, facing that way (degrees, 0 = +z), as load position

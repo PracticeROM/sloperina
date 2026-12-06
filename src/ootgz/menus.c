@@ -4389,9 +4389,19 @@ static void set_remote(menu_item_t *it, bool on)
   remote_enabled = on;
 }
 
+static bool get_watch_precision(menu_item_t *it)
+{
+  return high_precision_watch;
+}
+
+static void set_watch_precision(menu_item_t *it, bool on)
+{
+  high_precision_watch = on;
+}
+
 static void build_settings(void)
 {
-  menu_init(&m_settings, "settings", 8);
+  menu_init(&m_settings, "settings", 9);
   menu_add_submenu(&m_settings, "menu settings", &m_menu_settings);
   menu_add_submenu(&m_settings, "input display", &m_input_display);
   menu_add_submenu(&m_settings, "levitate", &m_levitate);
@@ -4401,6 +4411,12 @@ static void build_settings(void)
   if (remote) {
     remote->hint = "run the scripts a tool writes to sloperinaGZ/remote/cmd.txt on the SD card (tools/remote.py)";
     remote->log_label = "remote control:";
+  }
+  menu_item_t *watch_precision =
+    menu_add_check(&m_settings, "high precision watch", get_watch_precision, set_watch_precision, 0);
+  if (watch_precision) {
+    watch_precision->hint = "the watches' x, y, z, speeds and angles in full (9 digits: a place reads back)";
+    watch_precision->log_label = "high precision watch:";
   }
   menu_add_return(&m_settings);
 

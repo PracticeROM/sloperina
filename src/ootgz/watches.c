@@ -35,6 +35,7 @@ const char *const watches_corner_names[GFX_NPLACES] = { "top-left", "top-right",
                                                        "top-centre", "bottom-centre", "custom" };
 
 bool watches_shown = true;
+bool high_precision_watch; /* settings > high precision watch */
 watch_entry_t watch_list[WATCH_MAX] = {
   { .id = W_X }, { .id = W_Y }, { .id = W_Z }, { .id = W_FACING }, { .id = W_SPEED }, { .id = W_CAMERA_ANGLE },
   { .id = W_JS_HEIGHT },
@@ -557,6 +558,8 @@ static void float_text(float value, int type, char *buf, int len)
     uint32_t bits;
     memcpy(&bits, &value, 4);
     snprintf(buf, len, "0x%08x", (unsigned)bits);
+  } else if (high_precision_watch) { /* the game's own f32, all of it: a place reads back as the one asked for */
+    snprintf(buf, len, "%.9g", (double)value);
   } else {
     snprintf(buf, len, "%.2f", (double)value);
   }
@@ -569,7 +572,12 @@ static void angle_text(float degrees, int type, char *buf, int len)
     case ANGLE_AS_HEX: snprintf(buf, len, "0x%04x", (unsigned)(binary & 0xFFFF)); break;
     case ANGLE_AS_S16: snprintf(buf, len, "%d", (int)(int16_t)(binary & 0xFFFF)); break;
     case ANGLE_AS_RAD: snprintf(buf, len, "%.3f", (double)(degrees / DEGREES_PER_RADIAN)); break;
-    default: snprintf(buf, len, "%.1f", (double)degrees); break;
+    default:
+      if (high_precision_watch)
+        snprintf(buf, len, "%.9g", (double)degrees);
+      else
+        snprintf(buf, len, "%.1f", (double)degrees);
+      break;
   }
 }
 

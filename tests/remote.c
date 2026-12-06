@@ -452,7 +452,7 @@ int main(void)
   /* status: the frame, the map, where Link is and which way he faces, how he moves (nothing yet), the game held */
   run_script("status\n");
   out_has(" 1 ok screen=None wheel=closed dialog=closed msg=- event=- frame=");
-  out_has(" map=KokiriForest link=yes x=1.500 y=2.000 z=-3.000 facing=90.0 vy=0.000 hs=0.000 hand=0 zr=0 lock=0 "
+  out_has(" map=KokiriForest link=yes x=1.5 y=2 z=-3 facing=90 vy=0 hs=0 hand=0 zr=0 lock=0 "
           "ground=0 act=-1 wpn=-1 held=0 menu=0 game_paused=0 warp=-\n");
 
   /* pause, step and run, as frame advance takes them (ootgz.c), with input and a fire for the frames let through */
@@ -484,7 +484,7 @@ int main(void)
   remote_frame(true);
   out_has(" 5 ok stepped\n");
   out_has(" 6 ok screen=None wheel=closed dialog=closed msg=- event=- frame=");
-  out_has(" map=KokiriForest link=yes x=1.500 y=2.000 z=-3.000 facing=90.0 vy=0.000 hs=0.000 ");
+  out_has(" map=KokiriForest link=yes x=1.5 y=2 z=-3 facing=90 vy=0 hs=0 ");
   out_has(" act=-1 wpn=-1 held=1 menu=0 game_paused=0 warp=-\n");
   assert(remote_take_run() && !remote_take_run() && running);
   remote_frame(true);
@@ -542,7 +542,7 @@ int main(void)
   memcpy(main_action + 0x4C, &walk, 4);
   memcpy(weapon_action + 0x4C, &drawn, 4);
   run_script("status\n");
-  out_has(" facing=90.0 vy=6.125 hs=5.000 hand=-1 zr=0 lock=2 ground=1 act=1 wpn=57 held=0 menu=0 game_paused=0 "
+  out_has(" facing=90 vy=6.125 hs=5 hand=-1 zr=0 lock=2 ground=1 act=1 wpn=57 held=0 menu=0 game_paused=0 "
           "warp=-\n");
   out_size = 0;
   send("trace 3\necho now\nwait 5\necho later\n");
@@ -557,7 +557,7 @@ int main(void)
     frame();
   out_has(" 4 ok later\n");
   int traced = 0;
-  for (const char *p = out_file; (p = strstr(p, " t y=2.000 vy=6.125 hs=5.000 x=1.500 z=-3.000 hand=3 zr=0 paused=0 lock=2 ground=1 act=1 wpn=57\n")); p++)
+  for (const char *p = out_file; (p = strstr(p, " t y=2 vy=6.125 hs=5 x=1.5 z=-3 hand=3 zr=0 paused=0 lock=2 ground=1 act=1 wpn=57\n")); p++)
     traced++;
   assert(traced == 3);
   run_script("trace 100\ntrace off\nwait 2\ntrace x\n");
@@ -567,10 +567,50 @@ int main(void)
   for (int i = 0; i < 2; i++) {
     z64hd_game = i ? 0 : &build_unknown;
     run_script("status\ntrace 1\nwait 1\n");
-    out_has(" facing=90.0 vy=- hs=- hand=-1 zr=-1 lock=-1 ground=-1 act=-1 wpn=-1 held=0 ");
-    out_has(" t y=2.000 vy=- hs=- x=1.500 z=-3.000 hand=-1 zr=-1 paused=0 lock=-1 ground=-1 act=-1 wpn=-1\n");
+    out_has(" facing=90 vy=- hs=- hand=-1 zr=-1 lock=-1 ground=-1 act=-1 wpn=-1 held=0 ");
+    out_has(" t y=2 vy=- hs=- x=1.5 z=-3 hand=-1 zr=-1 paused=0 lock=-1 ground=-1 act=-1 wpn=-1\n");
   }
   z64hd_game = &build_1_1_1;
+  /* status and trace always give Link's numbers as the game holds them: 9 significant digits, an f32 read back as the
+   * number asked for (the watches show less unless settings > high precision watch: watches.c) */
+  {
+    char text[64];
+    link_state_t moving = { .moving = true, .vx = 3, .vy = 6.125f, .vz = -4 };
+    number_text((double)-27.140001297f, text, sizeof(text));
+    assert(!strcmp(text, "-27.1400013"));
+    number_text((double)116.849998f, text, sizeof(text));
+    assert(!strcmp(text, "116.849998"));
+    motion_text(&moving, text, sizeof(text));
+    assert(!strcmp(text, "vy=6.125 hs=5"));
+  }
+
+  /* a number condition: one of Link's readings (status shows every one of them) compared with a number */
+  run_script("wait until x > 1 max 3\nwait until x < 1 max 3\nwait until y = 2 max 3\nwait until z <= -3 max 3\n"
+             "wait until facing = 90 max 3\nwait until vy > 6 max 3\nwait until hs < 5 max 3\n"
+             "wait until act = 1 max 3\nwait until ground = 1 max 3\n");
+  out_has(" 1 ok until met after 0 frames\n");      /* x = 1.5 */
+  out_has(" 2 err until: not met after 3 frames\n");
+  out_has(" 3 ok until met after 0 frames\n");      /* y = 2 */
+  out_has(" 4 ok until met after 0 frames\n");      /* z = -3 */
+  out_has(" 5 ok until met after 0 frames\n");      /* facing +z is 90 degrees */
+  out_has(" 6 ok until met after 0 frames\n");      /* vy = 6.125 */
+  out_has(" 7 err until: not met after 3 frames\n"); /* hs = 5: not less than 5 */
+  out_has(" 8 ok until met after 0 frames\n");      /* act = 1 (walk) */
+  out_has(" 9 ok until met after 0 frames\n");      /* on the ground */
+  run_script("wait until x max 3\nwait until x >\nwait until x > lots\nwait until q > 1\nwait until x > 1 max\n");
+  out_has(" 1 err wait until: control");
+  out_has(" 2 err wait until: control");
+  out_has(" 3 err wait until: control");
+  out_has(" 4 err wait until: control");
+  out_has(" 5 err wait until: control");
+  /* a reading the game doesn't give never meets (here: no build's offsets, so none of the player's) */
+  z64hd_game = 0;
+  run_script("wait until ground = 1 max 2\nwait until act = 1 max 2\nwait until x > 1 max 2\n");
+  out_has(" 1 err until: not met after 2 frames\n");
+  out_has(" 2 err until: not met after 2 frames\n");
+  out_has(" 3 ok until met after 0 frames\n");      /* a position is read without the build's offsets */
+  z64hd_game = &build_1_1_1;
+
   run_script("actors\nactors 3\nactors far\n");
   out_has(" 1 | 2.50 Npc_Kokiri 1.50 2.00 -0.50 0x2140a0\n");
   out_has(" 1 | 4.25 Obj_Sign 5.75 2.00 -3.00 0x2140b0\n");
@@ -643,6 +683,16 @@ int main(void)
   run_script("place near Nobody\nplace near\n");
   out_has(" 1 err place near: no Nobody within 60 m\n");
   out_has(" 2 err place near: an actor's name");
+
+  /* the point of the precision: a place reads back as the number the tool asked for, digit for digit (the game's
+   * own f32 of it), so "the game put him where I asked" can be told from "it didn't" instead of comparing rounded
+   * text */
+  test_follow = true;
+  test_was_placed = false;
+  run_script("place 116.85 100.108 -27.14 45.41\nstatus\n");
+  out_has(" x=116.849998 y=100.108002 z=-27.1399994 "); /* what the game holds for 116.85, 100.108, -27.14 */
+  test_was_placed = false;
+  test_follow = false;
 
   /* status: the message window's state and message, and the running event */
   test_dialog = (dialog_t){ DLG_CHOICE, 4, 1, "Npc_Soldier:Talk_03" };
@@ -818,6 +868,37 @@ int main(void)
   run_script("set cheats/speed = fast\nwait until value cheats/speed = fast max 2\nwait until value cheats/speed = Fast max 2\n");
   out_has(" 2 ok until met after 0 frames\n");
   out_has(" 3 ok until met after 0 frames\n");
+  /* while <condition> ... end: the lines between again and again while the condition holds at the end */
+  run_script("set cheats/rupees = 1\nwhile value cheats/rupees = 1 max 5\nset cheats/rupees = 2\nend\necho after\n");
+  out_has(" 4 ok while: it stopped after 1 rounds\n");
+  out_has(" 5 ok after\n");
+  run_script("while value cheats/rupees = 2 max 3\necho round\nend\nwhile nonsense\nwhile\n");
+  int rounds = 0;
+  for (const char *p = out_file; (p = strstr(p, " ok round\n")); p++)
+    rounds++;
+  assert(rounds == 3);
+  out_has(" 3 err while: still holding after 3 rounds\n");
+  out_has(" 4 err while: control");
+  out_has(" 5 err while: control");
+  run_script("repeat 2\nset cheats/rupees = 1\nwhile value cheats/rupees = 1 max 3\nset cheats/rupees = 2\nend\n"
+             "echo round\nend\n");
+  int outers = 0;
+  for (const char *p = out_file; (p = strstr(p, " ok round\n")); p++)
+    outers++;
+  assert(outers == 2 && strstr(out_file, " 5 ok while: it stopped after 1 rounds\n"));
+  out_size = 0;
+  out_file[0] = 0;
+  send("while x < 2 max 4\nwait 1\nend\necho after\n");
+  for (int i = 0; i < POLL_CALLS + 2; i++)
+    frame();
+  assert(running && !strstr(out_file, "after")); /* x = 1.5: still looping */
+  test_moved_x = 1;                             /* x = 2.5: the condition fails at the next end */
+  for (int i = 0; i < 8 && (cmd_there || running); i++)
+    frame();
+  out_has(" 3 ok while: it stopped after ");         /* said at its end, so under that line */
+  out_has(" 4 ok after\n");
+  test_moved_x = 0;
+
   run_script("set cheats/rupees = 1\nrepeat until value cheats/rupees = 4 max 10\nset cheats/rupees = 2\nset cheats/rupees = 4\n"
              "end\necho after\nrepeat until value cheats/rupees = 7 max 3\necho round\nend\nrepeat until nonsense\n");
   out_has(" 5 ok until met after 1 rounds\n");
