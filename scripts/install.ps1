@@ -1,11 +1,11 @@
-<#
+﻿<#
   sloperinaGZ installer for Windows.
 
   Run install.bat (or: powershell -ExecutionPolicy Bypass -File install.ps1). With no options it lists the
   emulators it finds and asks where to install. Options, for scripting:
 
-    -Target lichii|fritchii|eden|yuzu|suyu|sudachi|citron|torzu|ryujinx|switch|folder
-    -Path   <folder>   the emulator's user folder (with -Target folder: a yuzu-family one), or the SD card's root
+    -Target lichii|fritchii|eden|yuzu|suyu|sudachi|citron|torzu|ryujinx|longshot|switch|folder
+    -Path   <folder>   the emulator's user folder, a Longshot profile folder, or the SD card's root
     -Uninstall         remove sloperinaGZ instead (your settings stay)
     -Yes               don't ask before replacing files
 
@@ -28,6 +28,11 @@ $Files = Join-Path $Here 'files'
 $Module = Join-Path $Files 'subsdk9'
 $Patches = @($BuildIds | ForEach-Object { Join-Path $Files "$_.ips" })
 $Template = Join-Path $Files 'lang\template.json'
+$LongshotDir = Join-Path $Files 'longshot'
+$LongshotModToml = Join-Path $LongshotDir 'mod.toml'
+$LongshotModule = Join-Path $LongshotDir 'exefs\subsdk9'
+$LongshotIps = Join-Path $LongshotDir 'exefs\E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips'
+$LongshotDataRoot = Join-Path $env:LOCALAPPDATA 'Longshot\data'
 
 # emulators, with where they keep their data on Windows; kind: how they lay out mods
 $Emulators = @(
@@ -89,13 +94,87 @@ function Get-Layout($kind, $dir) {
                 Remove = @((Join-Path $dir "atmosphere\exefs_patches\$Name"),
                            (Join-Path $dir "atmosphere\contents\$TitleId\exefs\subsdk9")) }
     }
+    'longshot' {
+      return @{ Exefs = Join-Path $dir "mods\$Name\exefs"
+                ModRoot = Join-Path $dir "mods\$Name"
+                PatchDir = $null
+                Lang = Join-Path $env:APPDATA "Longshot\cache\0\$Name\lang"
+                Old = @(Join-Path $dir 'mods\ootgz')
+                Remove = @(Join-Path $dir "mods\$Name") }
+    }
   }
+}
+
+function Find-LongshotBuilder($profileDir) {
+  $pj = Join-Path $profileDir 'profile.json'
+  if (Test-Path $pj) {
+    try {
+      $p = Get-Content -Raw $pj | ConvertFrom-Json
+      if ($p.version) {
+        $exe = Join-Path $LongshotDataRoot "versions\$($p.version)\Longshot.exe"
+        if (Test-Path $exe) { return $exe }
+      }
+    } catch {}
+  }
+  $vdir = Join-Path $LongshotDataRoot 'versions'
+  if (Test-Path $vdir) {
+    $found = Get-ChildItem -Path $vdir -Filter 'Longshot.exe' -Recurse -Depth 1 -ErrorAction SilentlyContinue |
+             Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($found) { return $found.FullName }
+  }
+  return $null
+}
+
+function Find-LongshotProfiles {
+  $pdir = Join-Path $LongshotDataRoot 'profiles'
+  if (-not (Test-Path $pdir)) { return @() }
+  $out = @()
+  foreach ($d in Get-ChildItem -Path $pdir -Directory -ErrorAction SilentlyContinue) {
+    if (Test-Path (Join-Path $d.FullName 'profile.json')) {
+      $pname = $d.Name
+      try {
+        $p = Get-Content -Raw (Join-Path $d.FullName 'profile.json') | ConvertFrom-Json
+        if ($p.name) { $pname = $p.name }
+      } catch {}
+      $out += @{ Id = 'longshot'; Label = "Longshot ($pname)"; Kind = 'longshot'; Dir = $d.FullName }
+    }
+  }
+  return $out
 }
 
 function Install-To($kind, $dir, $label) {
   $layout = Get-Layout $kind $dir
   $patchDir = if ($layout.PatchDir) { $layout.PatchDir } else { $layout.Exefs }
   Say "`nInstalling sloperinaGZ for $label in $dir" 'Cyan'
+  if ($kind -eq 'longshot') {
+    if (-not (Test-Path $LongshotModToml) -or -not (Test-Path $LongshotModule) -or -not (Test-Path $LongshotIps)) {
+      Say "Missing Longshot mod files in $LongshotDir." 'Red'; exit 1
+    }
+    if (-not (Confirm-Replace (Join-Path $layout.Exefs 'subsdk9'))) { return }
+    foreach ($o in $layout.Old) { Remove-IfThere $o '  (an older ootgz install: two copies would clash)' }
+    Copy-One $LongshotModToml $layout.ModRoot 'mod.toml' $true
+    Copy-One $LongshotModule $layout.Exefs 'subsdk9' $true
+    Copy-One $LongshotIps $layout.Exefs (Split-Path -Leaf $LongshotIps) $true
+    if (Test-Path $Template) { Copy-One $Template $layout.Lang 'template.json' }
+    $builder = Find-LongshotBuilder $dir
+    if ($builder) {
+      $runAllow = $Yes
+      if (-not $runAllow) {
+        $a = Read-Host "`nApprove and enable sloperinaGZ in Longshot now (opens Longshot's Allow prompt)? [Y/n]"
+        $runAllow = ($a -eq '' -or $a -match '^[yY]')
+      }
+      if ($runAllow) {
+        Say "  running Longshot mod allow & enable..." 'Cyan'
+        & $builder --profile $dir mod installed | Out-Null
+        & $builder --profile $dir --output user mod allow local/sloperina
+        if ($LASTEXITCODE -eq 0) {
+          & $builder --profile $dir mod enable local/sloperina
+        }
+      }
+    }
+    Say "`nDone. Launch Longshot (it will rebuild with sloperinaGZ on next Play) and press R + right stick down for the menu." 'Green'
+    return
+  }
   if (-not (Confirm-Replace (Join-Path $layout.Exefs 'subsdk9'))) { return }
   foreach ($patch in $Patches) {
     if (-not (Confirm-Replace (Join-Path $patchDir (Split-Path -Leaf $patch)))) { return }
@@ -132,14 +211,20 @@ if ($Target -ne '') {
   $t = $Target.ToLower()
   $e = $Emulators | Where-Object { $_.Id -eq $t }
   if ($e) { $kind = $e.Kind; $dir = $e.Dir; $label = $e.Label }
+  elseif ($t -eq 'longshot') {
+    $kind = 'longshot'; $label = 'Longshot'
+    $lp = @(Find-LongshotProfiles)
+    if ($lp.Count -gt 0) { $dir = $lp[0].Dir; $label = $lp[0].Label }
+  }
   elseif ($t -eq 'switch') { $kind = 'switch'; $label = 'Nintendo Switch (Atmosphere)' }
   elseif ($t -eq 'folder') { $kind = 'yuzu'; $label = 'the emulator' }
   else { Say "Unknown target '$Target'." 'Red'; exit 1 }
   if ($Path -ne '') { $dir = $Path }
 } else {
-  $found = @($Emulators | Where-Object { Test-Path $_.Dir })
+  $found = @($Emulators | Where-Object { Test-Path $_.Dir }) + @(Find-LongshotProfiles)
   $choices = @()
   foreach ($e in $found) { $choices += @{ Kind = $e.Kind; Dir = $e.Dir; Label = $e.Label; Text = "$($e.Label)  ($($e.Dir))" } }
+  $choices += @{ Kind = 'longshot'; Dir = ''; Label = 'Longshot'; Text = 'Another Longshot profile folder (has profile.json)' }
   $choices += @{ Kind = 'switch'; Dir = ''; Label = 'Nintendo Switch (Atmosphere)'; Text = 'Nintendo Switch SD card (Atmosphere)' }
   $choices += @{ Kind = 'yuzu'; Dir = ''; Label = 'the emulator'; Text = 'Another emulator folder (yuzu-style: has load and sdmc)' }
   Say "`nWhere should it go?"
@@ -151,6 +236,7 @@ if ($Target -ne '') {
 }
 if ($dir -eq '') {
   if ($kind -eq 'switch') { $dir = Read-Host 'SD card (e.g. E:\)' }
+  elseif ($kind -eq 'longshot') { $dir = Read-Host "The Longshot profile folder (the one with profile.json)" }
   else { $dir = Read-Host "The emulator's user folder (the one with load and sdmc)" }
 }
 $dir = $dir.Trim('"').TrimEnd('\')

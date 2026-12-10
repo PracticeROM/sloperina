@@ -2,8 +2,8 @@
 # sloperinaGZ installer for Linux, macOS and Steam Deck.
 #
 #   ./install.sh                      list the emulators found and ask where to install
-#   ./install.sh <target> [<path>]    target: lichii fritchii eden yuzu suyu sudachi citron torzu ryujinx switch folder
-#                                     path: the emulator's user folder, or the SD card's root (switch)
+#   ./install.sh <target> [<path>]    target: lichii fritchii eden yuzu suyu sudachi citron torzu ryujinx longshot switch folder
+#                                     path: the emulator's user folder, a Longshot profile folder, or the SD card's root (switch)
 #   ./install.sh --uninstall ...      remove sloperinaGZ instead (your settings stay)
 #   ./install.sh --yes ...            don't ask before replacing files
 #
@@ -18,6 +18,9 @@ BUILDS="33FA6C2C23848282A77E8B88A0A93F4887C55920 E0F3CCFAF50065AE4EA01EB5AEB13B1
 HERE=$(cd "$(dirname "$0")" && pwd)
 MODULE="$HERE/files/subsdk9"
 TEMPLATE="$HERE/files/lang/template.json"
+LONGSHOT_DIR="$HERE/files/longshot"
+LONGSHOT_MODULE="$LONGSHOT_DIR/exefs/subsdk9"
+LONGSHOT_IPS="$LONGSHOT_DIR/exefs/E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348.ips"
 
 UNINSTALL=0
 YES=0
@@ -49,6 +52,11 @@ data_dir() {
                "$HOME/.var/app/org.ryujinx.Ryujinx/config/Ryujinx" "$HOME/.var/app/io.github.ryubing.Ryujinx/config/Ryujinx"; do
         [ -d "$d" ] && { echo "$d"; return; }
       done ;;
+    longshot)
+      for d in "${XDG_DATA_HOME:-$HOME/.local/share}/Longshot/data/profiles/default" \
+               "$HOME/Library/Application Support/Longshot/data/profiles/default"; do
+        [ -f "$d/profile.json" ] && { echo "$d"; return; }
+      done ;;
     *)
       for d in "$base/$1" "$HOME/.var/app/"*"/data/$1"; do
         [ -d "$d" ] && { echo "$d"; return; }
@@ -57,8 +65,8 @@ data_dir() {
   echo ""
 }
 
-# how a target lays out mods: the yuzu family, Ryujinx or Atmosphere
-kind_of() { case "$1" in ryujinx) echo ryujinx ;; switch) echo switch ;; *) echo yuzu ;; esac; }
+# how a target lays out mods: the yuzu family, Ryujinx, Longshot or Atmosphere
+kind_of() { case "$1" in ryujinx) echo ryujinx ;; longshot) echo longshot ;; switch) echo switch ;; *) echo yuzu ;; esac; }
 
 # may $1 be written? Yes if it isn't there yet or --yes was given; otherwise ask
 replace_ok() {
@@ -84,6 +92,9 @@ layout() { # kind dir: sets EXEFS PATCHDIR LANGDIR OLD REMOVE
              OLD="$2/mods/contents/$TITLE_LC/ootgz"; REMOVE="$2/mods/contents/$TITLE_LC/$NAME" ;;
     switch)  EXEFS="$2/atmosphere/contents/$TITLE/exefs"; PATCHDIR="$2/atmosphere/exefs_patches/$NAME"
              LANGDIR="$2/$NAME/lang"; OLD="$2/atmosphere/exefs_patches/ootgz"; REMOVE="$PATCHDIR" ;;
+    longshot) EXEFS="$2/mods/$NAME/exefs"; PATCHDIR=""; MODROOT="$2/mods/$NAME"
+              LANGDIR="${XDG_DATA_HOME:-$HOME/.local/share}/Longshot/cache/0/$NAME/lang"
+              OLD="$2/mods/ootgz"; REMOVE="$2/mods/$NAME" ;;
   esac
 }
 
@@ -94,13 +105,15 @@ if [ -z "$TARGET" ]; then
   echo
   echo "Where should it go?"
   i=0; CHOICES=""
-  for e in lichii fritchii eden yuzu suyu sudachi citron torzu ryujinx; do
+  for e in lichii fritchii eden yuzu suyu sudachi citron torzu ryujinx longshot; do
     d=$(data_dir "$e")
     [ -n "$d" ] || continue
     i=$((i + 1)); CHOICES="$CHOICES$e|$d
 "
     echo "  $i. $e  ($d)"
   done
+  i=$((i + 1)); echo "  $i. Another Longshot profile folder (has profile.json)"; CHOICES="${CHOICES}longshot|
+"
   i=$((i + 1)); echo "  $i. Nintendo Switch SD card (Atmosphere)"; CHOICES="${CHOICES}switch|
 "
   i=$((i + 1)); echo "  $i. Another emulator folder (yuzu-style: has load and sdmc)"; CHOICES="${CHOICES}folder|
@@ -113,10 +126,12 @@ if [ -z "$TARGET" ]; then
 fi
 
 KIND=$(kind_of "$TARGET")
-case "$TARGET" in lichii|fritchii|eden|yuzu|suyu|sudachi|citron|torzu|ryujinx|switch|folder) ;; *) echo "Unknown target '$TARGET'."; exit 1 ;; esac
+case "$TARGET" in lichii|fritchii|eden|yuzu|suyu|sudachi|citron|torzu|ryujinx|longshot|switch|folder) ;; *) echo "Unknown target '$TARGET'."; exit 1 ;; esac
 [ -n "$TPATH" ] || [ "$TARGET" = switch ] || [ "$TARGET" = folder ] || TPATH=$(data_dir "$TARGET")
 if [ -z "$TPATH" ]; then
-  if [ "$KIND" = switch ]; then printf "SD card (its folder, e.g. /media/you/SWITCH): "; else printf "The emulator's user folder (with load and sdmc): "; fi
+  if [ "$KIND" = switch ]; then printf "SD card (its folder, e.g. /media/you/SWITCH): ";
+  elif [ "$KIND" = longshot ]; then printf "The Longshot profile folder (with profile.json): ";
+  else printf "The emulator's user folder (with load and sdmc): "; fi
   read -r TPATH
 fi
 TPATH=${TPATH%/}
@@ -134,6 +149,20 @@ if [ "$UNINSTALL" = 1 ]; then
   echo "Done. Your settings (in the SD card's $NAME folder) were kept; delete that folder to remove them too."
 else
   echo; echo "Installing sloperinaGZ in $TPATH"
+  if [ "$KIND" = longshot ]; then
+    [ -f "$LONGSHOT_DIR/mod.toml" ] && [ -f "$LONGSHOT_MODULE" ] && [ -f "$LONGSHOT_IPS" ] || { echo "Missing Longshot mod files in $LONGSHOT_DIR."; exit 1; }
+    replace_ok "$EXEFS/subsdk9" || exit 0
+    remove "$OLD" "  (an older ootgz install: two copies would clash)"
+    (
+      YES=1
+      copy_one "$LONGSHOT_DIR/mod.toml" "$MODROOT" mod.toml
+      copy_one "$LONGSHOT_MODULE" "$EXEFS" subsdk9
+      copy_one "$LONGSHOT_IPS" "$EXEFS" "$(basename "$LONGSHOT_IPS")"
+    )
+    [ -f "$TEMPLATE" ] && copy_one "$TEMPLATE" "$LANGDIR" template.json
+    echo; echo "Done. Enable sloperinaGZ in Longshot (Mods tab -> accept exefs prompt -> Restart to apply), then press R + right stick down for the menu."
+    exit 0
+  fi
   patch_dest=${PATCHDIR:-$EXEFS}
   replace_ok "$EXEFS/subsdk9" || exit 0
   for build in $BUILDS; do

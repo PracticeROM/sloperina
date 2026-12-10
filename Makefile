@@ -26,6 +26,11 @@ LDSCRIPT              = lib/ootgz.ld
 OBJDIR                = obj
 BINDIR                = bin
 DISTDIR               = dist
+LONGSHOT_DIR          = build/longshot
+LONGSHOT_OBJDIR       = $(OBJDIR)/longshot
+LONGSHOT_SRCDIR       = src/longshot
+LONGSHOT_BUILD_ID     = E0F3CCFAF50065AE4EA01EB5AEB13B1A45DA3348
+LONGSHOT_VERSION     ?= $(shell cat VERSION 2>/dev/null || echo 0.1.0)
 
 # Extra -D defines: make OPTIONS=...
 OPTIONS              ?=
@@ -121,7 +126,52 @@ dist: all
 	# the SD card: the translation template (tools/lang_template.py), sd:/sloperinaGZ/lang/
 	mkdir -p $(DISTDIR)/sd/$(NAME)/lang && cp lang/template.json $(DISTDIR)/sd/$(NAME)/lang/
 
-clean:
-	rm -rf $(OBJDIR) $(BINDIR) $(DISTDIR)
+# Longshot PC recompilation mod: builds unmodified src/ootgz/* into build/longshot/ with .eh_frame_hdr,
+# -fno-jump-tables, and link-time --wrap shims (src/longshot/longshot.c), then appends Longshot IPS records.
+LONGSHOT_CFLAGS       = $(filter-out -fno-asynchronous-unwind-tables -fno-unwind-tables,$(CFLAGS)) \
+                        -funwind-tables -fno-jump-tables
+LONGSHOT_WRAPS        = got_hook sdfs_mount swkbd_ask sys_mapped sys_ptr sys_read32 \
+                        _ZN2nn3hid6detail13GetNpadStatesEPiPNS0_16NpadFullKeyStateEiRKj \
+                        _ZN2nn3hid6detail13GetNpadStatesEPiPNS0_17NpadHandheldStateEiRKj \
+                        _ZN2nn3hid6detail13GetNpadStatesEPiPNS0_16NpadJoyDualStateEiRKj
+LONGSHOT_LDFLAGS      = $(LDFLAGS) -Wl,--eh-frame-hdr $(addprefix -Wl$(comma)--wrap=,$(LONGSHOT_WRAPS))
+comma                := ,
+LONGSHOT_OBJS         = $(patsubst $(SRCDIR)/%,$(LONGSHOT_OBJDIR)/%.o,$(basename $(SSRC) $(CSRC))) \
+                        $(LONGSHOT_OBJDIR)/longshot.o
 
-.PHONY: all dist clean nativepreview FORCE
+$(LONGSHOT_OBJDIR) $(LONGSHOT_DIR) $(LONGSHOT_DIR)/exefs:
+	mkdir -p $@
+$(LONGSHOT_OBJDIR)/%.o: $(SRCDIR)/%.c $(HDRS) | $(LONGSHOT_OBJDIR)
+	$(CC) $(LONGSHOT_CFLAGS) -I$(OBJDIR) -c $< -o $@
+$(LONGSHOT_OBJDIR)/menus.o $(LONGSHOT_OBJDIR)/memfile.o: $(OBJDIR)/build_info.h
+$(LONGSHOT_OBJDIR)/%.o: $(SRCDIR)/%.S | $(LONGSHOT_OBJDIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
+$(LONGSHOT_OBJDIR)/longshot.o: $(LONGSHOT_SRCDIR)/longshot.c $(HDRS) | $(LONGSHOT_OBJDIR)
+	$(CC) $(LONGSHOT_CFLAGS) -I$(OBJDIR) -c $< -o $@
+$(LONGSHOT_OBJDIR)/ootgz.elf: $(LONGSHOT_OBJS) $(LDSCRIPT) lib/imports.txt $(LONGSHOT_SRCDIR)/imports.txt | $(LONGSHOT_OBJDIR)
+	$(CC) $(ARCHFLAGS) $(LONGSHOT_LDFLAGS) -o $@ $(filter %.o,$^) $(LDLIBS)
+	@LC_ALL=C sort -u lib/imports.txt $(LONGSHOT_SRCDIR)/imports.txt > $(LONGSHOT_OBJDIR)/imports.txt; \
+	missing=$$($(TOOLS)readelf --dyn-syms -W $@ | awk '$$7=="UND" && $$8!="" {print $$8}' | LC_ALL=C sort -u | LC_ALL=C comm -23 - $(LONGSHOT_OBJDIR)/imports.txt); \
+	if [ -n "$$missing" ]; then echo "error: not defined, and not a known Longshot import:"; echo "$$missing"; rm -f $@; exit 1; fi
+$(LONGSHOT_DIR)/exefs/$(SUBSDK): $(LONGSHOT_OBJDIR)/ootgz.elf | $(LONGSHOT_DIR)/exefs
+	$(ELF2NSO) $< $@
+$(LONGSHOT_OBJDIR)/mklongshotips: $(LONGSHOT_SRCDIR)/mklongshotips.c | $(LONGSHOT_OBJDIR)
+	$(HOSTCC) -std=c11 -O2 -Wall -Wextra -o $@ $<
+$(LONGSHOT_DIR)/exefs/$(LONGSHOT_BUILD_ID).ips: $(BINDIR)/$(LONGSHOT_BUILD_ID).ips $(LONGSHOT_OBJDIR)/mklongshotips | $(LONGSHOT_DIR)/exefs
+	$(LONGSHOT_OBJDIR)/mklongshotips $< $@
+$(LONGSHOT_DIR)/mod.toml: VERSION | $(LONGSHOT_DIR)
+	{ printf '#:schema https://longshot.magicbean.dev/schemas/mod.schema.json\n'; \
+	  printf 'id = "local/sloperina"\n'; \
+	  printf 'name = "$(NAME)"\n'; \
+	  printf 'version = "$(LONGSHOT_VERSION)"\n'; \
+	  printf 'license = "MIT"\n'; \
+	  printf 'permissions = ["exefs"]\n\n'; \
+	  printf '[game]\n'; \
+	  printf 'builds = ["e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"]\n'; } > $@
+
+longshot: $(LONGSHOT_DIR)/exefs/$(SUBSDK) $(LONGSHOT_DIR)/exefs/$(LONGSHOT_BUILD_ID).ips $(LONGSHOT_DIR)/mod.toml
+
+clean:
+	rm -rf $(OBJDIR) $(BINDIR) $(DISTDIR) $(LONGSHOT_DIR)
+
+.PHONY: all dist longshot clean nativepreview FORCE

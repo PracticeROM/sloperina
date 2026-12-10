@@ -2,6 +2,7 @@
 obj/
 bin/
 dist/
+build/
 # Releases (scripts/make-release.sh)
 release/
 *.zip

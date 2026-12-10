@@ -1,0 +1,2 @@
+_ZN2nn2fs17MountCacheStorageEPKci
+_ZN2nn2fs18CreateCacheStorageEill
