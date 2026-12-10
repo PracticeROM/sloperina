@@ -1,0 +1,97 @@
+#include "features/scene/eventskip.hpp"
+
+#include <array>
+
+#include "app/binds.hpp"
+#include "app/ui/builder.hpp"
+#include "core/string.hpp"
+#include "game/events.hpp"
+#include "render/cpu_ui.hpp"
+
+namespace gz::features {
+
+namespace {
+
+constexpr u32 kRepeatFrames = 180;
+constexpr u32 kGiveUpFrames = kRepeatFrames * 10;
+
+void act_skip() noexcept { (void)g_eventskip.skip_now(); }
+
+}  // namespace
+
+constinit EventSkipFeature g_eventskip{};
+
+FixedString<64> EventSkipFeature::flow_name() const noexcept {
+  return game::current_event_flow_name();
+}
+
+bool EventSkipFeature::skip_now() noexcept {
+  using game::EventSkip;
+  if (!game::event_running()) {
+    render::post_notice("no cutscene is playing");
+    return false;
+  }
+  const EventSkip result = game::skip_current_event();
+  switch (result) {
+    case EventSkip::Timeline:
+      render::post_notice("cutscene skipped");
+      break;
+    case EventSkip::Ended:
+      render::post_notice("cutscene ended");
+      break;
+    case EventSkip::Refused:
+      render::post_notice("the game refused the skip");
+      return false;
+    default:
+      render::post_notice("event not found");
+      return false;
+  }
+  waiting_ = true;
+  repeat_ = result == EventSkip::Timeline;
+  waited_ = 0;
+  return true;
+}
+
+bool EventSkipFeature::end_now() noexcept {
+  return game::event_running() &&
+         (game::end_current_event() || game::skip_event_timelines() == game::EventSkip::Timeline);
+}
+
+void EventSkipFeature::on_frame(bool menu_open) noexcept {
+  if (!menu_open && app::binds().triggered(app::Command::EndCutscene))
+    (void)skip_now();
+  if (!waiting_)
+    return;
+  if (!game::event_active_or_busy()) {
+    waiting_ = false;
+    return;
+  }
+  if (++waited_ >= kGiveUpFrames) {
+    waiting_ = false;
+    render::post_notice("cutscene still playing, stopped skipping");
+    return;
+  }
+  if (repeat_ && (waited_ % kRepeatFrames) == 0)
+    (void)game::skip_event_timelines();
+}
+
+void EventSkipFeature::on_menu(app::MenuBuilder& root) noexcept {
+  root.submenu("scene", [](app::MenuBuilder& scene) {
+    scene.action("end cutscene", act_skip)
+        .hint("L: end the cutscene or event that's playing");
+  });
+}
+
+bool EventSkipFeature::remote_eventskip(std::string_view /*args*/, StringSink& out) noexcept {
+  out.cat(skip_now() ? "eventskip ok\n" : "eventskip: no event\n");
+  return true;
+}
+
+std::span<const app::FeatureVerb> EventSkipFeature::remote_verbs() const noexcept {
+  static constexpr std::array kVerbs{
+      app::feature_verb("eventskip", &EventSkipFeature::remote_eventskip),
+      app::feature_verb("skip", &EventSkipFeature::remote_eventskip)};
+  return kVerbs;
+}
+
+}  // namespace gz::features

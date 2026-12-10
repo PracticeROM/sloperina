@@ -4,7 +4,7 @@
 
 (StoryEvents.csv keeps the module's own cause column; this tool's goes in cause_from_scripts.)
 
-Flag logging (debug > flag logging; src/ootgz/flaglog.h) writes sd:/sloperinaGZ/flaglog/flags-NNN.csv: one row per
+Flag logging (debug > flag logging; src/features/debug/flaglog.hpp) writes sd:/sloperinaGZ/flaglog/flags-NNN.csv: one row per
 saved flag change, with the date and the names the module knows. This writes <name>-named.csv next to each, with
 these columns added (name filled in where the module left it empty):
 
@@ -53,6 +53,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gamefiles  # noqa: E402
+from byml import murmur3  # noqa: E402
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data")
 FIELDS_JSON = os.path.join(DATA, "gamedata_fields.json")
@@ -67,30 +68,6 @@ AREA_WINDOW = 8.0  # seconds after entering a map in which a change is put down 
 ITEM_PREFIX = "IsGet."
 VALUE_TYPES = ("Bool", "Int", "Enum", "Float", "String")
 ADDED_COLUMNS = ["name", "group", "description", "cause", "set_by", "npc", "dialogue", "match", "other_scripts"]
-
-
-def murmur3(text):
-    """MurmurHash3_x86_32, seed 0: the game's field and Enum choice hashes (src/ootgz/gamedata.c)."""
-    data = text.encode()
-    c1, c2, h = 0xCC9E2D51, 0x1B873593, 0
-    mask = 0xFFFFFFFF
-
-    def rotl(x, r):
-        return ((x << r) | (x >> (32 - r))) & mask
-
-    whole = len(data) // 4 * 4
-    for i in range(0, whole, 4):
-        k = rotl((struct.unpack_from("<I", data, i)[0] * c1) & mask, 15) * c2 & mask
-        h = (rotl(h ^ k, 13) * 5 + 0xE6546B64) & mask
-    tail = 0
-    for i, b in enumerate(data[whole:]):
-        tail |= b << (8 * i)
-    if len(data) & 3:
-        h ^= rotl(tail * c1 & mask, 15) * c2 & mask
-    h ^= len(data)
-    h = (h ^ (h >> 16)) * 0x85EBCA6B & mask
-    h = (h ^ (h >> 13)) * 0xC2B2AE35 & mask
-    return h ^ (h >> 16)
 
 
 # --- the fields ----------------------------------------------------------------------------------------------

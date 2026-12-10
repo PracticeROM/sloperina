@@ -114,3 +114,24 @@ class Byml:
 
 def load(data):
     return Byml(data).root
+
+
+def murmur3(text):
+    """MurmurHash3_x86_32, seed 0: the game's field and Enum choice hashes (murmur3 in src/core/hash.hpp)."""
+    data, mask = text.encode(), 0xFFFFFFFF
+    c1, c2, h = 0xCC9E2D51, 0x1B873593, 0
+
+    def rotl(x, r):
+        return ((x << r) | (x >> (32 - r))) & mask
+
+    whole = len(data) // 4 * 4
+    for i in range(0, whole, 4):
+        k = rotl(int.from_bytes(data[i:i + 4], "little") * c1 & mask, 15) * c2 & mask
+        h = (rotl(h ^ k, 13) * 5 + 0xE6546B64) & mask
+    tail = int.from_bytes(data[whole:], "little")
+    if len(data) & 3:
+        h ^= rotl(tail * c1 & mask, 15) * c2 & mask
+    h ^= len(data)
+    h = (h ^ (h >> 16)) * 0x85EBCA6B & mask
+    h = (h ^ (h >> 13)) * 0xC2B2AE35 & mask
+    return h ^ (h >> 16)

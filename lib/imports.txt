@@ -24,6 +24,8 @@ atan2f
 cosf
 free
 hypotf
+memchr
+memcmp
 memcpy
 memmove
 memset

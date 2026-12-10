@@ -1161,7 +1161,7 @@ the probes' workings, what switches the flags off, and the void areas' shapes.
     Voids.
 
   None of them is set while the probe hasn't run since its reset (`+0xA8` bit 1 clear), while
-  `[[main+0x4C7E090]+0x68]` ≠ 0 (an event running: talking, a chest, a cutscene, a loading zone) or while P`+0x1C54`
+  `[[main+0x4E94840]+0x68]` ≠ 0 (the event manager's `+0x68`, §"The event manager": an event running: talking, a chest, a cutscene, a loading zone) or while P`+0x1C54`
   bit 0 (the frame after an event). `main+0x82C510` turns them into the void (its type at P`+0x191C`); it only runs
   with Link's own update, so nothing voids while the game is paused (the ocarina, the menus).
 - **The void areas** are placed `Area` actors that a layout's `AiGroups` tie to a logic module

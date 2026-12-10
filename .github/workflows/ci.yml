@@ -23,8 +23,11 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Run host tests and checks
+        run: make -j"$(nproc)" test
+
       - name: Build and stage install trees
-        run: ./docker-make dist
+        run: ./docker-make dist DEBUG_INFO=
 
       - name: Set artifact names
         id: stage

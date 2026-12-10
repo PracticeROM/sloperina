@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Send a script to sloperinaGZ's command file (src/ootgz/remote.h) and print what it did.
+"""Send a script to sloperinaGZ's command file (src/app/remote.hpp) and print what it did.
 
     python3 tools/remote.py "fire savepos" "wait 30" "fire loadpos"
     python3 tools/remote.py < setup.txt
@@ -85,7 +85,7 @@ def send(sd, lines, timeout=30.0, wait_free=10.0, show=print):
                 ident, _, text = rest.partition(" ")
                 if ident != tag:
                     continue
-                if text == "end":
+                if text == "end" or text.startswith("end "):  # "end (onerr stop)"
                     ended = True
                     break
                 results.append((int(frame) if frame.isdigit() else -1, text))

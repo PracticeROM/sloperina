@@ -1,9 +1,15 @@
 #!/bin/sh
-# Run make inside the devkitpro/devkita64 image (no local devkitPro install needed).
+# Run make inside the pinned devkitpro/devkita64 image (no local devkitPro install needed).
 #   ./docker-make            build
+#   ./docker-make test       run layer check, host syntax check, and host unit tests
 #   ./docker-make dist       build and stage install trees in dist/
 set -e
 cd "$(dirname "$0")"
+IMAGE="devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282"
 exec docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/src -w /src \
   -e PACKAGE_VERSION="$(v=$(cat VERSION 2>/dev/null || echo 0); d=$(git describe --tags --always --dirty 2>/dev/null || echo unknown); [ "$d" = "v$v" ] && echo "$v" || echo "$v ($d)")" \
-  devkitpro/devkita64:latest sh -c 'command -v make >/dev/null || { echo "make missing in image"; exit 1; }; make "$@"' make "$@"
+  "$IMAGE" sh -c '
+    command -v make >/dev/null || { echo "make missing in image"; exit 1; }
+    case " $* " in *" -j"*) ;; *) set -- -j"$(nproc)" "$@" ;; esac
+    exec make "$@"
+  ' make "$@"

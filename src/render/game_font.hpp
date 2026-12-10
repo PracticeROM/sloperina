@@ -1,0 +1,74 @@
+#pragma once
+
+#include <span>
+#include <string_view>
+
+#include "core/types.hpp"
+
+namespace gz::render {
+
+enum class FontFace : u8 {
+  Regular = 0,
+  Bold = 1,
+  Glyphs = 2,  // External.Nin_Ounce_NVN2.bfotf.zs (Switch button glyphs U+E040..U+E090)
+  Count = 3,
+};
+
+// External font button glyph codepoints.
+namespace glyph {
+inline constexpr u32 kBtnA = 0xE040u;
+inline constexpr u32 kBtnB = 0xE041u;
+inline constexpr u32 kBtnX = 0xE042u;
+inline constexpr u32 kBtnY = 0xE043u;
+inline constexpr u32 kBtnL = 0xE044u;
+inline constexpr u32 kBtnR = 0xE045u;
+inline constexpr u32 kBtnZL = 0xE046u;
+inline constexpr u32 kBtnZR = 0xE047u;
+inline constexpr u32 kBtnPower = 0xE048u;
+inline constexpr u32 kDpad = 0xE049u;
+inline constexpr u32 kHome = 0xE04Au;
+inline constexpr u32 kPlus = 0xE04Bu;
+inline constexpr u32 kMinus = 0xE04Cu;
+inline constexpr u32 kLStickDown = 0xE050u;
+inline constexpr u32 kRStickDown = 0xE051u;
+inline constexpr u32 kLStickPress = 0xE056u;
+inline constexpr u32 kRStickPress = 0xE057u;
+inline constexpr u32 kLStick = 0xE05Eu;
+inline constexpr u32 kRStick = 0xE05Fu;
+inline constexpr u32 kDpadUp = 0xE060u;
+inline constexpr u32 kDpadDown = 0xE061u;
+inline constexpr u32 kDpadLeft = 0xE062u;
+inline constexpr u32 kDpadRight = 0xE063u;
+inline constexpr u32 kDpadUpDown = 0xE064u;
+inline constexpr u32 kDpadLeftRight = 0xE065u;
+inline constexpr u32 kGear = 0xE067u;
+inline constexpr u32 kArrowRight = 0xE087u;
+inline constexpr u32 kArrowLeft = 0xE088u;
+inline constexpr u32 kArrowUp = 0xE089u;
+inline constexpr u32 kArrowDown = 0xE08Au;
+inline constexpr u32 kClose = 0xE08Fu;
+inline constexpr u32 kTriforce = 0xE090u;
+}  // namespace glyph
+
+// Maps a button index (platform::btn_idx::*) to its External font codepoint (0 if none, e.g. SL/SR).
+u32 button_index_to_glyph(int button_index) noexcept;
+
+struct RasterGlyph {
+  const u8* bitmap = nullptr;  // 1-byte alpha coverage, w * h
+  i32 w = 0;
+  i32 h = 0;
+  i32 xoff = 0;
+  i32 yoff = 0;
+  i32 advance = 0;
+  u32 key = 0;
+};
+
+// Loads Nintendo's ClarimoUDPE-Regular & DemiBold BFOTF fonts from RomFS on the game thread.
+bool game_font_load() noexcept;
+bool game_font_ready() noexcept;
+// Rasterizes or fetches a cached antialiased glyph on the render thread.
+const RasterGlyph* game_font_glyph(FontFace face, u32 codepoint, i32 pixel_height) noexcept;
+i32 game_font_ascent(FontFace face, i32 pixel_height) noexcept;
+i32 game_font_kern(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept;
+
+}  // namespace gz::render

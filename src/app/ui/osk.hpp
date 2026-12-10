@@ -1,0 +1,69 @@
+#pragma once
+
+#include <string_view>
+
+#include "app/ui/menu.hpp"
+#include "core/string.hpp"
+#include "core/types.hpp"
+#include "render/cpu_ui.hpp"
+
+namespace gz::app::ui {
+
+enum class OskResult : u8 {
+  Active = 0,
+  Confirmed = 1,
+  Cancelled = 2,
+};
+
+// In-menu on-screen keyboard and swkbd bridge.
+class OskState {
+ public:
+  constexpr OskState() noexcept = default;
+
+  void open(std::string_view title, std::string_view initial, usize max_len = 63,
+            SmallAction<24> on_commit = {}) noexcept;
+  void close() noexcept { active_ = false; }
+  constexpr bool active() const noexcept { return active_; }
+
+  OskResult update(u32 fired_buttons) noexcept;
+  OskResult update_binds(BindManager& bm) noexcept;
+  void render(render::TextPanel& panel) const noexcept;
+
+  constexpr std::string_view text() const noexcept { return text_.view(); }
+  constexpr usize cursor() const noexcept { return cursor_; }
+
+ private:
+  static constexpr i32 kKeyRows = 4;
+  static constexpr i32 kTotalRows = 7;  // 0=text, 1..4=keys, 5=cmds, 6=return
+  static constexpr i32 kCmdCount = 5;   // shift, space, back, del, ok
+
+  void replace_range(usize pos, usize len, std::string_view repl) noexcept;
+  void insert_char(char ch) noexcept;
+  void erase_before_cursor() noexcept;
+  void erase_at_cursor() noexcept;
+  void move_row(i32 delta) noexcept;
+  void move_col(i32 delta) noexcept;
+  void move_cursor(i32 delta) noexcept;
+  void type_selected_key() noexcept;
+  OskResult confirm() noexcept;
+
+  bool active_ = false;
+  bool shift_ = false;
+  i32 nav_row_ = 1;  // 0=text, 1..4=key rows, 5=cmd row, 6=return
+  i32 key_col_ = 0;  // 0..9
+  i32 cmd_col_ = 0;  // 0..4
+  usize cursor_ = 0;
+  usize max_len_ = 63;
+  FixedString<32> title_{};
+  FixedString<64> text_{};
+  SmallAction<24> on_commit_{};
+};
+
+OskState& osk() noexcept;
+
+// Unified text input entry point: tries platform::show_swkbd() when `use_system_keyboard` is true,
+// falling back cleanly to the in-menu OskState modal.
+void open_text_input(std::string_view title, std::string_view initial, usize max_len,
+                     bool use_system_keyboard, SmallAction<24> on_commit) noexcept;
+
+}  // namespace gz::app::ui

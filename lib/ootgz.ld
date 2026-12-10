@@ -14,6 +14,9 @@ PHDRS
 
 SECTIONS
 {
+  /* The module is never unloaded: global destructors and their exit code are dropped. */
+  /DISCARD/ : { *(.fini_array .fini_array.*) *(.text.exit .text.exit.*) }
+
   . = 0;
 
   .text : {
@@ -51,7 +54,6 @@ SECTIONS
     KEEP(*(.init_array))
     PROVIDE_HIDDEN(__init_array_end = .);
   } :data
-  .fini_array : { KEEP(*(.fini_array .fini_array.*)) } :data
   .dynamic : {
     HIDDEN(__dynamic_start__ = .);
     *(.dynamic)

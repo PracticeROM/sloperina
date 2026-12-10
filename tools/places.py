@@ -1,4 +1,4 @@
-"""Build places.json: the rooms, grottos and interiors of every map, for the explorer (src/ootgz/placer.c).
+"""Build places.json: the rooms, grottos and interiors of every map, for the explorer (src/features/debug/placer.cpp).
 
     python places.py              writes ../data/places.json (needs OOTMENU_NUP and zstandard)
 

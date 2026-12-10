@@ -1,0 +1,286 @@
+#include <algorithm>
+#include <string_view>
+
+#include "render/gpu/gpu_state.hpp"
+
+namespace gz::render {
+
+using namespace gz::render::gpu;
+using namespace gz::render::gpu::detail;
+using namespace gz::render::theme;  // the UI palette
+
+namespace {
+
+void paint_line_profile(u8* base, i32 ax, i32 ay, i32 w, i32 h) noexcept {
+  // Smooth symmetric vertical anti-aliased line profile.
+  const f32 mid = static_cast<f32>(h) * 0.5f;
+  paint_rg8(base, ax, ay, w, h, [&](f32, f32 fy) {
+    const f32 d = (fy - mid) / mid;
+    const f32 ad = d < 0.0f ? -d : d;
+    // Solid core up to 0.5, smooth falloff to 0 at 1.0.
+    f32 a = 1.0f;
+    if (ad >= 1.0f)
+      a = 0.0f;
+    else if (ad > 0.5f)
+      a = smooth((1.0f - ad) / 0.5f);
+    return Rg8{255u, cov8(std::clamp(a, 0.0f, 1.0f))};
+  });
+}
+
+void paint_tri_mask(u8* base, i32 ax, i32 ay, i32 w, i32 h) noexcept {
+  // Right triangle mask in [0,1]^2 where u + v <= 1, anti-aliased along the hypotenuse.
+  const f32 inv_w = 1.0f / static_cast<f32>(w);
+  const f32 inv_h = 1.0f / static_cast<f32>(h);
+  const f32 aa = 1.25f * inv_w;
+  paint_rg8(base, ax, ay, w, h, [&](f32 fx, f32 fy) {
+    const f32 d = 1.0f - (fx * inv_w + fy * inv_h);
+    return Rg8{255u, cov8(std::clamp(d / aa + 0.5f, 0.0f, 1.0f))};
+  });
+}
+
+}  // namespace
+
+namespace gpu {
+
+// Shelf-allocates a w x h slot (plus 1px gutter), resetting the atlas map when full.
+void alloc_atlas_slot(i32 w, i32 h, i32& ax, i32& ay) noexcept {
+  auto reset = [] {
+    g_atlas_count = 0;
+    g_atlas_cx = 1;
+    g_atlas_cy = 1;
+    g_atlas_row_h = 0;
+  };
+  if (g_atlas_count >= g_atlas_map.size())
+    reset();
+  if (g_atlas_cx + w + 1 >= kAtlasW) {
+    g_atlas_cx = 1;
+    g_atlas_cy += g_atlas_row_h + 1;
+    g_atlas_row_h = 0;
+  }
+  if (g_atlas_cy + h + 1 >= kAtlasH)
+    reset();
+  ax = g_atlas_cx;
+  ay = g_atlas_cy;
+  g_atlas_cx += w + 1;
+  if (h > g_atlas_row_h)
+    g_atlas_row_h = h;
+}
+
+void mark_dirty(i32 ay, i32 h) noexcept {
+  if (ay < g_dirty_y0) g_dirty_y0 = ay;
+  if (ay + h > g_dirty_y1) g_dirty_y1 = ay + h;
+}
+
+const AtlasEntry* get_or_paint_shape(u32 key, i32 w, i32 h,
+                                     void (*paint)(u8* staging_base, i32 ax, i32 ay, i32 w,
+                                                   i32 h) noexcept) noexcept {
+  for (usize i = 0; i < g_atlas_count; ++i) {
+    if (g_atlas_map[i].key == key)
+      return &g_atlas_map[i];
+  }
+  if (w <= 0 || h <= 0 || w >= kAtlasW - 4 || h >= kAtlasH - 4)
+    return nullptr;
+  i32 ax, ay;
+  alloc_atlas_slot(w, h, ax, ay);
+
+  paint(g_data_mem.data() + g_off_staging, ax, ay, w, h);
+  mark_dirty(ay, h);
+
+  AtlasEntry& e = g_atlas_map[g_atlas_count++];
+  e = AtlasEntry{key, ax, ay, w, h};
+  return &e;
+}
+
+const AtlasEntry* get_or_paint_shape_arg(
+    u32 key, i32 w, i32 h,
+    void (*paint)(u8* staging_base, i32 ax, i32 ay, i32 w, i32 h, const void* arg) noexcept,
+    const void* arg) noexcept {
+  for (usize i = 0; i < g_atlas_count; ++i) {
+    if (g_atlas_map[i].key == key)
+      return &g_atlas_map[i];
+  }
+  if (w <= 0 || h <= 0 || w >= kAtlasW - 4 || h >= kAtlasH - 4)
+    return nullptr;
+  i32 ax, ay;
+  alloc_atlas_slot(w, h, ax, ay);
+
+  paint(g_data_mem.data() + g_off_staging, ax, ay, w, h, arg);
+  mark_dirty(ay, h);
+
+  AtlasEntry& e = g_atlas_map[g_atlas_count++];
+  e = AtlasEntry{key, ax, ay, w, h};
+  return &e;
+}
+
+void push_ctrl_image(int dev, f32 x, f32 y, f32 w, f32 h, const f32 st[4], GpuColor col) noexcept {
+  if (dev < 0 || dev > 2 || !g_ctrl_ok[dev] || w <= 0.0f || h <= 0.0f || g_n_quads >= kFrameQuads)
+    return;
+  Quad& q = g_quads[g_n_quads++];
+  q = make_quad(x, y, w, h, col);
+  q.u0 = st[0];
+  q.v0 = st[1];
+  q.u1 = st[2];
+  q.v1 = st[3];
+  q.textured = true;
+  q.tex_slot = static_cast<u8>(2 + dev);
+}
+
+void push_atlas_entry(const AtlasEntry* ae, f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept {
+  if (!ae || g_n_quads >= kFrameQuads)
+    return;
+  Quad& q = g_quads[g_n_quads++];
+  q = make_quad(x, y, w, h, c);
+  q.u0 = static_cast<f32>(ae->x) / static_cast<f32>(kAtlasW);
+  q.v0 = static_cast<f32>(ae->y) / static_cast<f32>(kAtlasH);
+  q.u1 = static_cast<f32>(ae->x + ae->w) / static_cast<f32>(kAtlasW);
+  q.v1 = static_cast<f32>(ae->y + ae->h) / static_cast<f32>(kAtlasH);
+  q.textured = true;
+}
+
+const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept {
+  for (usize i = 0; i < g_atlas_count; ++i) {
+    if (g_atlas_map[i].key == rg.key)
+      return &g_atlas_map[i];
+  }
+  if (!rg.bitmap || rg.w <= 0 || rg.h <= 0)
+    return nullptr;
+
+  const i32 pw = rg.w + 2;
+  const i32 ph = rg.h + 2;
+  i32 ax, ay;
+  alloc_atlas_slot(pw, ph, ax, ay);
+
+  // Bake glyph + 1px dark drop shadow into RG8 staging buffer (R = luminance, G = alpha).
+  u8* staging = g_data_mem.data() + g_off_staging;
+  for (i32 y = 0; y < ph; ++y) {
+    u8* row = staging + static_cast<usize>(ay + y) * kAtlasStride + static_cast<usize>(ax) * 2u;
+    for (i32 x = 0; x < pw; ++x) {
+      const u8 fg = (x < rg.w && y < rg.h)
+                        ? rg.bitmap[static_cast<usize>(y) * static_cast<usize>(rg.w) +
+                                    static_cast<usize>(x)]
+                        : 0u;
+      const u8 sh = (x >= 1 && y >= 1 && (x - 1) < rg.w && (y - 1) < rg.h)
+                        ? static_cast<u8>(
+                              (rg.bitmap[static_cast<usize>(y - 1) * static_cast<usize>(rg.w) +
+                                         static_cast<usize>(x - 1)] *
+                               190u) /
+                              255u)
+                        : 0u;
+      const u32 out_a = fg + ((sh * (255u - fg)) / 255u);
+      const u8 lum = out_a > 0 ? static_cast<u8>((fg * 255u) / out_a) : 0u;
+      row[static_cast<usize>(x) * 2u + 0u] = lum;
+      row[static_cast<usize>(x) * 2u + 1u] = static_cast<u8>(out_a > 255u ? 255u : out_a);
+    }
+  }
+  mark_dirty(ay, ph);
+
+  AtlasEntry& e = g_atlas_map[g_atlas_count++];
+  e = AtlasEntry{rg.key, ax, ay, pw, ph};
+  return &e;
+}
+
+f32 measure_text(std::string_view text, FontFace face, i32 px_h) noexcept {
+  f32 w = 0.0f;
+  u32 prev = 0;
+  for (char ch : text) {
+    const u32 cp = static_cast<u8>(ch);
+    if (prev != 0)
+      w += static_cast<f32>(game_font_kern(face, prev, cp, px_h));
+    const auto* rg = game_font_glyph(face, cp, px_h);
+    if (rg)
+      w += static_cast<f32>(rg->advance);
+    prev = cp;
+  }
+  return w;
+}
+
+void push_text_scaled(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h, GpuColor c,
+                      f32 scale_about_start) noexcept {
+  const i32 asc = game_font_ascent(face, px_h);
+  const f32 mid_y = y + static_cast<f32>(px_h) * 0.5f;
+  f32 cx = 0.0f;
+  u32 prev = 0;
+  for (char ch : text) {
+    const u32 cp = static_cast<u8>(ch);
+    if (prev != 0)
+      cx += static_cast<f32>(game_font_kern(face, prev, cp, px_h));
+    const auto* rg = game_font_glyph(face, cp, px_h);
+    if (!rg) {
+      prev = cp;
+      continue;
+    }
+    if (const auto* ae = get_atlas_glyph(*rg)) {
+      const f32 gx = cx + static_cast<f32>(rg->xoff);
+      const f32 gy = static_cast<f32>(asc + rg->yoff) - static_cast<f32>(px_h) * 0.5f;
+      push_atlas_entry(ae, x + gx * scale_about_start, mid_y + gy * scale_about_start,
+                       static_cast<f32>(ae->w) * scale_about_start,
+                       static_cast<f32>(ae->h) * scale_about_start, c);
+    }
+    cx += static_cast<f32>(rg->advance);
+    prev = cp;
+  }
+}
+
+void push_text(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h, GpuColor c) noexcept {
+  push_text_scaled(x, y, text, face, px_h, c);
+}
+
+
+void push_line(f32 x0, f32 y0, f32 x1, f32 y1, f32 width, GpuColor col) noexcept {
+  if (g_n_quads >= kFrameQuads || width <= 0.0f || col.a <= 0.001f)
+    return;
+  const f32 dx = x1 - x0;
+  const f32 dy = y1 - y0;
+  const f32 len = fast_sqrtf(dx * dx + dy * dy);
+  if (len < 0.01f)
+    return;
+  constexpr u32 kLineProfileKey = 0x51000010u;
+  const auto* ae = get_or_paint_shape(kLineProfileKey, 4, 32, paint_line_profile);
+  if (!ae)
+    return;
+  const f32 h = width * 2.0f;
+  const f32 c = dx / len;
+  const f32 sn = dy / len;
+  Quad q = make_quad(x0 + sn * (h * 0.5f), y0 - c * (h * 0.5f), len, h, col);
+  q.custom_xform = true;
+  q.m00 = c;
+  q.m01 = -sn;
+  q.m10 = sn;
+  q.m11 = c;
+  const f32 sm = (static_cast<f32>(ae->x) + 2.0f) / static_cast<f32>(kAtlasW);
+  q.u0 = sm;
+  q.u1 = sm;
+  q.v0 = static_cast<f32>(ae->y) / static_cast<f32>(kAtlasH);
+  q.v1 = static_cast<f32>(ae->y + ae->h) / static_cast<f32>(kAtlasH);
+  q.textured = true;
+  g_quads[g_n_quads++] = q;
+}
+
+void push_tri_2d(f32 ax, f32 ay, f32 bx, f32 by, f32 cx, f32 cy, GpuColor col) noexcept {
+  if (g_n_quads >= kFrameQuads || col.a <= 0.001f)
+    return;
+  // Skip degenerate or huge off-screen triangles.
+  const f32 area2 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  if (area2 > -0.25f && area2 < 0.25f)
+    return;
+  constexpr u32 kTriMaskKey = 0x51000011u;
+  const auto* ae = get_or_paint_shape(kTriMaskKey, 32, 32, paint_tri_mask);
+  if (!ae)
+    return;
+  Quad q = make_quad(ax, ay, 1.0f, 1.0f, col);
+  q.custom_xform = true;
+  q.m00 = bx - ax;
+  q.m01 = cx - ax;
+  q.m10 = by - ay;
+  q.m11 = cy - ay;
+  q.u0 = static_cast<f32>(ae->x) / static_cast<f32>(kAtlasW);
+  q.u1 = static_cast<f32>(ae->x + ae->w) / static_cast<f32>(kAtlasW);
+  q.v0 = static_cast<f32>(ae->y) / static_cast<f32>(kAtlasH);
+  q.v1 = static_cast<f32>(ae->y + ae->h) / static_cast<f32>(kAtlasH);
+  q.textured = true;
+  g_quads[g_n_quads++] = q;
+}
+
+}  // namespace gpu
+
+}  // namespace gz::render
