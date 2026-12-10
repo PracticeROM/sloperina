@@ -29,7 +29,7 @@ const char *const watch_labels[W_COUNT] = {
   "x", "y", "z", "facing", "move angle", "speed", "y speed", "camera angle", "camera pitch",
   "camera dist", "input", "stick", "lag", "timer", "frame", "map", "air wall", "jump height",
   "safety", "safety flags", "time of day", "door closes", "drown timer",
-  "fade timer", "respawn in", "drown state", "respawn x", "respawn y", "respawn z", /* (the label column is 12 wide) */
+  "fade timer", "respawn in", "drown state", "respawn x", "respawn y", "respawn z", "void phase", /* (the label column is 12 wide) */
 };
 const char *const watches_corner_names[GFX_NPLACES] = { "top-left", "top-right", "bottom-left", "bottom-right",
                                                        "top-centre", "bottom-centre", "custom" };
@@ -315,6 +315,12 @@ static void input_display_frame(bool menu_open, bool shown)
 #define LINK_PLAYER_PTR 0x270
 #define PLAYER_PTR 0x358
 #define PLAYER_JS_HEIGHT 0x18E8
+/* Void phase: the void check (ground probe) object is [[link + 0x270] + 0x460]; its s32 at +0x1160 picks
+ * which of probe C's 10 ray sets runs this frame. Each run (main+0x38AEF0): +1 while it's below 9 and probe
+ * C remembers a point (+0xBBC bit 0), else 0. It restarts at entering an area or loading the game save, a
+ * memfile keeps it, it stands still while the game is paused (measured live, 2026-12-09). */
+#define LINK_PROBE_PTR 0x460
+#define PROBE_VOID_PHASE 0x1160
 
 /* the camera (link.h): position, then look-at, 3 floats each */
 #define CAMERA_POS 0x38
@@ -461,6 +467,27 @@ bool js_height_address(uintptr_t *addr)
   return true;
 }
 
+bool void_phase_address(uintptr_t *addr)
+{
+  uintptr_t p = link_actor();
+  if (!p || p > UINTPTR_MAX - LINK_PLAYER_PTR)
+    return false;
+  p = sys_ptr(p + LINK_PLAYER_PTR);
+  if (!p || p > UINTPTR_MAX - LINK_PROBE_PTR)
+    return false;
+  p = sys_ptr(p + LINK_PROBE_PTR);
+  if (!p || p > UINTPTR_MAX - PROBE_VOID_PHASE)
+    return false;
+  *addr = p + PROBE_VOID_PHASE;
+  return true;
+}
+
+static uintptr_t void_phase_addr(void)
+{
+  uintptr_t addr;
+  return void_phase_address(&addr) && !(addr & 3) && sys_mapped(addr, 4, SYS_PERM_R) ? addr : 0;
+}
+
 static bool js_height(float *out)
 {
   uintptr_t addr;
@@ -489,7 +516,7 @@ static const dkind_t kind_of[W_COUNT] = {
   [W_JS_HEIGHT] = DK_F32, [W_SAFETY] = DK_TEXT, [W_SAFETY_FLAGS] = DK_FLAGS, [W_TIME_OF_DAY] = DK_CLOCK,
   [W_DOOR_CLOSE] = DK_TEXT, [W_DROWN] = DK_TEXT, [W_FADE_OUT] = DK_TEXT,
   [W_RESPAWN] = DK_TEXT, [W_DROWN_STATE] = DK_TEXT, [W_RESPAWN_X] = DK_FLOAT, [W_RESPAWN_Y] = DK_FLOAT,
-  [W_RESPAWN_Z] = DK_FLOAT,
+  [W_RESPAWN_Z] = DK_FLOAT, [W_VOID_PHASE] = DK_COUNT,
 };
 
 /* Each kind's types, in the order of its names below. A float: decimal (f32), whole number (s32) or the
@@ -730,6 +757,15 @@ void watch_text(watch_t watch, char *buf, int len)
         snprintf(buf, len, "N/A");
       break;
     }
+    case W_VOID_PHASE: {
+      uintptr_t a = void_phase_addr();
+      uint32_t v;
+      if (a && sys_read32(a, &v))
+        count_text((int32_t)v, type, buf, len);
+      else
+        snprintf(buf, len, "N/A");
+      break;
+    }
     case W_SAFETY: case W_SAFETY_FLAGS: {
       uint16_t flags;
       uint32_t name_hash;
@@ -874,7 +910,7 @@ bool watch_entry_has_address(const watch_entry_t *entry)
     case W_MEMORY: case W_X: case W_Y: case W_Z: case W_FACING: case W_MOVE_ANGLE: case W_SPEED:
     case W_Y_SPEED: case W_CAMERA_ANGLE: case W_CAMERA_PITCH: case W_CAMERA_DIST: case W_FRAME:
     case W_MAP: case W_JS_HEIGHT: case W_SAFETY: case W_SAFETY_FLAGS: case W_TIME_OF_DAY:
-    case W_DOOR_CLOSE: case W_DROWN: case W_FADE_OUT: case W_RESPAWN: case W_DROWN_STATE:
+    case W_DOOR_CLOSE: case W_DROWN: case W_FADE_OUT: case W_RESPAWN: case W_DROWN_STATE: case W_VOID_PHASE:
       return true;
     default:
       return false;
@@ -886,7 +922,7 @@ bool watch_entry_can_lock(const watch_entry_t *entry)
   switch (entry->id) {
     case W_MEMORY: case W_X: case W_Y: case W_Z: case W_FACING: case W_Y_SPEED: case W_FRAME:
     case W_JS_HEIGHT: case W_SAFETY: case W_SAFETY_FLAGS: case W_TIME_OF_DAY: case W_DOOR_CLOSE:
-    case W_DROWN: case W_FADE_OUT: case W_RESPAWN: case W_DROWN_STATE:
+    case W_DROWN: case W_FADE_OUT: case W_RESPAWN: case W_DROWN_STATE: case W_VOID_PHASE:
       return true;
     default:
       return false;
@@ -948,6 +984,10 @@ bool watch_entry_address(const watch_entry_t *entry, uintptr_t *addr, int *mw_ty
       break;
     case W_JS_HEIGHT:
       found = js_height_addr();
+      break;
+    case W_VOID_PHASE:
+      found = void_phase_addr();
+      type = MW_S32;
       break;
     case W_SAFETY: case W_SAFETY_FLAGS: { /* the setting's name hash (u32), the flags (u16) */
       uintptr_t flags_addr, hash_addr;

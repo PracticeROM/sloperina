@@ -39,7 +39,7 @@ _Static_assert(sizeof(uintptr_t) == 8 && sizeof(float) == 4, "requires a 64-bit 
 _Static_assert(W_X == 0 && W_AIRWALL == 16 && W_JS_HEIGHT == 17, "keep saved watch IDs stable");
 _Static_assert(W_SAFETY == 18 && W_SAFETY_FLAGS == 19 && W_TIME_OF_DAY == 20 && W_DOOR_CLOSE == 21 && W_DROWN == 22 && W_FADE_OUT == 23 &&
                    W_RESPAWN == 24 && W_DROWN_STATE == 25 && W_RESPAWN_X == 26 && W_RESPAWN_Y == 27 &&
-                   W_RESPAWN_Z == 28 && W_COUNT == 29,
+                   W_RESPAWN_Z == 28 && W_VOID_PHASE == 29 && W_COUNT == 30,
                "keep saved watch IDs stable");
 
 uintptr_t z64hd_main;

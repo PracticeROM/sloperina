@@ -1790,6 +1790,7 @@
     "void out, ground edge:": "",
     "void out, outer box:": "",
     "void out:": "",
+    "void phase": "",
     "volvagia stage": "",
     "w%d %s owner %#lx state %#llx layer %#llx mask %#llx contacts %d on %d world %d, %u points r %.2f ": "",
     "waiting": "",

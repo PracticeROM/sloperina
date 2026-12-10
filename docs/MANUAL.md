@@ -404,7 +404,7 @@ Under the list:
 
 - **📁 (known watches)**: the built-in watches: x, y, z, facing, move angle, speed, y speed, camera angle /
   pitch / distance, input, stick, lag, timer, frame, map, air wall, jump height, safety, safety flags, time of
-  day, door closes, drown timer, fade timer, respawn in, drown state, respawn x / y / z. Each can be in the list once. **door closes** is for the
+  day, door closes, drown timer, fade timer, respawn in, drown state, respawn x / y / z, void phase. Each can be in the list once. **door closes** is for the
   door chosen in the actor browser (its **close timer watch**), and **drown state**, **drown timer**, **fade timer**
   **respawn in** and **respawn x** / **y** / **z** for the animal chosen there (its **drown timer watches**): added from here, they show
   **-** until one is. They're not kept for the next start, since that door or animal will be gone by then.
@@ -413,6 +413,8 @@ Under the list:
   **safety** and **safety flags** show the game's safety section, below.
   **time of day** is the game's clock: **24h** as a gossip stone tells it (`21:05`, the default), **12h**
   (`9:05 PM`) or **sec**, the seconds into the day (0 to 86399). **N/A** while there's no clock (not in play).
+  **void phase** is the void check's 10-frame counter (0 to 9), which picks the rays its far ground probe casts
+  that frame.
 - **+ (custom watch)**: a watch of any memory address. Type the address (D-pad left / right: digit, up / down:
   change it), **L** to add. It starts from your last memory watch, as in gz. One watch per address. Changed your
   mind? **B**, or D-pad left past the first digit to the **x** that takes the folder's place and **L**: no watch is
