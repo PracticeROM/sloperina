@@ -26,6 +26,10 @@ constexpr f32 kInputTextFill = 0.90f;
 constexpr f32 kCtrlPicW = 1160.0f;
 constexpr f32 kCtrlPicH = 680.0f;
 constexpr f32 kHeldAlpha = 0.70f;
+// gz's controller grid: its readouts' row starts (4 + 1 + 9 x 10) font pixels down; the grid is 10 rows
+// (10 x 10 + 8) high
+constexpr i32 kPadReadoutsFp = 95;
+constexpr i32 kPadGridFp = 108;
 
 struct CtrlSpot {
   i16 x, y, r;
@@ -305,18 +309,26 @@ void measure_input_display_gpu(const InputDisplayFrame& pad, f32 fp_px, f32 band
     content_w = 21.0f * kInputCellW * sc;
     content_h = (kInputTextTop + 1.0f + 4.0f * kInputCellHt + kInputTextTop - 3.0f) * sc;
   } else {
-    content_h = (kInputTextTop + 1.0f + 10.0f * kInputCellHt + kInputTextTop) * sc;
+    // gz's grid of it (20 x 10 cells, the readouts in the last row) and its band (0.0.18's nativeui.c): the
+    // picture as wide as it is at the height left above the readouts, a cell each side; the band a font
+    // pixel above and below it, its fades and padding at the sides in the watches' scale when joined
+    const i32 su = static_cast<i32>(sc * static_cast<f32>(kScaleOne) + 0.5f);
+    const i32 grid_h = (kPadGridFp * su + kScaleOne - 1) / kScaleOne;
+    f32 picture = 0.0f;
     if (have_pic) {
-      const f32 readouts_top = (kInputTextTop + 1.0f + 9.0f * kInputCellHt) * sc;
-      const f32 area_h = readouts_top - kInputCellHt * sc - 3.0f * sc;
+      const f32 area_h = static_cast<f32>(kPadReadoutsFp * su / kScaleOne) - (kInputCellHt + 3.0f) * sc;
       const auto& geom = kCtrlPics[static_cast<usize>(dev)];
       const f32 cw = static_cast<f32>(geom.crop[2] - geom.crop[0]);
       const f32 ch = static_cast<f32>(geom.crop[3] - geom.crop[1]);
-      content_w = (area_h > 0.0f && ch > 0.0f) ? (cw * area_h / ch + 2.0f * kInputCellW * sc)
-                                               : (22.0f * kInputCellW * sc);
-    } else {
-      content_w = 22.0f * kInputCellW * sc;
+      picture = area_h > 0.0f && ch > 0.0f ? cw * area_h / ch + 2.0f * kInputCellW * sc : 0.0f;
     }
+    const f32 grid_w = picture > 0.0f ? static_cast<f32>(static_cast<i32>(picture + 0.999f))
+                                      : static_cast<f32>((22 * static_cast<i32>(kInputCellW) * su + kScaleOne - 1) / kScaleOne);
+    const f32 ext_x = pad.show_background ? static_cast<f32>(static_cast<i32>(32.0f * band_sc + 0.999f)) : 0.0f;
+    const f32 ext_y = pad.show_background ? static_cast<f32>(static_cast<i32>(2.0f * sc + 0.999f)) : 0.0f;
+    out_w = grid_w + ext_x;
+    out_h = static_cast<f32>(grid_h) + ext_y;
+    return;
   }
   out_w = content_w + pad_l + pad_r;
   out_h = content_h + pad_y * 2.0f;
@@ -619,11 +631,11 @@ void draw_pic_shoulders(const InputCtx& c, const PicView& v) noexcept {
     if (ox - step * 0.5f < v.area_x) ox = v.area_x + step * 0.5f;
     if (ox + step * 0.5f > v.area_x + v.area_w) ox = v.area_x + v.area_w - step * 0.5f;
     if (!geom.bands) {
-      draw_centred_glyph(in_cp, gem, sx, gy,
-                         rgb_to_gpu(kNormalRgb, (c.pad.buttons & in_bit) ? 1.0f : 0.38f), c.shadow);
+      draw_gz_centred_glyph(in_cp, gem, sx, gy,
+                            rgb_to_gpu(kNormalRgb, c.pad.show_buttons && (c.pad.buttons & in_bit) ? 1.0f : 0.38f));
     }
-    draw_centred_glyph(out_cp, gem, ox, gy,
-                       rgb_to_gpu(kNormalRgb, (c.pad.buttons & out_bit) ? 1.0f : 0.38f), c.shadow);
+    draw_gz_centred_glyph(out_cp, gem, ox, gy,
+                          rgb_to_gpu(kNormalRgb, c.pad.show_buttons && (c.pad.buttons & out_bit) ? 1.0f : 0.38f));
   }
 }
 
@@ -641,14 +653,14 @@ void draw_pic_buttons(const InputCtx& c, const PicView& v) noexcept {
 
   draw_pic_dpad(c, v);
   if (geom.bands) draw_pic_bands(c, v);
-  draw_pic_shoulders(c, v);
 }
 
 // Stick readouts "%d, %d" centered under each shown stick (or side-by-side if close).
 void draw_pic_readouts(const InputCtx& c, const PicView& v, f32 readouts_top) noexcept {
   const CtrlPictureGeom& geom = v.geom;
   const i32 em = c.em;
-  const f32 ty = readouts_top + (kInputCellHt * c.sc - static_cast<f32>(em)) * 0.5f;
+  const f32 base = static_cast<f32>(static_cast<i32>(readouts_top + kInputCellHt * c.sc * 0.5f) +
+                                    game_font_ascent(FontFace::Regular, em) / 2);
   const f32 widest = measure_text("-100, -100", FontFace::Regular, em);
   const f32 gap = static_cast<f32>(em) * 1.2f;
   f32 at[2] = {v.on_x(geom.stick_x[0]), v.on_x(geom.stick_x[1])};
@@ -668,7 +680,7 @@ void draw_pic_readouts(const InputCtx& c, const PicView& v, f32 readouts_top) no
       left = v.area_x;
     else if (at[s] + widest * 0.5f > v.area_x + v.area_w)
       left = v.area_x + v.area_w - tw;
-    push_text(left, ty, txt, FontFace::Regular, em, rgb_to_gpu(kLogRgb, 1.0f));
+    push_run(left, base, txt, FontFace::Regular, em, rgb_to_gpu(kLogRgb, 1.0f));
   }
 }
 
@@ -698,6 +710,7 @@ void draw_input_picture(const InputCtx& c, f32 readouts_top) noexcept {
 
   draw_pic_sticks(c, v);
   if (c.pad.show_buttons) draw_pic_buttons(c, v);
+  draw_pic_shoulders(c, v);  // unlit while the buttons aren't shown
   draw_pic_readouts(c, v, readouts_top);
 }
 
@@ -820,11 +833,18 @@ void draw_input_display_at_gpu(const InputDisplayFrame& pad, f32 x, f32 y, f32 b
   } else if (pad.style == InputDisplayStyle::Minimal) {
     draw_input_minimal(c);
   } else {
-    const f32 readouts_top = c.iy + (kInputTextTop + 1.0f + 9.0f * kInputCellHt) * sc;
+    // gz's grid inside the band (nativeui.c's band_of: its padding and fades at the sides, a font pixel
+    // above and below)
+    InputCtx g = c;
+    g.ix = pad.show_background ? x + static_cast<f32>(static_cast<i32>(14.0f * band_sc + 0.5f)) : x;
+    g.iy = pad.show_background ? y + static_cast<f32>(static_cast<i32>(sc + 0.5f)) : y;
+    g.iw = pad.show_background ? band_w - static_cast<f32>(static_cast<i32>(32.0f * band_sc + 0.5f)) : band_w;
+    const i32 su = static_cast<i32>(sc * static_cast<f32>(kScaleOne) + 0.5f);
+    const f32 readouts_top = g.iy + static_cast<f32>(kPadReadoutsFp * su / kScaleOne);
     if (have_pic)
-      draw_input_picture(c, readouts_top);
+      draw_input_picture(g, readouts_top);
     else
-      draw_input_fallback(c, readouts_top);
+      draw_input_fallback(g, readouts_top);
   }
 }
 
