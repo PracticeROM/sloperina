@@ -464,7 +464,8 @@ MenuMetrics make_menu_metrics(const TextPanel& panel, f32 fp_px) noexcept {
 
   m.box_pad_x = 14.0f * fp_px;
   m.box_pad_y = 12.0f * fp_px;
-  m.scroll_gutter = 10.0f * fp_px;
+  m.scroll_gutter = 16.0f * fp_px;  // gz's column of the scroll marks and a blank one: items, the hint
+                                     // and the controls start at its third cell
   m.indent_step = 10.0f * fp_px;
   m.check_size = 8.2f * fp_px;
   bool any_check = panel.has_any_check;
@@ -541,7 +542,8 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
     pos = nl + 1;
   }
   if (panel.show_controls) {
-    const f32 ctrl_w = draw_or_measure_controls(0.0f, 0.0f, m.line_px, panel, false) + 8.0f * fp_px;
+    const f32 ctrl_w =
+        m.scroll_gutter + draw_or_measure_controls(0.0f, 0.0f, m.line_px, panel, false) + 8.0f * fp_px;
     if (ctrl_w > inner_w)
       inner_w = ctrl_w;
   }
@@ -566,10 +568,11 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
     // The rows the menu keeps for its longest hint (so the panel keeps one size), or as many as
     // the one shown needs here.
     const int wl = panel.hint_rows > 0 ? static_cast<int>(panel.hint_rows)
-                                       : wrap_and_draw_hint(0.0f, 0.0f, inner_w, m.hint_row_h,
+                                       : wrap_and_draw_hint(0.0f, 0.0f, inner_w - m.scroll_gutter, m.hint_row_h,
                                                             !whint.empty() ? whint : hint,
                                                             m.line_px, 1.0f, false);
-    const int cl = wrap_and_draw_hint(0.0f, 0.0f, inner_w, m.hint_row_h, hint, m.line_px, 1.0f, false);
+    const int cl =
+        wrap_and_draw_hint(0.0f, 0.0f, inner_w - m.scroll_gutter, m.hint_row_h, hint, m.line_px, 1.0f, false);
     hint_lines = wl > cl ? wl : cl;
     if (hint_lines < 1) hint_lines = 1;
     if (hint_lines > 4) hint_lines = 4;
@@ -982,7 +985,7 @@ void draw_menu_content(const TextPanel& panel, const MenuMetrics& m, const MenuL
   // Left scrollbar (drawn in every menu with list rows).
   const f32 list_top_y = cur_y;
   if (panel.is_menu && !panel.edit_alone && lo.list_rows > 0) {  // the menu's, not a tool's panel
-    draw_scrollbar(cx0 + 1.0f * fp_px, list_top_y + 1.0f * fp_px, lo.list_h - 2.0f * fp_px,
+    draw_scrollbar(cx0 + 1.75f * fp_px, list_top_y + 1.0f * fp_px, lo.list_h - 2.0f * fp_px,
                    panel.scroll_top, panel.scroll_visible, panel.scroll_total, fp_px, content_alpha);
   }
 
@@ -1033,14 +1036,15 @@ void draw_menu_content(const TextPanel& panel, const MenuMetrics& m, const MenuL
   // Wrapped hint area (reserved height from widest_hint so panel never jumps).
   if (lo.hint_lines > 0) {
     cur_y += m.gap_row_h;
-    (void)wrap_and_draw_hint(cx0, cur_y, inner_w, m.hint_row_h, hint, m.line_px, content_alpha, true);
+    (void)wrap_and_draw_hint(cx0 + m.scroll_gutter, cur_y, inner_w - m.scroll_gutter, m.hint_row_h, hint,
+                             m.line_px, content_alpha, true);
     cur_y += static_cast<f32>(lo.hint_lines) * m.hint_row_h;
   }
 
   // Controls bar at foot ("select [L]   return [R]+[d-left]   close [R]+[rs-down]").
   if (panel.show_controls) {
     cur_y += m.gap_row_h;
-    (void)draw_or_measure_controls(cx0, cur_y + (m.guide_row_h - static_cast<f32>(m.line_px)) * 0.5f,
+    (void)draw_or_measure_controls(cx0 + m.scroll_gutter, cur_y + (m.guide_row_h - static_cast<f32>(m.line_px)) * 0.5f,
                                    m.line_px, panel, true);
   }
 }
