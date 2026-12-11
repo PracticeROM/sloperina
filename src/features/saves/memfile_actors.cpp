@@ -546,9 +546,9 @@ uptr cucco_drown_unit(uptr actor, uptr* ctrl_out) noexcept {
 }
 
 uptr unit_counter_node(uptr unit, u16 idx) noexcept {
-  if (!unit || !game::active_env().valid() || !build().frame_counter_node_vtable)
+  if (!unit || !game::active_env().valid())
     return 0;
-  const uptr vt = main_base() + *build().frame_counter_node_vtable;
+  const uptr vt = main_base() + build().vt_frame_counter_node;
   u32 n_nodes = 0;
   if (rd32(unit + 0x60u, n_nodes) && idx < n_nodes && n_nodes <= 512u) {
     const uptr arr = ptr(unit + 0x68u);

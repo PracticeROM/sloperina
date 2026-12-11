@@ -732,7 +732,7 @@ void setup_cucco(CuccoSim& c, const char* name, u64 id) {
   put_ptr(c.ctrl_bb, 0x190, g_ctrl_bool_names);
   put<u32>(c.ctrl_bb, 0x198, 1);
   put_ptr(c.ctrl_bb, 0x1A0, c.fw);
-  const uptr vt_fc = g_main + *kBuild.frame_counter_node_vtable;
+  const uptr vt_fc = g_main + kBuild.vt_frame_counter_node;
   for (usize i = 0; i < kIdx.size(); ++i) {
     put<uptr>(c.nodes[i], 0, vt_fc);
     put_ptr(c.nodes[i], 8, c.unit);
