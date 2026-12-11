@@ -101,8 +101,8 @@ constinit CopyTexToTexFn g_orig_copy_tex = nullptr;
 constinit std::atomic<bool> g_ready{false};
 constinit bool g_failed = false;
 constinit bool g_lower_left = true;
-// Set (game thread) while the world is covered (item wheel): depth sampling pauses and bars keep
-// their last visibility instead of timing out to fully shown.
+// Set (game thread) while the world is covered (item wheel): the lines' last depth copy stays in use
+// instead of timing out.
 constinit std::atomic<bool> g_keep_last{false};
 constinit std::atomic<const char*> g_notice_later{nullptr};
 
@@ -271,7 +271,7 @@ void wrap_copy_tex_to_tex(NvnCommandBuffer* cmd, const NvnTexture* src, const vo
     g_line_copied.store(now, std::memory_order_relaxed);
     g_line_any.store(true, std::memory_order_release);
   }
-  copy_points(cmd, src, src_view, w, h);  // (kept-last is the lines' only, as gz's)
+  copy_points(cmd, src, src_view, w, h);  // (bar probes keep no last result: only the lines do)
 }
 
 i32 known_slot(uptr id, u64 now, bool make) noexcept {

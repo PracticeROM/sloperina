@@ -179,8 +179,8 @@ void push_text_scaled(f32 x, f32 y, std::string_view text, FontFace face, i32 px
 void push_text(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h, GpuColor c) noexcept;
 // One glyph with its shadow, pixel-aligned at pen x on `baseline`; its advance in 1/64 pixel.
 i32 push_glyph(FontFace face, u32 cp, i32 px_h, f32 x, f32 baseline, GpuColor c) noexcept;
-// A run of text on `baseline` from x, as gz's draw_run (one face, kerned, a missing character the
-// regular '?'); its width.
+// A run of text on `baseline` from x (one face, kerned, a missing character the regular '?'); its
+// width.
 f32 push_run(f32 x, f32 baseline, std::string_view text, FontFace face, i32 px_h, GpuColor c) noexcept;
 // Every quad pushed until it is set back to 1 is scaled by s about (ox, oy) (a row's text growing as
 // the cursor comes to it).

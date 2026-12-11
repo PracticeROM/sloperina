@@ -327,7 +327,7 @@ i32 push_glyph(FontFace face, u32 cp, i32 px_h, f32 x, f32 baseline, GpuColor c)
   return rg->advance64;
 }
 
-// `text` at x with its baseline at `baseline`, as gz's draw_run: one face (a character it lacks as
+// `text` at x with its baseline at `baseline`: one face (a character it lacks as
 // the regular '?'), kerned, the pen in 1/64 pixel. Returns its width.
 f32 push_run(f32 x, f32 baseline, std::string_view text, FontFace face, i32 px_h, GpuColor c) noexcept {
   i32 x64 = 0;

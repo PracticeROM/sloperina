@@ -63,7 +63,7 @@ struct RowMeta {
   bool plain = false;       // For Line/Normal: normal white vs dim
   bool is_choice = false;   // Draws < value > chevrons around value
   bool grid = false;        // Monospace grid alignment (memory viewer, OSK, watches)
-  bool shifted = false;     // a line under a heading set as the items are (gz's GFX_ROW_INDENT on a line)
+  bool shifted = false;     // a line under a heading, indented as the items under it are
   u8 squeeze_from = 0;      // Narrower columns from this col onward in grid mode
   i16 cursor_start = 0;     // Sub-range cursor start char (-1 = whole row; set in TextPanel::clear)
   i16 cursor_len = 0;       // Sub-range cursor length
@@ -84,7 +84,7 @@ struct TextPanel {
   i32 x = 0;
   i32 y = 0;
   i32 scale = 0;             // Legacy integer scale (1..3) for CPU fallback (0 -> default 2)
-  i32 scale_units = 0;       // NUI_SC_ONE (16) units: 0=auto, 32=2x, 40=2.5x, 48=3x
+  i32 scale_units = 0;       // kScaleOne (16) units: 0=auto, 32=2x, 40=2.5x, 48=3x
   i32 menu_opacity = 0;      // 0..100 (default 60 set in clear())
   u32 bg_rgb = 0;
   usize cols = 0;
@@ -154,7 +154,7 @@ enum class InputDisplayAttach : u8 {
 
 struct WatchRow {
   std::array<char, 16> label{};
-  std::array<char, 41> value{};  // 40 characters, as gz's "%.40s"
+  std::array<char, 41> value{};  // up to 40 characters
   u32 rgb = 0;
   bool locked = false;
 };

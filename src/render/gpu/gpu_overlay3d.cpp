@@ -300,7 +300,7 @@ usize project_bars(const View& v, std::span<ProjectedBar, kMaxOverlayBars> out) 
     }
     out[j] = key;
   }
-  // scene depth looks at the first bars asked for: the nearest first (gz's, its 16 nearest)
+  // scene depth looks at the first bars asked for: the nearest first (its 16 nearest)
   for (usize i = n; i-- > 0;)
     for (u8 k = 0; k < bar_n[out[i].probes] && n_probes < 64u; ++k)
       probes[n_probes++] = bar_probes[out[i].probes][k];

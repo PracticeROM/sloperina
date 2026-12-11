@@ -14,7 +14,7 @@ namespace {
 
 // A w x h panel in its corner (or centred at the top or bottom) of the visible area; a custom one
 // where it was put (in thousandths of the area), kept whole on screen inside the margin; where it
-// really went goes back to the panel's move (gz's gfx_custom_x/y).
+// really went goes back to the panel's move.
 void place_corner_rect(PanelCorner corner, i32 custom_x, i32 custom_y, f32 w, f32 h, i32 tex_w,
                        i32 tex_h, f32 margin, f32& out_x, f32& out_y, MovedPanel moved) noexcept {
   const f32 aw = static_cast<f32>(tex_w);
@@ -260,7 +260,7 @@ void emit_splash_and_logs_gpu(const SplashState& splash, const LogFrame& logs, f
   const usize shown = kept_rows < 8 ? kept_rows : 8;
   for (usize i = 0; i < n && i < shown; ++i) {
     const auto& e = logs.entries[i];
-    // solid, then fading out over its second half (gz's log_line_alpha)
+    // solid, then fading out over its second half
     const u16 solid = e.max_frames / 2u;
     const u32 a = e.age_frames <= solid ? 255u : 255u - (e.age_frames - solid) * 255u / (e.max_frames - solid);
     rows[shown - 1 - i] = GzRow{e.text.data(), e.rgb ? e.rgb : kLogRgb, static_cast<f32>(a) / 255.0f, true};

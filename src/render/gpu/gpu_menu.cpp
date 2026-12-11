@@ -106,7 +106,7 @@ void put(GRow& r, int col, std::string_view s, u8 style) noexcept {
 
 bool wide_icon(u8 k) noexcept { return k == gfx_icon::kFolder || (k >= gfx_icon::kFolderAdd && k <= gfx_icon::kSaveAdd); }
 
-// gz lines up the labels of a run of items round the game's pictures of items (menu.c's label_pad): each
+// The labels of a run of items line up round the game's pictures of items: each
 // starts as far in as the run's pictures push the labels after them, less its own
 bool lines_up(const RowMeta& rm) noexcept {
   const bool item = rm.kind == RowKind::Item || rm.kind == RowKind::Submenu || rm.kind == RowKind::ToggleOn ||
@@ -204,7 +204,7 @@ void set_item(const TextPanel& panel, usize row, GRow& g) noexcept {
   const std::string_view text(line.data(), n);
   const bool text_row = rm.kind == RowKind::Heading || rm.kind == RowKind::Line || rm.kind == RowKind::Normal;
   u8 style = rm.selected ? kSelected : text_row && !rm.plain ? kDim : kNormal;
-  const int start = rm.cursor_start;  // in the whole line, its icon's cells included (as gz's item cursor)
+  const int start = rm.cursor_start;  // in the whole line, its icon's cells included
   const bool part = rm.selected && start >= 0 && rm.cursor_len > 0 && start < static_cast<int>(n);
   put(g, col, text, part ? static_cast<u8>(kNormal) : style);
   if (part) {  // only part of the line shows the cursor

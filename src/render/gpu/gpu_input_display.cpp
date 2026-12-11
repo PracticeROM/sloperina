@@ -180,7 +180,7 @@ void paint_mini_shape(u8* base, i32 ax, i32 ay, i32 w, i32 h, const void* arg) n
   const auto* m = static_cast<const MiniPaintArg*>(arg);
   const f32 fw = static_cast<f32>(w);
   const f32 fh = static_cast<f32>(h);
-  // Master: arm_w = w * (2 * 3 + 1) / (2 * 9 + 1) = w * 7 / 19
+  // arm_w = w * (2 * 3 + 1) / (2 * 9 + 1) = w * 7 / 19
   const f32 arm_w = fw * (7.0f / 19.0f);
   paint_rg8(base, ax, ay, w, h, [&](f32 px, f32 py) {
     f32 d = 0.0f;

@@ -336,7 +336,7 @@ bool wait_gpu_idle() noexcept {
 }
 
 // The CPU panels' pixels of every slot, the first time a panel is drawn on the CPU; without the
-// memory, tried again every kPixelsRetryFrames presents (gz's).
+// memory, tried again every kPixelsRetryFrames presents.
 constexpr u32 kPixelsRetryFrames = 300;
 constinit u32 g_pixels_retry_at = 0;
 constinit bool g_pixels_warned = false;
@@ -352,7 +352,7 @@ bool pixels_take() noexcept {
     if (s.pix_mem)
       continue;  // kept from a try that failed later on: its pool can't be finalized
     s.pix_mem = GameBuf::alloc(kPixelBufSize, kPage);
-    // uncached for the GPU too, as gz's: the CPU rewrites them at the same places every other present
+    // uncached for the GPU too: the CPU rewrites them at the same places every other present
     const int pool_flags = (NvnPoolFlag::CpuUncached | NvnPoolFlag::GpuUncached).raw();
     if (!s.pix_mem ||
         !g_fn.pool.make_pool(g_device, &s.pix_pool, s.pix_mem.data(), kPixelBufSize, pool_flags)) {
@@ -556,7 +556,7 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
       if (sz.w <= 0 || sz.h <= 0)
         return;
       PanelPos at = place(sz.w, sz.h);
-      // kept on screen as gz's: not above the margin, cut at the right and bottom margins
+      // kept on screen: not above the margin, cut at the right and bottom margins
       at.y = at.y < margin ? margin : at.y;
       const i32 w = sz.w < area.w - at.x - margin ? sz.w : area.w - at.x - margin;
       const i32 h = sz.h < area.h - at.y - margin ? sz.h : area.h - at.y - margin;
@@ -603,7 +603,7 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
         at.y = watches_top_left - h;
       return at;
     });
-    if (frame.splash.visible)  // the start-up splash in the log's place while it shows (gz's)
+    if (frame.splash.visible)  // the start-up splash in the log's place while it shows
       gz_splash_panel(frame.splash, scale, panel);
     else
       gz_log_panel(frame.log_notices, scale, panel);
@@ -760,7 +760,7 @@ bool clean_ready() noexcept {
   const i32 h = g_fn.tex_height(first);
   const usize bpp = nvn_format_bpp(g_swapchain_format);
   const usize size = (static_cast<usize>(w) * static_cast<usize>(h) * bpp + kPage - 1) & ~(kPage - 1);
-  if (bpp == 0 || size > kCleanMaxBytes) {  // (gz's own test: the bytes, whatever the format)
+  if (bpp == 0 || size > kCleanMaxBytes) {  // (the bytes are what's tested, whatever the format)
     static constinit bool warned = false;
     if (!warned)
       platform::log_printf(
