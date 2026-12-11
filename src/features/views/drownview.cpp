@@ -156,7 +156,7 @@ std::optional<FixedString<64>> def_name(const game::GameEnv& env, uptr def) noex
   if (!file || !mapped(env, file, 0x80) || env.read_or<u32>(file) != 0x20424941u)  // "AIB "
     return std::nullopt;
   const u32 pool = env.read_or<u32>(file + 0x24);
-  if (pool < 0x80 || pool > 0x1000000)
+  if (pool < 0x80 || pool > 0x1000000 || !mapped(env, file + pool, 64))
     return std::nullopt;
   return env.read_cstr<64>(file + pool);
 }
