@@ -360,7 +360,7 @@ bool add_row(Sink& out, bool by_module, std::string_view type, u32 hash, std::st
     s.cat(",,");
   }
   s.cat(",");
-  FixedString<32> state{};
+  FixedString<48> state{};
   (void)savepos_link_state(state);
   csv_text(clean, state.view());
   s.cat(clean.view(), ",", type, ",");
@@ -454,7 +454,7 @@ std::string_view npc_of_event(std::string_view event) noexcept {
 
 // A quest stage the game changed, to StoryEvents.csv, with what most likely caused it.
 void add_story_row(u32 hash, std::string_view old_text, std::string_view new_text) noexcept {
-  FixedString<32> state{};
+  FixedString<48> state{};
   (void)savepos_link_state(state);
   const bool in_event = state.view().starts_with("Evt");
   const int event_ago = g.recent_event.empty() ? -1 : seconds_since(g.recent_event_tick);
