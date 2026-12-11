@@ -1284,7 +1284,7 @@ void test_scene_chains() {
 
 // --- Test 12 (core parts): fall and JS height, restart point, SavePos slots, the void fence --------
 
-void test_phase2_savepos_fall_void_ring() {
+void test_savepos_fall_void_ring() {
   init_env();
   // Link's components: player (+0x358), base (+0x2B8), probe (+0x460).
   alignas(16) static u8 link_comps[0x500], player_comp[0x1920], base_comp[0x18B0], probe_comp[0x1168];
@@ -1346,7 +1346,7 @@ void test_phase2_savepos_fall_void_ring() {
   put<u32>(player_comp + 0x13D0, 0x2000001u);
 
   assert(mf().save_slot(0));
-  complete_mock_save(kGdSaveMagic, 256, "phase2");
+  complete_mock_save(kGdSaveMagic, 256, "savepos");
   frame();
   const auto& s0 = mf().slot(0);
   assert(phase() == kIdle && s0.have_fall && s0.have_savepos && s0.have_restart && s0.have_void_ring);
@@ -1356,7 +1356,7 @@ void test_phase2_savepos_fall_void_ring() {
   // Round trip through a .szm into slot 1.
   test::FakeFileSystem fs;
   (void)fs.mount();
-  assert(mf().export_named(0, "phase2_test", fs) && mf().list_files(fs) == 1 && mf().import_listed(0, 1, fs));
+  assert(mf().export_named(0, "savepos_test", fs) && mf().list_files(fs) == 1 && mf().import_listed(0, 1, fs));
   const auto& s1 = mf().slot(1);
   assert(s1.have_fall && s1.have_savepos && s1.have_restart && s1.have_void_ring && s1.nayru_left == 300.0f);
   assert(s1.fall[2] == 2.75f && s1.savepos_a[0] == 0xA1 && s1.void_ring_point[0] == 14.0f);
@@ -1405,7 +1405,7 @@ void test_phase2_savepos_fall_void_ring() {
          get<u32>(probe_comp + 0x115C) == 0x7F7FFFFFu && get<u32>(probe_comp + 0x1160) == 0);
   assert(get<u32>(player_comp + 0x13D0) == 0);
   put_ptr(link_mem + 0x270, nullptr);
-  std::puts("PASS: phase 2: fall/JS height, AutoSaveMgr SavePos, restart point, Nayru's Love, void fence + .szm");
+  std::puts("PASS: fall/JS height, AutoSaveMgr SavePos, restart point, Nayru's Love, void fence + .szm");
 }
 
 // --- Test 13: RNG through its holder, Timer/Minigame resync, loading during a cutscene ------------
@@ -1422,7 +1422,7 @@ void fake_minigame_gd_changed(uptr, const void* bits) noexcept {
   minigame_resync_calls++;
 }
 
-void test_phase3_rng_mgrs_cutscene() {
+void test_rng_mgrs_cutscene() {
   init_env();
   timer_resync_calls = minigame_resync_calls = 0;
 
@@ -1469,12 +1469,12 @@ void test_phase3_rng_mgrs_cutscene() {
   set_req(g_build.vt_minigame_mgr, off_of(vt_mmgr));
 
   assert(mf().save_slot(0));
-  complete_mock_save(kGdSaveMagic, 256, "phase3");
+  complete_mock_save(kGdSaveMagic, 256, "rng");
   frame();
   assert(phase() == kIdle && mf().slot(0).have_rng && mf().slot(0).rng[0] == 0x11112222u);
   test::FakeFileSystem fs;
   (void)fs.mount();
-  assert(mf().export_named(0, "phase3_test", fs) && mf().list_files(fs) == 1 && mf().import_listed(0, 1, fs));
+  assert(mf().export_named(0, "rng_test", fs) && mf().list_files(fs) == 1 && mf().import_listed(0, 1, fs));
   assert(mf().slot(1).have_rng && mf().slot(1).rng[0] == 0x11112222u && mf().slot(1).rng[3] == 0x77778888u);
 
   // A scrambled RNG and a cutscene running, then a load of slot 1.
@@ -1506,7 +1506,7 @@ void test_phase3_rng_mgrs_cutscene() {
     frame();
   assert(phase() == kIdle && noticed("can't load a memfile: cutscene didn't end"));
   sim_ev_running = false;
-  std::puts("PASS: phase 3: GlobalRandom through its holder, TimerMgr/MinigameMgr resync, cutscene cancel");
+  std::puts("PASS: GlobalRandom through its holder, TimerMgr/MinigameMgr resync, cutscene cancel");
 }
 
 // --- Test 14: the pool, in-place shrinking, fallback promotion, errors, import keeping its slot -----
@@ -1577,8 +1577,8 @@ int main() {
   test_link_at_tolerance_and_facing();
   test_camera_ai_chain();
   test_scene_chains();
-  test_phase2_savepos_fall_void_ring();
-  test_phase3_rng_mgrs_cutscene();
+  test_savepos_fall_void_ring();
+  test_rng_mgrs_cutscene();
   test_bss_pool_and_error_reporting();
   std::printf("test_memfile_core: all checks passed\n");
   return 0;
