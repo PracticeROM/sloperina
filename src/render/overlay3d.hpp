@@ -15,7 +15,7 @@ namespace gz::render {
 
 // Every overlay colour (the `rgba` fields and arguments) is packed 0xAARRGGBB (rgba_to_gpu()).
 
-// Who draws a line or face. The shared lists keep 0.0.18's order: the lines of the placer, the save
+// Who draws a line or face. The shared lists keep this order: the lines of the placer, the save
 // position, drowned animals' respawn points, the markers, the cucco trail, the rest (the hookshot),
 // void out, guard vision, interaction ranges, hitboxes, then the air walls and void areas; the
 // faces of void out, guard vision, interaction ranges, hitboxes, the trail, then the void areas.
@@ -140,8 +140,8 @@ struct ProjectedLine {
 };
 
 // Unified 3D world-space overlay builder shared by all visualization features. A line is kept only
-// if some of it is on the picture of the camera set first (none: no line is kept), as 0.0.18 counts
-// only those against the list's size.
+// if some of it is on the picture of the camera set first (none: no line is kept); only those count
+// against the list's size.
 class Overlay3D {
  public:
   constexpr explicit Overlay3D(Overlay3DList& list) noexcept : list_(list) {}
@@ -174,7 +174,7 @@ class Overlay3D {
   // past a list's size those of later sources make way for them, the last added first.
   void set_source(OverlaySource source) noexcept;
   // With OverlaySource::Walls: a void area's faces from here on are dropped when the lines its
-  // outline began with did not fit (0.0.18 stops the walls once the list is full).
+  // outline began with did not fit (the walls stop once the list is full).
   void begin_group() noexcept { group_mark_ = walls_lines_; }
   const Mat44* view_proj() const noexcept { return list_.has_camera ? &list_.view_proj : nullptr; }
   void bar(const OverlayBar& b) noexcept;
@@ -209,7 +209,7 @@ class Overlay3D {
 };
 
 // Whether some of the line a-b is on the picture of view_proj: in front of the near plane and of
-// the camera's 0.05, and inside the picture's edges (0.0.18's clip_near and clip_to_picture).
+// the camera's 0.05, and inside the picture's edges.
 bool line_on_picture(const Mat44& vp, Vec3 a, Vec3 b) noexcept;
 
 // Draws onto an Overlay3D within a line and a face budget, depth-tested, or through the scenery

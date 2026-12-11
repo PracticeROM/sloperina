@@ -152,7 +152,7 @@ static void test_allocators() {
   pool.free(c);
   assert(pool.free_bytes() == initial_free);
 
-  // The C build's pool: 16-byte headers, best fit, a freed block merged with both neighbours.
+  // The pool: 16-byte headers, best fit, a freed block merged with both neighbours.
   assert(initial_free == 1024 - 16);
   u8* m1 = static_cast<u8*>(pool.alloc(64));
   u8* m2 = static_cast<u8*>(pool.alloc(256));

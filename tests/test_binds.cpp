@@ -15,7 +15,7 @@ u32 held = 0, pressed = 0;
 
 int main() {
   BindManager bm;
-  // Default MenuOpen matches master: R + rs-down.
+  // Default MenuOpen: R + rs-down.
   assert(bm.mask(Command::MenuOpen) == (btn::R | btn::RsDown));
   assert(format_bind(bm.bind(Command::MenuOpen)).view() == "R + rs-down");
   assert(format_bind(bm.bind(Command::MenuReturn)).view() == "R + d-left");
@@ -59,7 +59,7 @@ int main() {
   bm.update(btn::Plus);
   assert(bm.triggered(Command::MenuOpen));
 
-  // The settings file's keys and the commands' order are master's.
+  // The settings file's keys and the commands' order.
   auto key = [](Command c) { return kCommandMeta[std::to_underlying(c)].key; };
   assert(key(Command::MenuOpen) == "bind_menu" && key(Command::MenuUp) == "bind_menu_up");
   assert(key(Command::MenuDown) == "bind_menu_down" && key(Command::MenuLeft) == "bind_menu_left");
@@ -201,7 +201,7 @@ int main() {
   assert(f.held(Command::Rise, btn::X | btn::R3) && f.held(Command::Hover, btn::X | btn::R3));
   f.update(0);
 
-  // Menu text: {key} (master's keys, or the settings key), and the menu's words only once they're
+  // Menu text: {key} (the command's key, or the settings key), and the menu's words only once they're
   // rebound.
   auto expands = [](const BindManager& m, std::string_view in, std::string_view want) {
     FixedString<256> text;

@@ -45,7 +45,7 @@ struct NonCopyable {
 };
 
 // Frames in a second, for timeouts written in seconds. The frame hook runs once per game frame
-// (the game's frame counter, main+frame_counter, advances once per hook call); 60 as the C tool's.
+// (the game's frame counter, main+frame_counter, advances once per hook call).
 inline constexpr u32 kGameFps = 60;
 
 }  // namespace gz

@@ -162,7 +162,7 @@ int main() {
     const RasterSize sz = rasterize_panel(big, kNvnFmtRgba8, buf.data(), buf.size());
     assert(sz.w > 0 && sz.h > 0 && static_cast<usize>(sz.w) * static_cast<usize>(sz.h) * 4 <= buf.size());
     // gz's panel: a cell of margin each side, rows 10 font pixels apart with half a cell above and below,
-    // at least 16 cells wide (nvn.c's PANEL_W / PANEL_H); the HUD's text a font pixel lower
+    // at least 16 cells wide; the HUD's text a font pixel lower
     TextPanel small{};
     small.clear();
     small.visible = true;

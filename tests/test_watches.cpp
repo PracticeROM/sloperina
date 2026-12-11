@@ -1,4 +1,4 @@
-// The watches: the jump height's text and pointer chain, settings.ini's watch_list (0.0.18's
+// The watches: the jump height's text and pointer chain, settings.ini's watch_list (its
 // encoding), the list, the box on screen, and locks held whatever is shown.
 #include <cassert>
 #include <cfloat>

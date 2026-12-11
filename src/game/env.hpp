@@ -39,7 +39,7 @@ template <typename T>
 T read_or(platform::IMemory* mem, uptr addr, T fallback = T{}) noexcept {
   return read_opt<T>(mem, addr).value_or(fallback);
 }
-// The pointer stored at addr (8-aligned, as sys_ptr wants it), or 0.
+// The pointer stored at addr (8-aligned), or 0.
 inline uptr read_ptr(platform::IMemory* mem, uptr addr) noexcept {
   return mem ? mem->read_ptr(addr).value_or(0) : 0;
 }

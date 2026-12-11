@@ -104,7 +104,7 @@ void draw_watches_at_gpu(const WatchFrame& watches, f32 x, f32 y, f32 band_w, f3
   draw_band(x, y, band_w, band_h, fl, fr, 0.0f, 0.0f, opacity);
   const f32 cx = x + fl + pad_x;
   const f32 rx = x + band_w - fr - pad_x;
-  // each row's text as gz's game style sets it (nativeui.c's row_metrics): its capitals centred in the
+  // each row's text as gz's game style sets it: its capitals centred in the
   // row, the caption's 0.38 of its room down; each row's top on a whole pixel
   const auto baseline = [](FontFace face, i32 em, f32 h, f32 drop) noexcept {
     const auto* g = game_font_glyph(face, 'H', em);
@@ -154,11 +154,11 @@ void emit_guide_gpu(const GuideFrame& in, i32 tex_w, i32 tex_h, f32 fp_px, f32 o
                          : std::max(g_guide_alpha - kGuideFadeStep, 0.0f);
   if (g_guide_alpha <= 0.0f)
     return;
-  (void)opacity;  // its band at the guide's own fade, as 0.0.18's
+  (void)opacity;  // its band at the guide's own fade
   emit_guide_band_gpu(std::string_view(g_guide_shown.data()), tex_w, tex_h, fp_px, g_guide_alpha);
 }
 
-// gz's rows of text with no band (the notices, the splash), as 0.0.18 draws them in the game's type: a
+// gz's rows of text with no band (the notices, the splash), in the game's type: a
 // panel of `cols` cells (at least 16 wide) in the bottom-right corner, above what's there (`above`: the
 // watches' top edge, else < 0), each row 10 font pixels from a row down; a notice right-aligned at its
 // last cell, the splash's lines from their first, each row at its own opacity.

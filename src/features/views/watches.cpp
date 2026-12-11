@@ -1824,7 +1824,7 @@ void WatchesFeature::on_menu(app::MenuBuilder& root) noexcept {
   });
 }
 
-// --- settings.ini (0.0.18's keys and encoding) ---------------------------------------------------
+// --- settings.ini (its keys and encoding) --------------------------------------------------------
 
 namespace {
 

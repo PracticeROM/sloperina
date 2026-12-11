@@ -287,7 +287,7 @@ constexpr bool word_char(char c) noexcept {
          c == '/' || c == '_';
 }
 
-// The command whose key is `key`: settings.ini's "bind_<key>" without "bind_" (OLD's menu text),
+// The command whose key is `key`: settings.ini's "bind_<key>" without "bind_" (the menu's text),
 // or the whole key; any case.
 int command_of_key(std::string_view key) noexcept {
   for (usize c = 0; c < kCommandCount; ++c) {

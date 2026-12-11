@@ -116,7 +116,7 @@ std::string_view map_text(const Marker& m) noexcept {
   return m.map.empty() ? std::string_view{"?"} : m.map.view();
 }
 
-// --- markers.txt, read and written as OLD's markerfile.c ---------------------------------------
+// --- markers.txt -------------------------------------------------------------------------------
 
 bool is_blank(char c) noexcept { return c == ' ' || c == '\t'; }
 

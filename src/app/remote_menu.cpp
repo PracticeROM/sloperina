@@ -499,7 +499,7 @@ bool picture_shown(const MenuItem& it) noexcept {
 void item_line(const MenuItem& it, StringSink& out) noexcept {
   FixedString<160> label;
   auto ls = label.sink();
-  // the game's picture of the item before its label (master's: 0x0E, then 0x81 + its number)
+  // the game's picture of the item before its label (0x0E, then 0x81 + its number)
   render::GamePic pic = it.icon;
   if (const auto* ch = std::get_if<ChoiceData>(&it.data);
       ch && pic != render::GamePic::None && !ch->choice_icons.empty()) {

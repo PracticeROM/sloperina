@@ -24,7 +24,7 @@ struct SzmHeader {
   char name[32];
 };
 static_assert(sizeof(SzmHeader) >= kSzmHeaderMin, "SzmHeader must be >= 164 bytes");
-static_assert(sizeof(SzmHeader) == 164, "SzmHeader must match master layout");
+static_assert(sizeof(SzmHeader) == 164, "SzmHeader must match the .szm file's layout");
 
 void copy_padded_str(char* dst, usize len, std::string_view src) noexcept {
   usize n = src.size();

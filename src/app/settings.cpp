@@ -29,7 +29,7 @@ constexpr usize kLogChunk = 8192;  // the most log text written at once
 
 constexpr std::array<i32, 4> kMenuScales = {0, 32, 40, 48};  // menu_size 0..3
 
-// The order 0.0.18 writes its keys in; the binds follow (in command order), then watch_label_<n>,
+// The order the keys are written in; the binds follow (in command order), then watch_label_<n>,
 // then keys of settings it doesn't have.
 constexpr std::string_view kFileOrder[] = {
     "settings_version", "cheats", "watch_list", "watches_shown", "watches_header", "watch_position",
@@ -48,7 +48,7 @@ constexpr std::string_view kFileOrder[] = {
     "watches_in_free_camera", "marker_beams", "markers_shown", "watch_label_", "",
 };
 
-// Read but never written by 0.0.18: these settings start from their defaults at every start.
+// Read but never written: these settings start from their defaults at every start.
 constexpr std::string_view kNotWritten[] = {
     "airwalls_xray",         "enemy_health_xray",       "guard_vision",
     "guard_patrol_paths",    "interaction_ranges",      "interaction_range_parts",
@@ -145,7 +145,7 @@ class SaveVisitor final : public SettingsVisitor {
     (void)g_stage_lines.push_back(line);
   }
 
-  // The file's text, in 0.0.18's order, cut to kTextMax - 1 bytes as 0.0.18 cuts it.
+  // The file's text, in kFileOrder, cut to kTextMax - 1 bytes.
   usize emit(std::span<char> out) noexcept {
     StringSink sink(out);
     for (const std::string_view k : kFileOrder) {

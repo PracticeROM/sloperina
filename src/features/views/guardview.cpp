@@ -128,7 +128,7 @@ struct State {
 
 constinit State g{};
 
-// What 0.0.18 reads here: a 4-aligned address, mapped for `size` bytes.
+// What is read here: a 4-aligned address, mapped for `size` bytes.
 bool readable(const game::GameEnv& env, uptr addr, usize size) noexcept {
   return addr && (addr & 3u) == 0 && env.mem->is_mapped(addr, size, platform::MemPerm::Read);
 }

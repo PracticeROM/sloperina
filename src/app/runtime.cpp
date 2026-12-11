@@ -919,7 +919,7 @@ void publish_overlay3d() noexcept {
   ch.publish();
 }
 
-// The frame's steps in the original's order (frame_order()); a feature's input flags are set right
+// The frame's steps in order (frame_order()); a feature's input flags are set right
 // after its frame, from what that frame decided.
 void run_frame_steps(MenuSystem& ms, platform::InputArbitrator& arb) noexcept {
   for (const FrameStep& step : frame_order()) {

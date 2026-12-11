@@ -943,7 +943,7 @@ void fill_ammo(const void* d) noexcept {
     set_ammo(d, cap);
 }
 
-// d: the number_t; max: data2 as OLD's
+// d: the number_t; max: data2
 i32 get_number(const void* d) noexcept {
   return int_or_unknown(static_cast<const number_t*>(d)->hash);
 }

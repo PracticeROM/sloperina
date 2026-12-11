@@ -120,7 +120,7 @@ void report(const WalkCounts& c, usize n, uptr link) noexcept {
 
 constinit EnemyHpFeature g_enemyhp{};
 
-// Each frame, the game paused too (as the C build's): this frame's enemies near Link, their hits
+// Each frame, the game paused too: this frame's enemies near Link, their hits
 // in the log, and now and then a summary.
 void EnemyHpFeature::on_frame(bool /*menu_open*/) noexcept {
   g_n_near = 0;

@@ -35,7 +35,7 @@ using namespace gz::app;
 
 namespace {
 
-// A settings.ini written by sloperinaGZ 0.0.18 (a player's own file, unchanged).
+// A settings.ini as a player's own file has it.
 constexpr std::string_view kOldIni =
     "settings_version=2\ncheats=5119\nwatch_list=0:0:0,1:0:0,6:0:0,2:0:0,3:0:0,5:0:0,14:0:1,17:0:0\n"
     "watches_shown=1\nwatches_header=1\nwatch_position=2\nwatch_x=30\nwatch_y=600\nopacity=100\n"
@@ -172,7 +172,7 @@ void test_old_file() {
   assert(bind_length(binds().bind(Command::Ragdoll)) == 0);
   assert(bind_length(binds().bind(Command::FrameAdvance)) == 0);
 
-  // Written back: every value the same, in 0.0.18's order, nothing else changed or saved early.
+  // Written back: every value the same, in the file's order, nothing else changed or saved early.
   run_frames(fs, 119, false);
   assert(fs.read_text(kSettingsPath) == kOldIni);
   features::warp_feature().arrival_cutscenes = true;
@@ -198,7 +198,7 @@ void test_old_file() {
     assert(binds_mean(out, meta.key, meta.id));
   assert(out.find("bind_menu=R + rs-down\n") < out.find("bind_freecam=") &&
          out.find("markers_shown=1\n") < out.find("bind_menu="));
-  // settings 0.0.18 doesn't keep are not written; NEW-only ones go last
+  // settings that aren't kept are not written; ones outside the file's order go last
   for (const auto key : {"hitboxes", "guard_vision", "interaction_ranges", "airwalls_xray",
                          "enemy_health_xray", "lank", "no_void_outs", "hs_force", "memfile_session"})
     assert(!value_of(out, key));
@@ -219,7 +219,7 @@ void test_old_values() {
   auto& cs = core_settings();
   auto& w = features::watches_feature();
   test::FakeFileSystem fs;
-  // a file from before settings versions, with frame advance on R, values parsed as 0.0.18 does
+  // a file from before settings versions, with frame advance on R, values parsed as numbers up to the first non-digit
   put(fs, kSettingsPath,
       "frame_advance=1\r\nframe_advance_button=1\nlevitate_speed=20.5\nlevitate_move_speed=0\n"
       "opacity=55\nmenu_size=2\nlevitate=2\nbind_menu=\nbind_freecam=unbound\nbind_return=nonsense\n"

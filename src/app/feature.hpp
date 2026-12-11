@@ -63,7 +63,7 @@ consteval FeatureVerb feature_verb(std::string_view name,
 // Provided by src/features/registry.cpp (or empty default in minimal builds).
 std::span<Feature* const> feature_registry() noexcept;
 
-// One step of the frame hook's work, in the original's order: a feature's frame (its input flags
+// One step of the frame hook's work: a feature's frame (its input flags
 // set right after it), a feature's end of frame, or one of the runtime's own steps between them.
 enum class FrameStepKind : u8 {
   Frame,      // on_frame, then on_input

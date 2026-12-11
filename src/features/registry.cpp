@@ -91,7 +91,7 @@ constinit const std::array<Feature*, 39> kRegistry{
 
 using K = FrameStepKind;
 
-// The original's frame order (ootgz.c frame()): the actor browser right after the menu; the views
+// The frame's order: the actor browser right after the menu; the views
 // before the air walls draw what they found; levitate before position (a position load's settle
 // hold is counted from the next frame) and both before the locks; return to title right after the
 // warp, before event skip and the memfiles; cheats and the inventory after every feature; the

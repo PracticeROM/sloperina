@@ -1,4 +1,4 @@
-// Host tests for the memfile save and load phases, ported from 0.0.18's tests/memfile.c.
+// Host tests for the memfile save and load phases.
 // Guest memory is host memory here: GameDataMgr, its type tables and save descriptor, WorldMgr,
 // the player camera and the scene's components are host buffers registered as mapped regions, laid
 // out as the game lays them out; the game's functions are host functions at main-relative offsets.
@@ -346,7 +346,7 @@ char* str_of(u32 h) {
 void set_str(u32 h, const char* s) { std::snprintf(str_of(h), 64, "%s", s); }
 std::array<f32, 3> get_vec3(u32 h) { return get<std::array<f32, 3>>(value_of(T_VEC3, h)); }
 
-// --- the player camera and its AI action nodes (as 0.0.18's test sets them up) ---------------------
+// --- the player camera and its AI action nodes ------------------------------------------------------
 
 void init_camera_chain() {
   std::memset(cam_holder_mem, 0, sizeof cam_holder_mem);

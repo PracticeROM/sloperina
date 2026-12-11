@@ -83,7 +83,7 @@ int main() {
 
   // 2. The features draw in the registry's order (placer, hookshot, guards, interaction ranges,
   //    hitboxes, void out, save position, respawn points, trail, markers) and the list holds
-  //    0.0.18's: placer, save position, respawn points, markers, trail, hookshot, void out, guards,
+  //    this order: placer, save position, respawn points, markers, trail, hookshot, void out, guards,
   //    interaction ranges, hitboxes, walls.
   {
     static Overlay3DList list{};
@@ -180,7 +180,7 @@ int main() {
   }
 
   // 3c. A void area whose outline began once the list was full gets no faces; one that began
-  //     before keeps them, as 0.0.18's walls stop at the full list.
+  //     before keeps them, as the walls stop at the full list.
   {
     static Overlay3DList list{};
     list.clear();
@@ -209,7 +209,7 @@ int main() {
       assert(list.tris[i].rgba == i - 1);
   }
 
-  // 4. The faces have room for every feature's own budget at once (0.0.18's).
+  // 4. The faces have room for every feature's own budget at once.
   static_assert(kMaxOverlayTris == 960 + 160 + 1200 + 900 + 2400 + 384);
 
   // 5. A hitbox style out of range in the settings file is read as fill.

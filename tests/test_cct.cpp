@@ -164,7 +164,7 @@ void test_cct_and_phive() {
   set_active_env({});
 }
 
-// --- Ported from the C tests (tests/cct.c): the real chain and lifetime logic against fake game
+// --- The real chain and lifetime logic against fake game
 // objects, with queued physics API calls. Objects 0..11 are Link's chain (11: a second body), 12 the
 // phive manager's global in main, 13..22 the phive/havok chain, 23 Link's holder, 24 his global.
 
@@ -520,7 +520,7 @@ void test_port_noclip() {
   assert(!cct_noclip_move(p));
 }
 
-void test_ported_cct() {
+void test_chain_lifetime() {
   cct_set_test_hooks(&kPortHooks);
   set_active_env({&g_obj, kPortMain, &kPortBuild});
   test_port_fall();
@@ -578,7 +578,7 @@ void test_pause_mgr() {
 
 int main() {
   test_cct_and_phive();
-  test_ported_cct();
+  test_chain_lifetime();
   test_pause_mgr();
   std::printf("test_cct: all checks passed\n");
   return 0;

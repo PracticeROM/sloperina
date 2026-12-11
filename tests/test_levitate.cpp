@@ -1,5 +1,4 @@
 // Host tests for levitation's step and frame logic with a simulated physics record; no game process.
-// Ported from the C suite (tests/levitate.c).
 #include <cassert>
 #include <cmath>
 #include <cstdio>

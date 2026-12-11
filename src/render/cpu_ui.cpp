@@ -148,7 +148,7 @@ RasterSize rasterize_panel(const TextPanel& panel, int nvn_format, u8* dst, usiz
   // the buffer holds, never below 1x.
   i32 s = panel.scale >= kScaleOne ? panel.scale / kScaleOne : panel.scale;
   s = s < 1 ? 1 : (s > 4 ? 4 : s);
-  // gz's panel (nvn.c's PANEL_W / PANEL_H, panel_pixel): its cells 8 font pixels wide and its rows 10
+  // gz's panel: its cells 8 font pixels wide and its rows 10
   // high (the glyph and 2 of spacing), a cell of margin left and right, half a cell above and below (and
   // the HUD's panels' yoff more above their text), scaled; no border
   const i32 yoff = panel.yoff;

@@ -8,7 +8,7 @@
 #include "platform/time.hpp"
 #include "render/gpu/ui_text.hpp"
 
-// The menu in the game's style, laid out as gz 0.0.18 lays it out (its nativeui.c): the menu's rows are
+// The menu in the game's style: the menu's rows are
 // first set on gz's grid of cells as gz's menu sets them (an item's line, its checkbox, icon, picture and
 // value as characters), then each row is drawn by what it is: taller rows, the breadcrumb in the game's
 // gold over its ornament line, headings with a rule, values right-aligned in a column between chevrons,
@@ -136,7 +136,7 @@ int label_pad(const TextPanel& panel, usize row) noexcept {
   return most - picture_lead(rm);
 }
 
-// One of the menu's rows on gz's grid, as menu.c's draw_item writes it (its item_line).
+// One of the menu's rows on gz's grid, as gz's menu writes it.
 void set_item(const TextPanel& panel, usize row, GRow& g) noexcept {
   const RowMeta& rm = panel.row_meta[row];
   const std::string_view label(rm.label.data());
@@ -219,7 +219,7 @@ void set_item(const TextPanel& panel, usize row, GRow& g) noexcept {
     g.kind = kLine;
 }
 
-// The numbers that form columns, by their first cell (nativeui.c's plan_numbers).
+// The numbers that form columns, by their first cell.
 bool is_numeric_run(const char* s, int n) noexcept {
   bool digit = false;
   for (int i = 0; i < n; ++i) {
@@ -1622,7 +1622,7 @@ i32 menu_rows_for(i32 area_h, f32 fp) noexcept {
   return fit < 6 ? 6 : fit > 26 ? 26 : fit;
 }
 
-// The control guide (nativeui.c's nativeui_guide): its lines of hint words (button names as glyphs) on
+// The control guide: its lines of hint words (button names as glyphs) on
 // the band the watches sit on, fading out at both ends, centred across the picture's foot.
 void emit_guide_band_gpu(std::string_view text, i32 tex_w, i32 tex_h, f32 fp, f32 alpha) noexcept {
   if (text.empty() || alpha <= 0.0f)

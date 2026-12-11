@@ -714,7 +714,8 @@ void cache_path(usize kind) noexcept {
   const auto& env = game::active_env();
   const std::string_view version = env.build ? env.build->version : std::string_view("game");
   g_cache.path.assign(platform::sd_path<"cache/">());
-  // not 0.0.18's names: its files hold another layout, and one SD card may carry both builds
+  // names of their own ("-cpp"): another build's cache files hold another layout, and one SD card may
+  // carry both
   g_cache.path.cat(kCacheKinds[kind], "-", version, "-cpp.bin");
 }
 

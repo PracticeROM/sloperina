@@ -241,7 +241,7 @@ void test_flow_name() {
 }
 
 // An actor's layout entry: a BYML file (Banc/<map>/..._Dynamic.bcett.byml) whose dictionary node the
-// PreActor points at, as 0.0.18's actor_layout_string reads it.
+// PreActor points at.
 void test_layout_string() {
   constexpr uptr kActor = 0x30000000, kPre = 0x31000000, kFile = 0x32000000;
   constexpr u32 kKeys = 0x40, kValues = 0x80, kNode = 0x100;
@@ -280,7 +280,7 @@ void test_layout_string() {
   assert(actor_layout_string(kActor, "Path", out) && out.view() == "route_a");
   assert(actor_layout_string(kActor, "Name", out) && out.view() == "Obj_Sign");
   assert(!actor_layout_string(kActor, "Rail", out) && out.empty());
-  // 0.0.18 reads the file's words only at 4-aligned addresses: a node at an odd offset is no node.
+  // The file's words are read only at 4-aligned addresses: a node at an odd offset is no node.
   assert(mem.write<u32>(kPre + 0xB8, kNode + 1).has_value());
   assert(!actor_layout_string(kActor, "Path", out));
   assert(mem.write<u32>(kPre + 0xB8, kNode).has_value());

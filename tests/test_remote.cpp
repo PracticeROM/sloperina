@@ -631,7 +631,7 @@ int main() {
   binds().cancel_record();
   menu_system().set_open(false);
 
-  // equip: only the shield, as the original.
+  // equip: only the shield.
   run_script("equip weapon Weapon_Sword_Kokiri\nequip shield\n");
   out_has(" 1 err equip: shield <actor name> (Weapon_Shield_Deku, _Hylian, _Mirror), Link's gear found\n");
   out_has(" 2 err equip: shield <actor name>");

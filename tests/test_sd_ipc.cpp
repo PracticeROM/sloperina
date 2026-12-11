@@ -1,5 +1,5 @@
-// Host CMIF/HIPC wire-format & error-handling tests for platform/sd_ipc.cpp
-// (ported from master:tests/sd_ipc.c using SdIpcTransport injection).
+// Host CMIF/HIPC wire-format & error-handling tests for platform/sd_ipc.cpp (through
+// SdIpcTransport injection).
 #include <array>
 #include <cassert>
 #include <cstdio>

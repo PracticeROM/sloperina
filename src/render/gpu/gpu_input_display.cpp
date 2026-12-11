@@ -17,7 +17,7 @@ namespace btn = platform::btn;
 
 namespace {
 
-// --- Master-parity Input Display (Row, Controller Picture + Fallback, Minimal) -----------------
+// --- The input display (row, controller picture or its fallback, minimal) ----------------------
 
 constexpr f32 kInputCellW = 8.0f;
 constexpr f32 kInputCellHt = 10.0f;

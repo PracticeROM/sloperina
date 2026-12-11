@@ -12,7 +12,7 @@
 
 namespace gz::app {
 
-// settings.ini as sloperinaGZ 0.0.18 reads and writes it: one "key=value" per line, the last line of
+// settings.ini: one "key=value" per line, the last line of
 // a key wins, unknown keys are ignored (and dropped on the next save). Numbers are decimal, read up
 // to the first non-digit ("20.5" is 20, "x" is 0); a value out of its range leaves the setting as it
 // was. Features declare their keys once in on_settings() and get both loading and saving.

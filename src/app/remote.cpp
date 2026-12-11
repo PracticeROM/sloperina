@@ -31,7 +31,7 @@ namespace gz::app {
 namespace {
 
 constinit RemoteController g_remote{};
-// The reply of the script line being run: as much as the original's longest (hitlist's).
+// The reply of the script line being run: room for the longest (hitlist's).
 constinit FixedString<24576> g_resp{};
 
 constexpr i32 kStickMax = 32767;

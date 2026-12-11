@@ -1,4 +1,4 @@
-// The frame hook's order of the features' per-frame work against the original's (ootgz.c frame()).
+// The frame hook's order of the features' per-frame work.
 #include <cassert>
 #include <cstdio>
 
@@ -59,7 +59,7 @@ int main() {
                  FrameStepKind::Settings, FrameStepKind::LogFlush})
     assert(step(k) >= 0);
 
-  // The original's order where it decides something within a frame.
+  // The order where it decides something within a frame.
   assert(frame(features::actors_menu_feature()) == 0);  // right after the menu
   assert(frame(features::levitate_feature()) < frame(features::position_feature()));
   assert(frame(features::position_feature()) < frame(features::lock_feature()));

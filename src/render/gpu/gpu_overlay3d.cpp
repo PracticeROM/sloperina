@@ -185,7 +185,7 @@ struct ProjectedBar {
 
 // Each enemy's lost part as it drains, by its actor, at present time (a held or paused picture's too):
 // it stays kDrainWaitMs after a hit, then drains over kDrainMs, easing out; a second hit drains on
-// from where the first got to (gz's overlayui.c).
+// from where the first got to.
 constexpr f32 kDrainWaitMs = 280.0f;
 constexpr f32 kDrainMs = 420.0f;
 struct Tracked {

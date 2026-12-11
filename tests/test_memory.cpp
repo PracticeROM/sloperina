@@ -34,7 +34,7 @@ int main() {
   assert(mem.read<u32>(0x10051).value_or(0) == 0xDEADBEEFu);
   assert(!mem.read<u32>(0x10FFE).has_value());  // runs past the region
 
-  // A pointer is read only 8-aligned (0.0.18's sys_ptr), whichever way it is reached.
+  // A pointer is read only 8-aligned, whichever way it is reached.
   assert(mem.write<uptr>(0x10060, 0x10200).has_value());
   assert(mem.read_ptr(0x10060).value_or(0) == 0x10200u);
   const auto bad_ptr = mem.read_ptr(0x10064);

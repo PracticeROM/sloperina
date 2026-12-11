@@ -216,7 +216,7 @@ f32 draw_or_measure_rich_text(f32 x, f32 y, std::string_view text, FontFace face
                               GpuColor text_col, GpuColor dim_col, bool draw) noexcept;
 f32 draw_or_measure_controls(f32 x, f32 y, i32 px_h, const TextPanel& panel, bool draw) noexcept;
 void draw_centred_glyph(u32 cp, i32 em, f32 cx, f32 cy, GpuColor col, bool shadow = false) noexcept;
-// gz's shapes as its game style draws them (nativeui.c): a chevron of height h pointing dir (0 right,
+// gz's shapes as its game style draws them: a chevron of height h pointing dir (0 right,
 // 1 left, 2 up, 3 down) with its middle at (cx, cy); a thin cross or plus; the folder, floppy and padlock
 // icons in a w x h place; the rounded checkbox (on: the game's gold with a tick); a button glyph centred
 // on (cx, cy) over its shadow.

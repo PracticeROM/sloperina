@@ -311,7 +311,7 @@ int main() {
     assert(mf.file_name(0) == "bosses");
     assert(mf.browse_into(0, fs));
     assert(mf.browsing() == "bosses");
-    // The name is cleaned as OLD does: leading spaces, bad characters, trailing dots and spaces.
+    // The name is cleaned: leading spaces, bad characters, trailing dots and spaces.
     assert(mf.export_named(0, "  market:run. ", fs));
     assert(mf.list_files(fs) == 1 && mf.folder_count() == 0);
     assert(mf.file_name(0) == "market_run");
