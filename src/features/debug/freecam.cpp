@@ -59,7 +59,7 @@ bool FreecamFeature::start(bool quiet) noexcept {
   }
   auto& steer = game::camera_steer();
   eye_ = cur->eye;
-  steer.keep_game_view();
+  steer.keep_game_view(cam);
   const f32 dx = static_cast<f32>(cur->at[0] - cur->eye[0]);
   const f32 dy = static_cast<f32>(cur->at[1] - cur->eye[1]);
   const f32 dz = static_cast<f32>(cur->at[2] - cur->eye[2]);

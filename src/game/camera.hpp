@@ -25,8 +25,9 @@ struct CameraPose {
 // builds the matrix. Off, the object gets its own vtable back.
 class CameraSteer {
  public:
-  // Reads the render camera's current double eye/at & float up.
+  // Reads the render camera's current double eye/at & float up (of `cam`, a render camera).
   static std::optional<CameraPose> read_pose() noexcept;
+  static std::optional<CameraPose> read_pose(uptr cam) noexcept;
 
   // Gives the render camera our vtable, again if the game made a new one (a map change): false
   // while there is no camera, or when its vtable isn't the one this was made for.
@@ -48,8 +49,8 @@ class CameraSteer {
   }
   const CameraPose& pose() const noexcept { return pose_; }
 
-  // Keeps the render camera's view as the game left it (put back when steering ends).
-  void keep_game_view() noexcept;
+  // Keeps render camera `cam`'s view as the game left it (put back when steering ends).
+  void keep_game_view(uptr cam) noexcept;
   // Puts the kept game view back into the hooked camera and builds its matrix (its own camera
   // doesn't while the world is stopped).
   void restore_game_view() noexcept;

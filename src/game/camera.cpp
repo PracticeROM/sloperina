@@ -124,9 +124,10 @@ std::optional<Mat44> camera_view_proj() noexcept {
 
 CameraSteer& camera_steer() noexcept { return g_camera_steer; }
 
-std::optional<CameraPose> CameraSteer::read_pose() noexcept {
+std::optional<CameraPose> CameraSteer::read_pose() noexcept { return read_pose(active_camera()); }
+
+std::optional<CameraPose> CameraSteer::read_pose(uptr cam) noexcept {
   const auto& env = active_env();
-  const uptr cam = active_camera();
   if (!cam || !env)
     return std::nullopt;
   auto cp = env.ptr(cam);
@@ -164,7 +165,7 @@ void CameraSteer::on_build_matrix(uptr cam, f32* out) noexcept {
       self.matrix_off_ = out_addr - cam;
   }
   if (self.on_ && cam == self.hooked_cam_) {
-    self.keep_game_view();
+    self.keep_game_view(cam);  // as the game's camera just set it
     auto* up = reinterpret_cast<f32*>(cam + kCameraUpFOff);
     if (!self.lean_said_ && up[0] * up[0] + up[2] * up[2] > 0.0001f) {
       self.lean_said_ = true;
@@ -180,8 +181,8 @@ void CameraSteer::on_build_matrix(uptr cam, f32* out) noexcept {
     self.own_matrix_(cam, out);
 }
 
-void CameraSteer::keep_game_view() noexcept {
-  if (const auto cur = read_pose()) {
+void CameraSteer::keep_game_view(uptr cam) noexcept {
+  if (const auto cur = read_pose(cam)) {
     game_view_ = *cur;
     game_view_kept_ = true;
   }
