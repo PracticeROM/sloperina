@@ -70,10 +70,13 @@ bool TimeOfDayFeature::set_seconds(f32 seconds) noexcept {
     seconds += kDay;
   while (seconds >= kDay)
     seconds -= kDay;
-  frozen_seconds_ = seconds;
-  has_frozen_ = true;
-
-  return game::set_world_time_seconds(static_cast<u32>(seconds));
+  if (!game::set_world_time_seconds(static_cast<u32>(seconds)))
+    return false;
+  if (frozen) {  // held at the new time from now on
+    frozen_seconds_ = seconds;
+    has_frozen_ = true;
+  }
+  return true;
 }
 
 void TimeOfDayFeature::on_frame(bool /*menu_open*/) noexcept {
