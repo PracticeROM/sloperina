@@ -185,6 +185,11 @@ struct BuildOffsets {
   ReqOff bsa_set_action_verb;
   ReqOff aal_system_ptr;
 
+  OptOff ai_controller_update;
+  OptOff frame_counter_node_vtable;
+  OptOff lifter_drop;
+  OptOff player_camera_holder;
+
   std::array<LinkPath, 5> link_paths;
 };
 
