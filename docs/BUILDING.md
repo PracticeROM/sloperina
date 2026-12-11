@@ -61,7 +61,13 @@ scripts), `test_cct` (Link's physics body, the pause manager, the UI manager), `
 `test_gamepatch` (game file patches, ASTC), `test_memfile` (`.szm` files, the memfile pool and folders),
 `test_save_caption_reload` (save management: the Load list read again after a restore, the copies),
 `test_render_format` (swapchain formats and the overlay), `test_sdfs` and `test_sd_ipc` (the SD card through `nn::fs`
-and the kaiHEN fallback, and its wire format). They model the game; none of them runs it.
+and the kaiHEN fallback, and its wire format), `test_actors` (the actor tree, actor life and invincibility, an
+actor's layout entry, the running event's flow name), `test_frame_order` (the order of the features' work in a
+frame), `test_levitate` (levitation's steps on a simulated physics record), `test_markers` (the markers file),
+`test_memfile_actors` (memfile scene actors, the held actor, a cucco's drown and fade), `test_memfile_core` (the
+memfile save and load phases), `test_views` (the shared overlay lists, hitbox settings, view verbs) and
+`test_watches` (the watches' values, the jump height's pointer chain, `watch_list`, the box, locks). They model the
+game; none of them runs it.
 
 `make nativepreview` renders a menu panel to `obj/host/nativepreview.ppm` on the PC, to check drawing without the
 game.

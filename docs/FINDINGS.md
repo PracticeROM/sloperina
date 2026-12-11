@@ -9,7 +9,7 @@ have different addresses.
 
 Most of this was found with ootmenu, the Python overlay sloperinaGZ replaced; its files (`game.py`, `patch.py`,
 `gamedata.py`, `guestmem.py`, the GDB tools) are named below where they're how something was found. They're
-archived outside the project (`ootmenu-python-overlay-2026-11-09.tar.gz`); the native code is in `src/ootgz`.
+archived outside the project (`ootmenu-python-overlay-2026-11-09.tar.gz`); the native code is in `src/`.
 
 Conventions: `main+0x…` is an offset into the game's main module. Field hashes are MurmurHash3_32 (seed 0) of the
 field name (`gamedata.murmur3`). "The patch" is ootmenu's code patch (`patch.py`, source in `tools/hook_asm.py`).
@@ -529,7 +529,7 @@ Objects:
   `event`, `starter`), `…NextPosition`, `…DungeonRoomID`, `Sequence_BancChangeFadePattern`, and
   `Sequence_ControlInEvent = ChangeBancOnEvent`, which the Event sequence (`romfs/Sequence/Event.module`)
   turns into `ChangeBancOnEvent` › `ChangeBanc`. The native menu requests the same event the way the
-  `SeqOneShotRequestEvent` node does (`main+0x32db1a0` in 1.1.1, layout in `z64hd.h`). Verified: instant
+  `SeqOneShotRequestEvent` node does (`main+0x32db1a0` in 1.1.1, layout in `game/build_info.hpp`). Verified: instant
   warps to Kakariko and Hyrule Field.
 - **Symptom:** warping to `SacredForestMeadow_Child / ForestMinuet` crashed after the game reserved the map.
 - **Cause:** `Dm_SY_BancChangeGo` always reserves the spawn name as the *event starter*, and the standard
@@ -583,10 +583,10 @@ Objects:
 - **Cause:** the game's collision resolver and its body-position stores move Link after the module writes him, so
   a written position doesn't hold through address writes. The stores are: collision `main+0x18D2C18`, `+0x18D2C20`; body `main+0x180EA24` (`stp d0, d1,
   [x23, #0x10]`, X and Y together) and `main+0x180EA2C` (`str d0, [x23, #0x20]`, Z). Link's body centre is the
-  physics record (`levitate.c`), 0.585 above his drawn position.
+  physics record (`features/link/levitate.cpp`), 0.585 above his drawn position.
 - **Fix:** We replace each store with a branch to a stub in the cave (`STORES_OFF` = 0x80). The stub
   saves x16/x17 and tests bits in the lock word. X and Y share the stp, so its stub runs one of four variants
-  `lock.c` sets the bits from the menu (link > lock X / lock Y / lock Z) 
+  `features/link/lock.cpp` sets the bits from the menu (link > lock X / lock Y / lock Z) 
   and from save / load position (all three, while a load settles). The menu's
   locks let go when the map changes, since a warp runs Link through the same stores.
 - **Axes:** Y is height; X and Z are horizontal.
@@ -601,12 +601,12 @@ Objects:
 ### 5.22 Loading zones don't fire while Link's collision is off
 - **Symptom:** floating into a loading zone with levitate's **through walls** on did nothing; the exit fired as
   soon as levitate was turned off (log: collision bypass off, then `exit taken to GanonCastle` 0.8 s later).
-- **Cause:** the bypass is the game's ForceNoHit mode on Link's controller bodies (cct.c), which also stops the
+- **Cause:** the bypass is the game's ForceNoHit mode on Link's controller bodies (game/phive.cpp), which also stops the
   zone's trigger (an `Area` actor's rigid body sensor) from seeing him.
 - **Fix:** `tools/exits.py` builds `data/exits.json` from the map layouts: an `AiGroups` entry whose `Logic` is
   `FieldDungeonEntranceSet` references the exit (`FieldAndDungeonEntranceEventRequestActor`, destination in
   `NextBancParamName{Child,Adult}`) and its `Area`, a unit box (-0.5..0.5 across, 0..1 up) placed like an air wall
-  (151 zones in 49 maps, all boxes). levitate.c ends levitation (and walk through walls hands collision back) while
+  (151 zones in 49 maps, all boxes). features/link/levitate.cpp ends levitation (and walk through walls hands collision back) while
   Link's middle is within 0.5 of one, and refuses L3 there. Doors entered with A aren't in this list.
 
 ## 6. Things that do not work
@@ -682,7 +682,7 @@ Each of these was tried and verified not to help:
   main+0x158D40(body, bool). That function locks the body and queues the filter change. The
   current state is body +0x70 bit 11, overridden by `[body+0x60]+0xF8` bit 0 when that pending
   object's +0x100 bit 19 is set. The setter preserves the other filter fields.
-- **Implementation:** `cct.c` validates the current actor/controller types, attached lists and
+- **Implementation:** `game/phive.cpp` validates the current actor/controller types, attached lists and
   pending state; remembers the prior collision mode; calls ForceNoHit while through-walls
   levitation is active; and uses the game's position setter alongside the existing physics
   record. L3, disable and mode changes restore the prior collision state. Unavailable objects
@@ -745,7 +745,7 @@ Each of these was tried and verified not to help:
   door.
 - Upgrades other than the wallet are wired up (§5.7) but not yet confirmed in game.
 - Walk through walls (cheats > player): when the stick holds Link against a wall for 0.2 s, the cheat switches off
-  his controller's collision with the game's ForceNoHit (`cct.c`, "Native collision bypass") and walks him on at the
+  his controller's collision with the game's ForceNoHit (`game/phive.cpp`, "Native collision bypass") and walks him on at the
   height he was at through the controller's position setter, until the stick is let go or turned; then collision
   comes back and the landing is protected as after a float. Being retested in game with this method. Earlier tries,
   SacredForestMeadow_Child, a rock wall at about (8.56, 119.94, -105.41) in the physics record:
@@ -941,10 +941,10 @@ Entries 1 to 4 and 14 were empty; 35 and 40 had no name getter.
   `0x29a8940`), its rotation matrix from `+0x328`. Game actors share Link's vtable `vt_linkobj`.
 - **Life:** the Life component is `[[actor+0x270]+0x2B8]` (vtable `main+0x4B4C460`, name "ライフ"); its parameter
   objects (vtable `vt_param`, s32 at `+8`) are the current life at `+0x1C10` and the max at `+0x1C18`
-  (`QueryActorLife` `0x29afbc0`, `QueryLifeGetLifeByActor` `0x2a487a0`). So the `+0x1C10/+0x1C18` block in `link.c` is
+  (`QueryActorLife` `0x29afbc0`, `QueryLifeGetLifeByActor` `0x2a487a0`). So the `+0x1C10/+0x1C18` block in `game/link.cpp` is
   this generic component, not Link's own.
 - **Checked in game** (SacredForestMeadow, Forest Temple): the walk finds 140-1000 actors; Link's life read this way
-  matches `link.c`; Wolfos (9), Stalfos_Weak (18), Skulltula (2), Bubble_Blue (1) lose life as they're hit. Enemies'
+  matches `game/link.cpp`; Wolfos (9), Stalfos_Weak (18), Skulltula (2), Bubble_Blue (1) lose life as they're hit. Enemies'
   current/max objects are not `vt_param` objects like Link's (another kind, value also an s32 at `+8`).
 - **Has it appeared?** The state at `+0x2C`: an enemy the game keeps waiting, alive and at full life, sits at **6**
   (Wolfos still in the ground, Stalfos before they drop, Poe sisters, Skulltulas before they come down) or 3, and goes
@@ -965,7 +965,7 @@ Entries 1 to 4 and 14 were empty; 35 and 40 had no name getter.
   calls. Cleared to 1, test LESS, depth range 0..1, GL style (near = -w), no jitter in the projection.
 - **Its copy:** right after its depth pre-pass the game copies it whole into a second Depth32F of the same size
   (`nvnCommandBufferCopyTextureToTexture`), then a half-size one the same way: one each per gameplay present.
-  scenedepth.c takes the first full-size Depth32F copy since the last present (and a smaller one only if it's
+  render/scene_depth.cpp takes the first full-size Depth32F copy since the last present (and a smaller one only if it's
   at least half the area of the last). The pre-pass is recorded on several command buffers, each object in an
   occlusion query (`ReportCounter` SAMPLES_PASSED / `ResetCounter`); no pass of the characters alone was found.
 - **Later:** after its last use (the upscaler) the game places small HUD targets at the depth's own pool offset
@@ -977,7 +977,7 @@ Entries 1 to 4 and 14 were empty; 35 and 40 had no name getter.
   Link's torso read 3.41 m where the CPU projection put his middle at 3.54.
 - **Memory:** the game's heap gave one 9.6 MB block but not 15 MB (a Depth32F the picture's size at 2560x1440),
   nor a second 5.3 MB block next to the 5.3 MB depth; held 1 MB blocks ran out at about 10 in gameplay. The
-  pictures (`gameimage.c`) showed it too: a tester's decoding of `Common.bntx` got its 10 MB window, then failed
+  pictures (`render/game_image.cpp`) showed it too: a tester's decoding of `Common.bntx` got its 10 MB window, then failed
   early on (after 5.6 and 8 of the 144.5 MiB it decodes) on the decoder's 17 KB and 41 KB blocks while the game
   loaded; on the Mac, 4.6 MB for the cached pictures wasn't there while gz's style still held its 23 MB of
   panels and see-through buffers.
@@ -1015,7 +1015,7 @@ point.
       if `[actor+0x270]+0x460` `+0xA8` bit 1 is clear, or if P`+0x1C54` bit 0 is set.
     - **Putting the ocarina away** is an event. In the frame it ends, the flags are rebuilt while it's still running
       (no bit 24) and the update runs after it has ended, so the point jumps to Link once. The mod only shows where
-      bit 24 or 20 holds the point (`savepos.c`, a dark green mark); it doesn't move the point. Clearing the bit from the
+      bit 24 or 20 holds the point (`features/views/savepos.cpp`, a dark green mark); it doesn't move the point. Clearing the bit from the
       mod's frame does nothing: the mod runs outside the window between the rebuild and the update.
 
   On map collision the point becomes the actor's position (`actor+0x31C`), stored at P`+0x18A4` with yaw P`+0x18C4`,
@@ -1082,7 +1082,7 @@ point.
   NoEscape areas (`StartPos_` anchors; 28 entries in RSDB `GameSafetySetting.Product.111`); what it keeps is in
   §9.14.
 
-**The mod's preview** (`savepos.c`, scene > save position):
+**The mod's preview** (`features/views/savepos.cpp`, scene > save position):
 - AutoSaveMgr is found among the current scene's components by its update (`main+0x32762B0`) in its vtable; slots A
   and B are read from it and drawn, the one SavePos takes marked.
 - Where a load would put Link: `main+0x945310(link_actor(), &pos, &out, NULL, 0, 0)` with pos = the slot SavePos
@@ -1149,7 +1149,7 @@ the probes' workings, what switches the flags off, and the void areas' shapes.
     - **Phive collision raycast for ground shading:** `main+0x5FF750` (1.0.0 `main+0x582D00`, unique 48-word
       signature match) casts `(from, to, &hit, ignore, layer=0x1A, 0)` using a `0x180`-byte stack `RayCastHit`
       with vtables `main+0x497FBA0` / `main+0x4C31470` (1.0.0 `main+0x491B278` / `main+0x4BCB868`), returning
-      hit pos at `+0x24` and normal at `+0x30`. voidmap.c samples ground heights on a world-snapped disk
+      hit pos at `+0x24` and normal at `+0x30`. features/views/voidmap.cpp samples ground heights on a world-snapped disk
       around Link (radius 11 cells, incrementally shifted as Link walks) and evaluates probe C's 64-ray check
       on each cell to shade ground green (fence moves) or red (fence stays stuck).
   - `+0xA8` bit 18: Link is more than 5 units outside the probe's own box.
@@ -1180,7 +1180,7 @@ the probes' workings, what switches the flags off, and the void areas' shapes.
   triangles of the whole game's static collision and on no actor's mesh but one room's: a flat floor at
   y -39.4 under the Shadow Temple's chasm (10 triangles), and two spike blocks there, which hurt instead
   (a Spike sub-material cancels the tag). So it isn't drawn.
-- **The view** (voidmap.c, airwall.c): the cells round Link (48 x 64 x 48, 48 of the 64 under Link) are read out
+- **The view** (features/views/voidmap.cpp, features/views/airwall.cpp): the cells round Link (48 x 64 x 48, 48 of the 64 under Link) are read out
   of the chunks that reach that box every 120 frames or when Link has moved 4 cells; the outlines are made Link's
   layer first, then outward, so that what's left out when there are too many is far away. About 3 ms a read on
   Lichii in the busiest place found (Kokiri Forest's hillsides, more deadly cells than fit).
@@ -1201,14 +1201,14 @@ the probes' workings, what switches the flags off, and the void areas' shapes.
 The game ragdolls Link in events with the AI node `ExecuteEventPlayerImmediateRagdollDown` (vtable: name getter
 `main+0x49980A0`, enter `+0x50` = `main+0x26B3EC0`, update `+0x58` = `main+0x26B3FB0`, leave `+0x60` =
 `main+0x26B42C0`). The same calls are in `ExecutePlayerSlippingDown` (enter `main+0x280C7A0`, leave
-`main+0x280CE80`), the player's own slip-and-fall. **The menu's link > ragdoll (`ragdoll.c`) makes the enter's and
+`main+0x280CE80`), the player's own slip-and-fall. **The menu's link > ragdoll (`features/link/ragdoll.cpp`) makes the enter's and
 the leave's calls.**
 - **Finding a node's code:** a node's name getter (`adrp x0; add x0; ret` to its name) sits in its vtable; enter,
   update and leave follow it at `+0x50`, `+0x58` and `+0x60` (checked on `ExecutePlayerUseWarpItem`, §9.7). The
   dump keeps vtable entries as plain `main+` offsets, so search the data for the getter's offset.
 - **Objects:** P = the player component `[[actor+0x270]+0x358]` (`main+0x944E50`). C = Link's ragdoll controller,
   `main+0x5F88C0(H)` with H = `[[[actor+0x270]+0x50]+0x20]+0x10` (the object before the controller property in
-  `cct.c`'s chain; also `main+0x837620(actor)`). `main+0x5F88C0` walks H's list (count `+0x50`, entries `+0x58`)
+  `game/phive.cpp`'s chain; also `main+0x837620(actor)`). `main+0x5F88C0` walks H's list (count `+0x50`, entries `+0x58`)
   by type and returns NULL when none matches.
 - **The enter:** `main+0x9339F0(P, 0.0)` (not followed); `main+0x972A40(P, &zero, 0)` and `main+0x92FDE0(P,
   &zero, 0)` set the body's linear and angular velocity (scaled by 60 when the bool is set); P`+0x1030` = 0;
@@ -1218,13 +1218,13 @@ the leave's calls.**
   node; indexes the name offsets at `main+0x3F0A39C`: `Default`, `BongoBongoClapEnd`), `+0x28` 0 (`Default`), the
   rest 0. It sets C`+0x17C` = 3 and asks for the reaction `ImmediateDown`.
 - **The update** only drives C while Link is in the air (P`+0x13D0` bit 0 clear): `main+0x321C040(C, &drive)`
-  then `main+0x38911A0(C)`. On the ground it does nothing to the ragdoll. `ragdoll.c` doesn't drive it, and of the
+  then `main+0x38911A0(C)`. On the ground it does nothing to the ragdoll. `features/link/ragdoll.cpp` doesn't drive it, and of the
   enter it leaves out `main+0x9339F0` and the P`+0x1030` write (not understood).
 - **The leave (end):** `main+0x3219090(C, &{actor, u8 0})` (returns at once while C`+0x17C` = 0), then P`+0x1C3E`
   |= 1. The slipping node's leave checks C`+0x188` = 3 first.
-- **Bombs and big hits** don't use ImmediateDown: `ExecutePlayerReactionHugeHit` (vtable getter `main+0x27FCB70`, enter `main+0x27FB9C0`, update `main+0x27FC220`, leave `main+0x27FC3A0`; MediumHit enter `main+0x27FCF70`) asks C for a knock-back with `main+0x3217550(C, &req)` (C`+0x17C` = 1). `req` (0x40 bytes): `+0` actor, `+8` f32 1.0, `+0xC` f32 the hit's angle against Link's facing, `+0x10` f32 the throw's pitch (radians, up to pi/2; from a table via `main+0x27FCA50`), `+0x14` 12.0, `+0x18` 6.0, `+0x1C` 1, `+0x20` 2, `+0x24` the reaction (`main+0x3F0A218` table: `Rolling_Weak`, `Rolling_Medium` (HugeHit's default), `Rolling_Strong`, `Rolling_RestraintThrown`), `+0x28` the variant (`OnGround`, `InAir`, `InWater`, `Climb`, `Ride`, `LikeLike`, `Morpha`, `BongoBongo`), `+0x2C` 0 = `Default`, `+0x30` vec3 the direction (x, z kept, normalised into C`+0x118`), `+0x3C` 1, or 2 when the hit is more than 75 degrees off his facing. **`ragdoll.c` now does this** (medium, his facing as the direction, angle pi, pitch 0.35 guessed), not yet checked in game.
+- **Bombs and big hits** don't use ImmediateDown: `ExecutePlayerReactionHugeHit` (vtable getter `main+0x27FCB70`, enter `main+0x27FB9C0`, update `main+0x27FC220`, leave `main+0x27FC3A0`; MediumHit enter `main+0x27FCF70`) asks C for a knock-back with `main+0x3217550(C, &req)` (C`+0x17C` = 1). `req` (0x40 bytes): `+0` actor, `+8` f32 1.0, `+0xC` f32 the hit's angle against Link's facing, `+0x10` f32 the throw's pitch (radians, up to pi/2; from a table via `main+0x27FCA50`), `+0x14` 12.0, `+0x18` 6.0, `+0x1C` 1, `+0x20` 2, `+0x24` the reaction (`main+0x3F0A218` table: `Rolling_Weak`, `Rolling_Medium` (HugeHit's default), `Rolling_Strong`, `Rolling_RestraintThrown`), `+0x28` the variant (`OnGround`, `InAir`, `InWater`, `Climb`, `Ride`, `LikeLike`, `Morpha`, `BongoBongo`), `+0x2C` 0 = `Default`, `+0x30` vec3 the direction (x, z kept, normalised into C`+0x118`), `+0x3C` 1, or 2 when the hit is more than 75 degrees off his facing. **`features/link/ragdoll.cpp` now does this** (medium, his facing as the direction, angle pi, pitch 0.35 guessed), not yet checked in game.
 - **Not checked:** whether Link's normal AI lets the ragdoll last outside an event, and whether C`+0x17C` going
-  back to 0 is how the game ends one itself (`ragdoll.c` logs C`+0x17C` / `+0x188` as they change, tagged
+  back to 0 is how the game ends one itself (`features/link/ragdoll.cpp` logs C`+0x17C` / `+0x188` as they change, tagged
   `ragdoll:`). 1.0.0 offsets aren't known.
 
 ### 9.10 Ending the running event (1.0.0; 1.1.1 addresses in brackets; checked in game on 1.0.0)
@@ -1278,8 +1278,8 @@ the leave's calls.**
     `IsASEventSkipPosUpdate`. `IsNotOpenIfSkipedMostRecent` is used once, by `AI/MiniGameNpcCommon.event.root.ainb`.
   - A screen named `UIEventSkipScreen` exists (`main+0x33DC040` [1.1.1]); what opens it wasn't traced.
 - **Story flags:** an event ended early doesn't run the rest of its flowchart, so its later GameData writes and the
-  `HavePlayedEvent.<event>` the game sets when it plays may be missing; the flag log (`flaglog.c`) shows which.
-- **`eventskip.c`** (scene > end cutscene): skips every flow with bit 25 set (with the bounds checks, repeated every
+  `HavePlayedEvent.<event>` the game sets when it plays may be missing; the flag log (`features/debug/flaglog.cpp`) shows which.
+- **`features/scene/eventskip.cpp`** (scene > end cutscene): skips every flow with bit 25 set (with the bounds checks, repeated every
   180 frames like the WaitFinish node, up to 1800 frames); an event with no timeline gets the manager's cancel. It
   logs each flow on the first press (`eventskip: flow i/n ...`) and when the event is gone.
 
@@ -1429,7 +1429,7 @@ reads every slot's caption once, at boot, and keeps it.
   entry reset already preserves it. The game's existing per-frame update performs the reads; no extra
   update calls were enabled. Both versions retain their separate Build-ID-selected address tables.
 
-  Validation: `tests/run_save_caption_reload.py` extracts the actual reload controller and tests full
+  Validation: `tests/test_save_caption_reload.cpp` extracts the actual reload controller and tests full
   and partial reloads, both native reset behaviors, normal/MQ modes, hide-before-free timing, busy and
   confirmation waits, and failure cleanup. Local execution of both native manager reset bodies with
   stubbed entry cleanup confirmed the 12 entry callbacks, shared fields and different MQ behavior.
@@ -1445,7 +1445,7 @@ reads every slot's caption once, at boot, and keeps it.
 Disassembly of both `1.0.0` (`v65536`) and `1.1.1` (`v131072`) `main` binaries mapped every remaining
 heap/struct/vtable walk in `sloperinaGZ` to O(1) direct paths (shared struct layouts in both builds):
 
-1. **Link's Havok physics record (`cct.c`, `levitate.c`):**
+1. **Link's Havok physics record (`game/phive.cpp`, `features/link/levitate.cpp`):**
    - `phive_mgr_ptr`: `main+0x4C18258` (`1.0.0`), `main+0x4C7DF00` (`1.1.1`): the same slot as `voxel_mgr_ptr`
      (the ground map hangs off the same manager, at `+0xC0` / `+0x170`).
    - From Link's controller body `cct_body = [[[[[[link_actor()+0x270]+0x50]+0x20]+0x10]+8]+0x20]`:
@@ -1457,18 +1457,18 @@ heap/struct/vtable walk in `sloperinaGZ` to O(1) direct paths (shared struct lay
      - `hknpMotion = [hknpWorld + 0x708][motion_id >> 6] + (motion_id & 0x3F) * 0x80` (`*(u32 *)(hknpMotion + 0x60) == body_id`)
    - The physics record is `hknpMotion + 0x10` (position doubles followed by 48-byte motion state; `+0x50` is
      `hknpMotion + 0x60`/`+0x64`, which holds `body_id` above `0x5F7F3DCD`).
-2. **Magic meter (`cheats.c`):**
+2. **Magic meter (`features/link/cheats.cpp`):**
    - Inline inside Link's player component at `[[link_actor() + 0x270] + 0x358] + 0x1B78` (`1.0.0`: `0x421030`
      called by `0x6DD260`/`0x6DDB68`; `1.1.1`: `0x1639B0` called by `0x608CD0`/`0x6095D8`). Value at `+0x44`,
      hashes at `+0x38`.
-3. **Link's equipment owner and component (`link.c`):**
+3. **Link's equipment owner and component (`game/link.cpp`):**
    - Callers of `equip_all_fn` (`1.0.0`: `0xEE0840`, `1.1.1`: `0xF201B0`) pass `owner = *(*(main + pouch_mgr_ptr))`
      (`1.0.0`: `0x4C18428`, `1.1.1`: `0x4C7E0D0`; vtable `vt_equip_owner`), and `equip_all_fn` reads
      `component = *(owner + 0x470)` (vtable `vt_equip`, `+0x18 == link_actor()`).
-4. **GameData type entries (`gamedata.c`):**
+4. **GameData type entries (`game/gamedata.cpp`):**
    - Verified in the `GameDataMgr` constructor (`1.0.0`: `0x11BCDC0`, `1.1.1`: `0x11FD010`): `GD_BOOL` `+0x08`,
      `GD_INT` `+0xC8`, `GD_FLOAT` `+0x188`, `GD_ENUM` `+0x248`, `String64` `+0x608`.
-5. **AutoSaveMgr (`savepos.c`):**
+5. **AutoSaveMgr (`features/views/savepos.cpp`):**
    - Verified in restart-point handoff (`1.0.0`: `0x6DC870..0x6DC8B0`, `1.1.1`: `0x6082C4..0x608304`):
      `AutoSaveMgr` is `scene->components[12]` (`[scene+0x58] + 12 * 8`), checked against `vt_autosave`
      (`1.0.0`: `0x4B3B5F8`, `1.1.1`: `0x4BA0848`).
@@ -1510,13 +1510,13 @@ Tree. Writing the Enum alone, as before, left the manager at Ready: no scene, an
 What a minigame, a boss fight or a story section turns off (saving, warping, ...) is one **GameSafetySetting**: a row
 of RSDB `GameSafetySetting.Product.111` (28 rows), named by a Challenge (`GameSafetySetting`, or a step's
 `ReplaceGameSafetySetting`). GameSafetyMgr, the scene's component 28 (§9.3), holds the one applied. The **safety**
-and **safety flags** watches read it (`safety.c`).
+and **safety flags** watches read it (`game/safety_mgr.cpp`).
 - **The manager:** vtable `main+0x4BA1058`. Slot 8 (`main+0x3286630`) is its name getter (`adrp x0; add x0; ret`,
   giving `GameSafetyMgr`; the only function in main that returns that string), slot 6 is `main+0x32857B0`. The mod
   finds the component by this vtable (`vt_safety_mgr`), entry 28 first, as it finds AutoSaveMgr (§9.7).
 - **`+0x54` (u32): the applied setting's `NameHash`**, MurmurHash3_32 (seed 0) of the row's name: the file name of
   `Work/Game/GameSafetySetting/<name>.game__GameSafetySetting.gyml`, not the whole path. All 28 names are in
-  `safety.c`; the test (`tests/safety.c`) hashes each one.
+  `game/safety_mgr.cpp`; the test (`tests/test_safety.cpp`) hashes each one.
 - **`+0x50` (u16): that setting's switches, packed** by `main+0x3285B50`..`0x3285C40`, which looks the row up by the
   hash. Bit 0: a Challenge entered an `IsMiniGame: true` step (`main+0x2CF1160` sets it and writes the hash). Bit 3:
   a safety section is active. Then the row's fields: bit 5 `IsCheckSafetyArea`, 6 `IsDisableSave`, 7 `IsDisableWarp`,
@@ -1565,7 +1565,7 @@ and **safety flags** watches read it (`safety.c`).
   FSKL: bone array at +0x10, 0x58 bytes a bone, name first): adult Root 0, Spine_2 0x06, Weapon_L 0x12, Weapon_R
   0x42, Face_Root 0x6B, Mouth_Root 0x89; child Spine_2 0x0B, Weapon_L 0x17, Face_Root 0x6B, Mouth_Root 0x8D.
   The same slot walk is in 1.0.0 (`main+0x5754D4`, same offsets).
-- **Fix / feature:** `tpose.c` (link > bomb t-pose) writes entry 1 of the Face table as Spine_2 every frame (the
+- **Fix / feature:** `features/link/tpose.cpp` (link > bomb t-pose) writes entry 1 of the Face table as Spine_2 every frame (the
   game rebuilds the table on its next mask change; a single write lasted about a second). Unticking writes
   Face_Root back. It finds the table by its contents (entry 0 Root out, entry 1 Face_Root or Spine_2 in), so the
   slot it sits in doesn't matter. Face_Root is 0x6B in both skeletons, so the age comes from `age_current`.
@@ -1593,7 +1593,7 @@ and **safety flags** watches read it (`safety.c`).
   never leaves 0) and before `+0xE0` is set again. The next shot goes 0 → 3 without flying and pulls Link towards
   the left-over `+0xAC`. `+0xE0` clear alone isn't storage: a normal shot that ends on a climbable net leaves it
   clear too, so the mod tells storage by a shot whose hook state never left 0.
-- **Forcing it** (`hsstore.c`): on the frame `+0xD8` goes 0 → 1 with the state still 0, the mod writes the words a
+- **Forcing it** (`features/link/hsstore.cpp`): on the frame `+0xD8` goes 0 → 1 with the state still 0, the mod writes the words a
   real bomb's `DamageM` left in Link's hit component `[actor+0x270]+0x2B8` (recorded live; frame numbers made
   current, the bomb put in front of Link). The level byte `+0x2D1` alone (2 = medium) isn't enough: the reaction
   also reads the hit's contact records (lists at `+0x210` and `+0x1338`).
@@ -1719,7 +1719,7 @@ and **safety flags** watches read it (`safety.c`).
   - **Bug:** node 12's transition goes to node 15 alone, not the root, so afterwards the hold counter never runs and
     the item wheel can't be opened (`Sequence_ShortCutOpenHoldCounter` stays 0) until something leaves Main: a map change
     (`ChangeBancOnMain` transitions to node 23), or a menu or event (they end Main, which restarts from its root).
-  - Fix (memfile.c): the game keeps the file loaded. Before each fast load it's found through the Sequence component
+  - Fix (features/saves/memfile.cpp): the game keeps the file loaded. Before each fast load it's found through the Sequence component
     (below) by its first `0x40` bytes, and the transition plug's `s32` node index at file `+0x1204` (`15`, followed by
     transition entry `7`) is set to `23`. The runtime reads it from there: patching it fixes the wheel.
 - **Where the file is** (static, the same offsets in both builds; 1.0.0 addresses, 1.1.1 in brackets):
@@ -1774,7 +1774,7 @@ and **safety flags** watches read it (`safety.c`).
     and a hash map at `+0x10`, all zero meaning everything. It compares `BancName` with the current map and rewrites the
     transform at `+0x7C`, or hides it, but doesn't move an existing sparkle.
 - A GameData restore doesn't notify listeners, and ResetGimmick keeps a sparkle cast in the current visit (one placed by
-  the map load is rebuilt from GameData), so after a fast load it stays where it was last cast. memfile.c finds WarpMgr
+  the map load is rebuilt from GameData), so after a fast load it stays where it was last cast. features/saves/memfile.cpp finds WarpMgr
   through that chain (checking its vtable) and calls `place` with the restored point.
 
 ### 9.22 Link's actions: the BSA component and climbing (1.0.0; 1.1.1 in brackets; climbing not solved)
@@ -1799,10 +1799,10 @@ and **safety flags** watches read it (`safety.c`).
 ### 9.23 Finding objects with no static pointer: a heap walk over frames (replaced)
 - Heap regions are `svcQueryMemory` type 5, read-write (about 9.4 GB under the emulator). Reading all of them in one
   frame took ~3.3 s; 8 MB a frame from when Link first exists finished in ~17–26 s but was felt as lower performance
-  after boot, and 1 ms a frame took about a minute. memfile.c used such a walk to find the `Main.module` file
+  after boot, and 1 ms a frame took about a minute. features/saves/memfile.cpp used such a walk to find the `Main.module` file
   (16-aligned) and WarpMgr (8-aligned; a pass that stepped 16 bytes missed it).
 - Both are now reached through the scene's components instead (§9.19, §9.21): no walk, nothing to wait for after boot.
-  levitate.c's search for Link's physics record (§5.19) is still a walk.
+  features/link/levitate.cpp's search for Link's physics record (§5.19) is still a walk.
 ### 9.24 ChallengeMgr on save loads and memfiles (both builds; 1.0.0 addresses, 1.1.1 in brackets)
 - 1.0.0: the instance `*[main+0x4DB9998]` (GOT `main+0x4C19D48`), set-step `main+0x2CA16F0` (1.1.1's matched over 40
   instructions), update `main+0x2CA00BC`; every offset below is the same in both builds.
@@ -1819,7 +1819,7 @@ and **safety flags** watches read it (`safety.c`).
   selects that quest, `main+0x2CA1A00` [`0x2CF57B0`], or none, `main+0x2CA19C0` [`0x2CF5770`]), WorldMgr's and NaviMgr's
   on-load, ..., then SyncToGameData; the map load follows.
 - A memfile restores GameData through the deserializer alone, so the manager kept its stages: loading one taken
-  after Ganondorf into the castle collapse on a fresh boot left Zelda standing. memfile.c (quests_on_load) now
+  after Ganondorf into the castle collapse on a fresh boot left Zelda standing. features/saves/memfile.cpp (quests_on_load) now
   does what the save load does after WorldMgr's and NaviMgr's on-load: the selected quest, `+0x73`, then `+0x72`.
 
 ### 9.25 Void-outs ("Abyss"): what triggers one (v131072; from the disassembly and game files; the grid's 8 m rule checked in game)
@@ -1853,7 +1853,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   (`main+0x27D4DD0` picks the reaction by type). 1.0.0 (v65536): `main+0x818640`, the same code but for branch
   targets and its global (`+0x1DA8` / `+0x1DAC`); its callers are `main+0x817CE0` and `main+0x2783230`.
 - **The mod's link > no void outs** patches its first instruction (`pacibsp`) to a cave stub that returns at
-  once while bit 4 of the lock slot is set, so no type is ever stored (`mkips.c`, `lock.c`).
+  once while bit 4 of the lock slot is set, so no type is ever stored (`host/mkips.cpp`, `features/link/lock.cpp`).
 - **The grid is VolumeStats** (PhiveConfig `VolumeStats*`): a baked sparse voxel octree per map in
   `romfs/Phive/VolumeStats/<Map>/<Map>[_Xn_Zn][_presence_<state>].bpvsts.zs` (1065 files; field maps are tiled like
   the static compounds; structures `Default1m`, `Dungeon1m`, `Field1m`, `Field4m`, ...). Attributes: `Intersect,
@@ -1881,7 +1881,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
     than 5 m outside the box at sensor `+0xEC..+0x100` (the VolumeStats AABB, by its shape).
   - The whole step is skipped while an event runs (`[[main+0x4E94840]+0x68]` ≠ 0), when sensor `+0xA8` bit 1 is
     clear, or when P`+0x1C54` bit 0 is set.
-  - Probe 2 (Probe C) stores its `VolumeStatsHit` at sensor `+0x948..+0xD4F` (vtable `+0x948`, 8 level records `+0x950..+0xB8F`, `max_level` `+0xB90`, `chunk_origin` `+0xB94`, anchor `point` `+0xBA0`, `cell` `+0xBAC`, `hit_face` `+0xBB8`, `has_point` `+0xBBC` bit 0, `extra_flags` `+0xBC0`, `extra_count` `+0xD48`) plus `dist3` `+0x1158`, `dist2` `+0x115C`, and the 10-frame Fibonacci ray rotation counter `ray_phase` `+0x1160` (0..9; identical offsets in 1.0.0 and 1.1.1). When `has_point == 0`, `main+0x38AEF0` (`0x38B554`) resets `ray_phase` to 0 and runs all 64 Fibonacci-sphere rays in a single frame; when `has_point != 0`, it shoots 6–7 rays/frame (stride 10) and only shifts `point` if a ray hits strictly closer in 3D than `|Q - C|`. Every `VolumeStatsHit` reader (`0x388340`, `0x38AEF0`, `0x38E3DC0`, `0x541A20`) skips level/extra record pointers when `max_level < 0` and `extra_count < 0`, so `memfile.c` safely saves/restores Probe C's anchor/cell/phase (zeroing records and setting both counts to `-1`, and appending under `EXTRA_VOID_RING` in `.szm` `XTRA`), and clears Probe C (`has_point = 0`) while teleporting or loading older `.szm` files without ring data to force a fresh 64-ray scan.
+  - Probe 2 (Probe C) stores its `VolumeStatsHit` at sensor `+0x948..+0xD4F` (vtable `+0x948`, 8 level records `+0x950..+0xB8F`, `max_level` `+0xB90`, `chunk_origin` `+0xB94`, anchor `point` `+0xBA0`, `cell` `+0xBAC`, `hit_face` `+0xBB8`, `has_point` `+0xBBC` bit 0, `extra_flags` `+0xBC0`, `extra_count` `+0xD48`) plus `dist3` `+0x1158`, `dist2` `+0x115C`, and the 10-frame Fibonacci ray rotation counter `ray_phase` `+0x1160` (0..9; identical offsets in 1.0.0 and 1.1.1). When `has_point == 0`, `main+0x38AEF0` (`0x38B554`) resets `ray_phase` to 0 and runs all 64 Fibonacci-sphere rays in a single frame; when `has_point != 0`, it shoots 6–7 rays/frame (stride 10) and only shifts `point` if a ray hits strictly closer in 3D than `|Q - C|`. Every `VolumeStatsHit` reader (`0x388340`, `0x38AEF0`, `0x38E3DC0`, `0x541A20`) skips level/extra record pointers when `max_level < 0` and `extra_count < 0`, so `features/saves/memfile.cpp` safely saves/restores Probe C's anchor/cell/phase (zeroing records and setting both counts to `-1`, and appending under `EXTRA_VOID_RING` in `.szm` `XTRA`), and clears Probe C (`has_point = 0`) while teleporting or loading older `.szm` files without ring data to force a fresh 64-ray scan.
 - **Checked in game** (Sacred Forest Meadow, child; a temporary void-out log, not in the repo, ~50 positions round
   (-31..-28, 122..131, -121..-115), a ledge west of the grid's box, x min -29):
   - Probe 2's distance is **how far the nearest valid grid ground is, not floor below Link.** Link stood on solid
@@ -1957,14 +1957,14 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   black with Link not in play (checked in game on 1.1.1, 24th November 2026). Waiting until `Sequence_IsLoadingBanc`
   has come on (and gone off) first works: the load, then the arrival event (`Dm_SY_Ocarina_move_Ed` after a Bolero
   warp), then the title screen, and Continue plays normally.
-- **title.c** (remote `title`, **debug > return to title screen**), every frame until Link has been gone for 10
+- **features/link/title.cpp** (remote `title`, **debug > return to title screen**), every frame until Link has been gone for 10
   frames with nothing loading (a minute at most):
   - a map loading or reserved and not yet loaded (see above), the game saving or loading, the module's own warp or
     memfile: wait (a warp armed for the next exit is cancelled);
   - a game menu up (`gd_game_menu_screen`, or paused / pausing): B for 3 frames in every 6 (given to the game even
     while the module's menu or free camera holds the controls);
   - an event running: write "Title" with SetString16 every frame, and after 2 frames end it with the event
-    manager's cancel (eventskip.c), again every 20 frames while one runs; if the flow's name has `GameOver` in it,
+    manager's cancel (features/scene/eventskip.cpp), again every 20 frames while one runs; if the flow's name has `GameOver` in it,
     `Sequence_ToTitleFromGameOver` is set too (EventToTitle then releases the game over's pause, as Quit does);
   - otherwise: request `DefaultParentEvent`, then `DefaultBootEvent`, alternately every 30 frames.
   "Title" is only written while an event runs, so AfterEvent is its only reader; it's written `""` at the end. Frame
@@ -1995,7 +1995,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   `OneShotDeathRequestDeathToTargetActor`, which calls **`0x2D0A540` [`0x2CB69B0`] `(void **D, reason, sub) -> bool`**:
   it checks D's type, then `0x3A8BB0(D, reason, sub, 0)`, synchronously, on another actor. 1.0.0's is the only
   masked-signature match of 1.1.1's over 24 and 40 instructions.
-- **FallIntoAbyss** is what debug > actors > kill sends (actors.c, `actor_kill`): the default and enemy tables fade the
+- **FallIntoAbyss** is what debug > actors > kill sends (game/actors.cpp, `actor_kill`): the default and enemy tables fade the
   actor out and delete it, with no drop or death effect (the enemy table also clears its respawn flag), and the
   tables that ignore it (the dungeon bosses, Bongo Bongo, Volvagia, Dead Hand's hand, Skull Kid, the club Moblin,
   crack objects and some more: 18 of 112) refuse it, so their scripted deaths aren't skipped. LifeDepleted (the
@@ -2045,7 +2045,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   the actor workers. So any actor with a pack can be made on any map. The result code: 0 queued, 1 the manager isn't
   taking any (a map change), 2 no name, 3 no template, 4 setup failed, 5 no pack name, 6 no heap, 7 and 8 out of
   memory. A name with no ActorInfo row takes a template slot for good, so spawn actor by name or type only offers the 1856 enemies,
-  NPCs, objects and items both versions have a pack for (`tools/actornames.py` writes `src/ootgz/actornames.c` from
+  NPCs, objects and items both versions have a pack for (`tools/actornames.py` writes `src/game/generated/actornames.c` from
   the dumps' romfs).
 - **Checked in game** (24th November 2026, Lichii): a copy of a guidepost in Kokiri Forest (1.1.1), of a Deku Baba in
   the Deku Tree (1.1.1: running, life 2/2, killed by debug > actors > kill), and an Armos (`Enemy_Amos`, whose pack
@@ -2053,18 +2053,18 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   running, life 1/1. Not checked: what a made actor does without its placement data (NPCs with event flows, doors,
   bosses), whether made actors go with a map change, and memory limits after many.
 ### 9.30 A free camera: the render camera's matrix, and what the world is streamed round (1.1.1; 1.0.0 in brackets where checked)
-- **The picture:** the render camera `[[main+camera_ptr]+0x68]` (link.c's `camera()`) is a double-precision sead
+- **The picture:** the render camera `[[main+camera_ptr]+0x68]` (game/link.cpp's `camera()`) is a double-precision sead
   look-at camera: eye and look-at as doubles at `+0x60` and `+0x78`, as floats at `+0x38` and `+0x44`, up (floats) at
   `+0x50`. Its vtable (`main+0x4BF8A88` in 1.1.1) has its matrix function twice, slots 4 and 11 (`0x7139C0`, a leaf:
   `(camera, float out[12])`, from the doubles and up). It runs after the game's camera logic has set eye and look-at,
   so giving that one object a copy of its vtable with those slots leading to the module first (eye and look-at
   written, then the game's function) puts any view on screen, culled to it, with the overlays (which read the same
-  camera) following. debug > free camera does this (freecam.c); the object gets its own vtable back when it's off,
+  camera) following. debug > free camera does this (features/debug/freecam.cpp); the object gets its own vtable back when it's off,
   and is hooked again when the game makes a new one. Checked in game (24th November 2026, 1.1.1): 100 m above Kokiri
   Forest and 450 m across Hyrule Field, and back.
 - **Up:** the matrix is built with the camera's up as well (floats at `+0x50`), and the game's isn't straight up: its
   own camera leans it with its view (`0.215 0.968 -0.126` at Lon Lon Ranch, 1.1.1, written again every frame). Left
-  as it was, the free camera's picture rolled by that much, the horizon crooked; freecam.c sets it to `0 1 0` in the
+  as it was, the free camera's picture rolled by that much, the horizon crooked; features/debug/freecam.cpp sets it to `0 1 0` in the
   same hook (checked in game, 25th November 2026).
 - **Not like this:** writing the player camera's views (`component+0x5B8`, +0x450..+0x4F0, §9.18) from the frame hook
   and snapping: the drawn eye the next frame was the game's again (the hook runs before the camera's update).
@@ -2084,7 +2084,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
 
 
 ### 9.31 The time of day: the WorldMgr's clock, and when it runs (both builds; 1.0.0 addresses; checked in game on both, 24th November 2026)
-- **Reading and setting it** (as §9.17; timeofday.c, memfile.c): `wm = [[main+wm_ptr]]`, `[wm+0x578]` is the clock,
+- **Reading and setting it** (as §9.17; features/scene/timeofday.cpp, features/saves/memfile.cpp): `wm = [[main+wm_ptr]]`, `[wm+0x578]` is the clock,
   whose vtable slot `+0x30` returns the seconds into the day. `setTime(wm, seconds)` `main+0x33F1580` doesn't set the
   clock itself: it calls `main+0xEC1F10` on `[wm+0x510]`, which stores the seconds at `+0x48` (and `-1` at `+0x4C`)
   and sets request bits in the flags at `+8`. The WorldMgr's update applies the request later.
@@ -2107,27 +2107,27 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   find what applies or drops the request.
 
 ### 9.32 The world overlays over the game's pauses (both builds; checked in game on 1.0.0, 24th November 2026)
-- The overlays drawn in the world (airwall.c: air walls, void out, save positions, the hookshot's hook) were
+- The overlays drawn in the world (features/views/airwall.cpp: air walls, void out, save positions, the hookshot's hook) were
   hidden whenever the game paused (`gd_game_paused`), so the item wheel, which pauses the game, made them go and come
   back at once each time it opened and closed: flashing when it's opened and closed quickly.
 - **The item wheel turns the game's camera** (the camera angle watch went from 329.5 to 58.3 with it open) and the
-  game draws the world behind it from there, but the scene depth the module copies (scenedepth.c) isn't refreshed
+  game draws the world behind it from there, but the scene depth the module copies (render/scene_depth.cpp) isn't refreshed
   meanwhile. So with the overlays kept live, the depth-tested faces (the void shading, the fence and columns' sides)
   were dropped (`gpuui_face` needs a fresh depth), and keeping the last depth with the live overlays tested them
   against the old view and smeared them over the wheel.
 - **What's done instead:** while the game is paused, the last frame built stays as it was, with the depth it was
   drawn against (`scenedepth_keep_last`), and fades out over 20 frames where the overlays are hidden (the pause
   screen and map, and the item wheel with **hide world overlays over item wheel**, on at first); they fade in again
-  after (`airwall_fade`, applied in overlayui.c). Off, they stay over the wheel as they were.
+  after (`airwall_fade`, applied in render/gpu/gpu_overlay3d.cpp). Off, they stay over the wheel as they were.
 - **Telling the wheel from the pause screen:** the menu screen Enum (`0x578D41E1`) is `None` (`0xB6EEDE09`) for the
   R item list. When the user opened their wheel, the overlays were hidden as for a menu screen, so the wheel they use
-  may set it; the log's pause line now gives the value. Enemy health bars (enemyhp.c) still go and come back at once.
+  may set it; the log's pause line now gives the value. Enemy health bars (features/views/enemyhp.cpp) still go and come back at once.
 
 ### 9.33 A map's places: dungeon rooms, grottos and interiors in the layouts (1.1.1 dump; checked in game, 25th November 2026)
 - **No separate maps for them.** `romfs/Banc` has 33 maps (and two folders of shared data); grottos and interiors
   are placed inside their parent map's layout (`<Layout>_{Static,Dynamic}.bcett.byml.zs`), the way the dungeon rooms
   are inside the dungeon's. `tools/places.py` writes them to `data/places.json` (392 places in 48 layouts), built into
-  `data_places` / `data_placemaps` (data.c) for the explorer (placer.c), found by the map name (`GD_STR_MAP`).
+  `data_places` / `data_placemaps` (data.c) for the explorer (features/debug/placer.cpp), found by the map name (`GD_STR_MAP`).
 - **Dungeon rooms:** one `DungeonRoomCenterAnchor` per room (11 to 34 in each dungeon), with no room number; the
   number is the `Dynamic.DefaultDungeonRoomIndex` most of the nearest numbered actors carry. Labelled by the room's
   enemies and chests (as conversation-log/dungeon-rooms-2026-11-10.md).
@@ -2153,7 +2153,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   entrance: it's a record of the room, not what wakes one. The waking follows Link himself, likely through the room
   number in the VolumeStats grid where he stands (`DungeonRoomId`, §9.21); not found yet.
 - **What the explorer does for now:** going to a room moves Link into it (load position's move) so it wakes, and B
-  puts him back where he was (placer.c, `home`).
+  puts him back where he was (features/debug/placer.cpp, `home`).
 - **To wake a room with Link left where he is** (the explorer's room loading as it should be; estimated 2 to 4 hours,
   about an even chance): dump main from Lichii's memory (main-memory-dump in the session notes) and find
   1. the event action `GameSystemActor.EventChangeDungeonRoom` (`ChangeRoomID`; the Wallmaster's
@@ -2197,7 +2197,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   then `ReadFile(size_t *, FileHandle, long, void *, size_t, const ReadOption &)` in pieces of 902,912 bytes) or,
   when it read it before, makes him from what it kept: the AnimationParam file alone, in a 64 KiB block of its own
   (names at offset 0x124), seen to last across age changes; at other times the pack was read again.
-- **gamepatch.c (any file of the game):** wraps main's `OpenFile`, `CloseFile`, `GetFileSize` and three
+- **game/game_patch.cpp (any file of the game):** wraps main's `OpenFile`, `CloseFile`, `GetFileSize` and three
   `ReadFile`s (`got_hook`). A patch names a file, a member and a fix that changes bytes in place. While it's on,
   opening its file reads it here (`gamefile_read_zs`), runs the fix and answers that handle's size and reads with
   one zstd frame of stored blocks (no dictionary: the game decodes it; 1.18 MiB for the child's pack). Switching a
@@ -2205,20 +2205,20 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   frame) for its anchor, a 4-byte aligned word, in memory regions up to the patch's size limit. For these packs
   that's regions up to 1 MiB: 1.1 GiB of the 9.6 GiB of readable and writable memory, about 4 s; all of it took
   20 s and cost frames. The copies found are remembered for the next switch.
-- **remake.c (making Link again):** `remake_start(age)` reloads the map Link is in, as it is named, with his age
-  forced (age.c's `age_reload_map_as`: the age set and DebugParam.IsSetChildhoodManually held through the load, as
+- **features/link/remake.cpp (making Link again):** `remake_start(age)` reloads the map Link is in, as it is named, with his age
+  forced (features/link/age.cpp's `age_reload_map_as`: the age set and DebugParam.IsSetChildhoodManually held through the load, as
   warps > override age does), so it works in a map with no version for the other age (GerudoFortress_Adult). One
   load when that changes his age, else two, through the other age and back (sword, shield and clothes come back).
   It starts once the search for kept copies has ended and no event runs, waits for each load's arrival event to
   end (a warp asked for during it is refused), and puts Link back where he stood. For any change that shows when
   Link is made.
-- **lank.c:** two patches, one on each age's pack, whose fix swaps `Child` and `Adult` in the six shared names (the
+- **features/link/lank.cpp:** two patches, one on each age's pack, whose fix swaps `Child` and `Adult` in the six shared names (the
   same length, so nothing moves), after checking the key and the age's list are there (the actor database also
   lists the names, without the key), and the **link > lank / lonk mode (beta)** menu: a mode (nothing, lank: the
   child's patch on, lonk: the adult's) and **apply and reload**, which switches the patches, sets warps > override
   age to the mode's age (nothing: disabled again) and makes Link again at that age (nothing: the age the map's
   name gives). Not kept in the settings.
-- **Beyond these:** a new change to the game's files is a client of gamepatch.h (and remake.h when it's read as
+- **Beyond these:** a new change to the game's files is a client of game/game_patch.hpp (and features/link/remake.hpp when it's read as
   Link is made); the shared files only call the modules' init, frame and menu functions.
 - **Checked in game (26th November 2026, through the menu's own buttons):** in Kokiri Forest (child map) lank
   (two loads: Lank), lonk (one load: Lonk, an adult in the child map), nothing (the normal child); in Gerudo
@@ -2235,7 +2235,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   `NpcSecurityGuard` AI. The getter `main+0x28F72D0` [0x28A4DA0] (actor) searches the actor's parameter table
   `[[actor+0x270]+0xA8]` (count `+0x30`, sorted entries `+0x38`, each `{u32 hash, …, +8 holder}`, the parameter at
   `holder+0x150`) for hash `0x6160B32A`, and **gives a shared default to any actor without one** (Kaepora and Navi
-  came back as guards until guardview.c searched the table itself).
+  came back as guards until features/views/guardview.cpp searched the table itself).
 - **When a guard finds Link** (`_LocalModule_48bfd38fee41`, in its pack's AI): only while
   `QueryNpcSecurityGuardIsSecurityMode` is true: `main+0x2BF660` [0x2AFC60] (actor), a blackboard bool (hash
   `0xF2F955A4`). Then, if `AlertMode.UseCustomLOS` (the AINB's own blackboard names it):
@@ -2288,18 +2288,18 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   own `Rails` list (`{Dst: the rail's Hash, Name/Gyaml "Reference"}`, besides its `Links`), in the same map's Static
   or Dynamic layout. 207 such links to Guide rails; 177 of the 182 rails have one: Gerudo guards, castle soldiers,
   townspeople (Zelda's 11, Dampé's), dogs, cuccos, rolling rocks, moving floors and spikes, Poes. The actor's
-  layout Hash is the instance id the game keeps at `[[actor+0x3D8]+0x88]` (memfile.c; to be confirmed against a rail
-  owner with remote's `actor`). guardview.c draws a guard's nearby rails (within 4 m) as before, and any actor's own
+  layout Hash is the instance id the game keeps at `[[actor+0x3D8]+0x88]` (features/saves/memfile.cpp; to be confirmed against a rail
+  owner with remote's `actor`). features/views/guardview.cpp draws a guard's nearby rails (within 4 m) as before, and any actor's own
   rails by that id (data_rail_owners) when its **path** switch is on.
 - **What hides Link, drawn:** the module's ground cast (`main+0x5FF750`, layer 0x1A = 26) is the layer the
-  CheckLineOfSight rays test for blockers (LayerHitMask 26). guardview.c casts 25 rays across a guard's widest sight
+  CheckLineOfSight rays test for blockers (LayerHitMask 26). features/views/guardview.cpp casts 25 rays across a guard's widest sight
   from the head to Link's middle height over its feet (0.8 m), 75 a frame round the guards, and stops each sight there.
   In the courtyard they stopped at the hedges, crates and shelves.
 - **Triangles:** gpuui draws a quad as a 4-vertex strip of the unit square (0,0), (1,0), (0,1), (1,1); drawing 3 of
   them is the triangle corner, corner + u, corner + v (gpuui_triangle). A fan of parallelograms left streaks where
   each overlapped the next.
 - **Not known:** whether the engine's sight takes DiscoverAngle either way of the front or as the whole cone (it's
-  stored as degrees and radians, `deg × π/180`, no halving): guardview.c draws the larger. Whether the Gerudo's alert
+  stored as degrees and radians, `deg × π/180`, no halving): features/views/guardview.cpp draws the larger. Whether the Gerudo's alert
   set catches Link at once or first has her look (IsFindPlayerImmediate is set for both guards). Guards spawned in
   Hyrule Field are off duty there; the courtyard's were on duty.
 - **Found by:** the guards' packs (gamefiles.py), the AINB graphs (the `ainb` package), node names to their vtables
@@ -2387,7 +2387,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   event (FieldDoor.event) runs its own, made for the event; nothing of the door's leads to it. So both are found by
   class: vtable `main+0x4AFBCC8` (1.1.1; 1.0.0 `main+0x4A96CF8`, calc `main+0x593380`), the calc at slot 39 (28 of
   the first 48 slots shared with the other AINB node classes); `[node+8]` its unit, the unit's `+8` its controller,
-  whose `+0x1F0` is the door. interactview.c searches the heap for them, 6 MiB a frame, while a door is watched; seen
+  whose `+0x1F0` is the door. features/views/interactview.cpp searches the heap for them, 6 MiB a frame, while a door is watched; seen
   to find the door's own in game.
 - **What opens it** (the root's module `_LocalModule_49dbd032a361`, DoActionType 4): SelectorAttentionSenderIsPlayer
   ReservedDoAction (`main+0x749340`) on the door's attention sender `[[door+0x270]+0x160]`: reserved when its `+0xAC`
@@ -2417,19 +2417,19 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   shut from 86-100 deg each time; with only the door's own (idle) node known it didn't. So the shut now looks through
   the door's controllers at once and every frame while it lasts, and keeps every node's count at 0 with nobody near
   until the door's pose reads shut (under 1 deg) or 90 frames pass.
-- So: a half disc of 2 m on the door's -X side (where it swings to), drawn as **door close** (interactview.c). Not
+- So: a half disc of 2 m on the door's -X side (where it swings to), drawn as **door close** (features/views/interactview.cpp). Not
   checked in game: walking out of it and timing the close.
 
 
 ### 9.39 Hitboxes, bump boxes and invincibility (1.1.1; drawn in game, 27th November 2026; 1.0.0 not checked)
-- **The two Havok worlds** (Havok 2025.2, hknp): cct.c's path (`[[[[phive_mgr]+0xC0]+0xC8 + 8 w]+0xE0]`) gives
+- **The two Havok worlds** (Havok 2025.2, hknp): game/phive.cpp's path (`[[[[phive_mgr]+0xC0]+0xC8 + 8 w]+0xE0]`) gives
   world 0, the solid bodies ("entities"), and world 1, the sensors. Bodies are 0xC0 bytes, 42 to a block, the blocks'
   pointers at `[world+0x48]`, the capacity at `+0x130` (6144 and 10240 in Hyrule Castle's grounds, about 500 and
   600 in use).
 - **A body:** its transform at `+0x00` (three columns of four floats: world = c0 x + c1 y + c2 z + the position at
   `+0x30`); flags `+0x50`; id `+0x58`; `+0x5C` a collision filter word that isn't phive's layer; its bounding box from
   `+0x60` (max x y z, then min z x y; FLT_MAX while it isn't in the world); its shape `+0x78`; motion id `+0x80`;
-  phive's own object for it (the "owner", cct.c's controller body for Link) `+0xB8`.
+  phive's own object for it (the "owner", game/phive.cpp's controller body for Link) `+0xB8`.
 - **The owner:** `[[owner+0x108]+8]` its actor (none for some: one of Link's AttackAll sensors, a fire); `+0x120` its
   layer hit mask (bit n: layer n of PhiveConfig's LayerEntityCollection, or LayerSensorCollection for a sensor; the
   file's EnableLayerHitMask, e.g. HitToPlayer `0x80004` on a Deku Baba's AtkHead, 0x7FFFFFF Default where the file
@@ -2438,7 +2438,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   bodies (Link's 0x20), even where the actor isn't at +0x108. Checked over every body in a capture: Link's character
   controller Player (3), his sword PlayerAttack (7), NPCs' and enemies' bodies Character (4), their targets Enemy /
   NPC, a Deku Baba's head and a Deku Scrub's nut EnemyAttack (8), chemistry ChemicalObject / ChemicalElement, areas
-  GeneralArea. The owner's class: 1.1.1 `main+0x4C34658` (CharacterMatterRigidBody, cct.c's `vt_cct_body`: every
+  GeneralArea. The owner's class: 1.1.1 `main+0x4C34658` (CharacterMatterRigidBody, game/phive.cpp's `vt_cct_body`: every
   character's controller), `+0x4C378C0` (other entities, ragdoll parts), `+0x4C37D20` (sensors).
 - **A shape** (hknpConvexShape and kin): its size `+0x08`; (offset, count) pairs, each offset from the pair itself:
   points `+0x38` (12 bytes each), planes `+0x40`, faces `+0x48` (4 bytes: first index u16, count u8, an angle u8),
@@ -2466,7 +2466,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   Enemy_MiddleBoss_FlareDancer, Npc_Hylia_ImperialSoldier_Bomb); none smaller than 4.3. Nothing a pointer from the
   sensor's owner, contact collection or actor holds the element's type, so the module goes by the actor's name and
   a radius of 2 m or more. Other elements (water, torches' fire, light) are left out. The remote `button <0..3>
-  [item]` (pouch.c) reads or sets an item button: 2 is ZR (`SlingShot`, `Hookshot`, `Bomb` by name).
+  [item]` (game/pouch.cpp) reads or sets an item button: 2 is ZR (`SlingShot`, `Hookshot`, `Bomb` by name).
 - **An actor put away keeps its bodies:** a bombchu that has gone off isn't deleted: its actor goes to state 6 (as an
   enemy that hasn't appeared yet) and its character controller stays in the world, switched on, where it fell (seen
   27th November 2026, 400 frames on). So bump boxes and hurtboxes count only for actors in state 4 or 5; attacks
@@ -2523,7 +2523,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   another. Cleared at the 5th or 6th, the rectangle is under the hearts and items and isn't drawn over; at the 3rd,
   4th or 8th it's over them. A clear after the last pass's bind of the swapchain texture is covered by the scaled
   picture.
-- **What the module does** (nvn.c): the HUD's picture is learnt from the last pass (the target it binds just before
+- **What the module does** (render/nvn_hook.cpp): the HUD's picture is learnt from the last pass (the target it binds just before
   the swapchain texture); the world's lines and faces (air walls, hitboxes, guard sight...) are recorded at present
   time into a command buffer of ours aimed at it (gpuui's slots 2 to 4, our command memory after the panels'), and
   the game's command buffer calls it (nvnCommandBufferCallCommands) at the 4th bind of the picture in a row: the
@@ -2548,7 +2548,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
 - **What the game's systems read** is the pause manager's `+0x30` (§9.1): three words, the OR of the masks
   (`+0x0C`, `+0x10`, `+0x14`) of the types whose count is above 0, worked out once a frame after the module's frame
   hook. So a count raised by the module took effect a frame late (raised while frame advance held the game, the next
-  frame still played); working the three words out at once as well (pausemgr.c) makes it the very next frame, both
+  frame still played); working the three words out at once as well (game/pause_mgr.cpp) makes it the very next frame, both
   ways. Checked with a boomerang in flight: held, raised, 30 frames drawn, lowered, held: the same position, and one
   step moved it one frame's worth.
 - **Masks** (1.1.1): `GamePause` `7f3a9f14 2c9022af 0001269f`, `DebugPause` `7c2f4ab0 a698251f 0001e28d`,
@@ -2561,7 +2561,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   - `DebugPause`'s with the third word's `0x2` (or `0x400`) as well: everything stopped, Link drawn, lighting as
     ever. The game still doesn't build its view, but the free camera builds it itself where the game's call would
     (the camera's own `+0x08`, as its matrix function's out), so its view shows. Used for frame advance's camera
-    tools (ootgz.c, `pausemgr_freeze`).
+    tools (app/runtime.cpp, `pausemgr_freeze`).
   - The shared bits alone (`DebugPause` and `GamePause`'s AND) don't stop Link's pose; `GamePause`'s without its two
     `0x10`s leave the actors running. With the second word's `DebugPause`-only bits added to that, everything
     stopped but the lighting went white (its exposure).
@@ -2569,7 +2569,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   Hyrule Castle, seen from the free camera) isn't drawn until it runs again, with every mask that stops it; one on the
   screen stays drawn. Its visibility is evidently worked out in its own update.
 - **The game's camera** doesn't run while stopped, so its view isn't built again when the free camera goes off:
-  freecam.c keeps the game's eye, look-at and up (as its camera last set them) and puts them back and builds the view
+  features/debug/freecam.cpp keeps the game's eye, look-at and up (as its camera last set them) and puts them back and builds the view
   itself.
 
 ### 9.42 Guarding with a shield (1.1.1; checked in game, 27th November 2026; 1.0.0 not checked)
@@ -2596,7 +2596,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   within about 60 + 50 = 110° of Link's front: a sphere with a 70° cone cut out behind. Above and below weren't
   measured (the Baba bites level); the check's code wasn't found (the parameter's loader is `main+0x2F6A360`, the
   angle at `+0x188` of its block, the toggle flag at `+0x1A5`; no function reading both was found).
-- Drawn by hitview.c (**shield guard angle**) while Link's action is 65 or 142: that sphere (1.3 m, only for
+- Drawn by features/views/hitview.cpp (**shield guard angle**) while Link's action is 65 or 142: that sphere (1.3 m, only for
   seeing it) at the shield's height, its back cone and rim.
 
 ### 9.43 When an actor is guarding, and enemies' guards (1.1.1; checked in game, 27th November 2026; 1.0.0 not checked)
@@ -2622,7 +2622,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   but Link doesn't bump it) and a sensor on the sensor **Object** layer (0), its own shape (32 points), hit mask
   all, with a contact collection: what Link's body sensors touch when he takes it. Link's `ForArea` sensor (Player
   layer, a 0.4 m capsule 0.4 to 1.5 m up) has the sub-layer mask HitToArea: areas only, not pickups.
-- Pots and other breakables have Object sensors too, so hitview.c tells collectables by name: `Obj_Rupee_`,
+- Pots and other breakables have Object sensors too, so features/views/hitview.cpp tells collectables by name: `Obj_Rupee_`,
   `Obj_RupeeToken`, `Obj_Heart`, `Obj_MagicJar`, `Obj_ArrowBundle`, `Obj_DekuNut/Seed/Stick`,
   `Obj_ScrubBusinessSeed`, `Obj_Fairy`, `Obj_Bomb`, `Obj_Bombchu`, and the animals `Animal_Insect`,
   `Animal_Kokiri_Insect`, `Animal_Fish`, `Animal_Butterfly`, `Insect_` (any of their sensors on the Object,
@@ -2660,7 +2660,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   Hash) has at `+0xB0` its Dynamic dictionary as the BYML file's start (u64, "YB" version 7), the node's offset in
   it (u32) and its type (u32, 0xC1), and at `+0xC0` its Phive the same. Read so, Hyrule Field's chests gave what the
   Static and Dynamic layout files say (`Item_ScrubBusinessSeed` on the castle wall, `TBox_Rupee_Red` twice).
-  actors.c's `actor_layout_string` reads a string from it; the actor browser shows it.
+  game/actors.cpp's `actor_layout_string` reads a string from it; the actor browser shows it.
 - An actor keeps its pack's name at `actor+0x260` (`Obj_TBox_A_01`, `Obj_TBox_A_01_NoBake`) beside its ActorName at
   `+0x20` (`TBox_Field_Iron` for both: the pack's `ActorNameRef`). The two are the same for most actors; they differ
   for chests, a chest's rupee (`Obj_Rupee_Red` from pack `TBox_Rupee_Red`) and a second Ingo
@@ -2726,8 +2726,8 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
   PutIn, OpenForEvent, Rematch, Touch, GrabSword, OpenChainLock, BlueFireTarget, FatalBlow, BlueFishTarget,
   DiggingHoleTour (28; main's names at `0x3EEDC90`). The cucco's drown module switches Lift off on entering and on
   again leaving; seen: `+0x3F` 1 all through a cucco's drowning in Lake Hylia (Talk and Check off too: it has
-  neither). interactview.c leaves out a client whose action is off.
-- So (drownview.c): the actor browser's **drown timer watches** read these counters (the one changing is the step it's
+  neither). features/views/interactview.cpp leaves out a client whose action is off.
+- So (features/views/drownview.cpp): the actor browser's **drown timer watches** read these counters (the one changing is the step it's
   at; what's left divided by how much it changes a frame): **drown timer** until the fade starts, **fade timer**,
   **respawn in** until it's put back. **respawn point** draws WarpPos, home or the last landing.
 
@@ -2744,7 +2744,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
 - **The item wheel's phase** is the high u16 of the u32 at `+0x1A4`: 0 closed, 1 opening, 2 open. The wheel takes
   the stick only at 2: a stick pushed during 1 picks nothing. It doesn't open while Link is still moving (after a
   warp he slides in for a few frames).
-- `navstate.c` reads both (`status`'s `dialog`, `msg` and `wheel`; `wait until dialog`/`choice`/`wheel`; `talk`,
+- `game/nav_state.cpp` reads both (`status`'s `dialog`, `msg` and `wheel`; `wait until dialog`/`choice`/`wheel`; `talk`,
   `choose`). The menu screen that's up is the Enum `0x578D41E1` of §9.1 (`status`'s `screen`).
 - **1.0.0** (not run: from its code, through the two builds' function pairs, all with the same code in both): a UI
   screen's constructor (1.1.1 `main+0x67EB40` [`0x68D580`]) writes `+0x178`, `+0x1A4` and the cursor's `+0x1AC`
@@ -2860,7 +2860,7 @@ Player packs) runs `ExecutePlayerReactionPreAbyss` and the event `DmF_SY_FallDow
       Cucco is dropped or exits the area. After `LOOK` (`125`) ends, `JUMP` (`77`) checks `WaterContactInfo` after the
       10-frame air timer (`119`): with `WaterContactInfo` still marked in water, each jump ends in `11.0` counts and
       steps cleanly through jumps `1 -> 2 -> 3 -> SINK (14)` in ~2 s; without `WaterContactInfo` restored, jump 1 never
-      sees water contact and stalls at `1 of 3` until the 600-count failsafe times out. `memfile.c` now saves and
+      sees water contact and stalls at `1 of 3` until the 600-count failsafe times out. `features/saves/memfile.cpp` now saves and
       restores `WaterContactInfo` (`+0x1D0`, `+0x190`, `+0x120`) under `CUCCO_F_WATER`.
   - `ModelComponent` (`[comps+0x260]`) alpha fade update (`main+0x2E1EB10` [`0x2DCA4xx`]; identical offsets in 1.0.0):
     `+0x80` current alpha (`0..1`), `+0x84` previous alpha, `+0x11C` step (`1/FadeFrame`: `1/60` = `0.0167` during
@@ -2903,7 +2903,7 @@ The timing below is from the unmodified game only; the contact and collision res
     `FallLiftedCuccoArea`). At the release (`lifter+0x2B0` → 0, the Cucco's liftable `+0x2C` 3 → 7, `lifter+0x264` = 4)
     Link's velocity is zeroed, except that a release at rest gives a push of −1.70 down plus 1–3.5 units/s in a direction
     that doesn't follow his facing (maybe stick input).
-- **The physics record:** Link's `hknpMotion` (cct.c `cct_motion_record() - 0x10`): position doubles at `+0x10`, the
+- **The physics record:** Link's `hknpMotion` (game/phive.cpp `cct_motion_record() - 0x10`): position doubles at `+0x10`, the
   linear velocity at `+0x4C` (stored z, x, y; `+0x40` is the angular velocity, 0 for a character). The character
   integrator (`main+0x18DE120`) does `pos += v × dt` per substep and stores the new position at `main+0x18DF5EC`
   (`stp d4, d3, [x26, #0x10]`, x26 the motion; 1.0.0 `main+0x1899D8C`), which sloperinaGZ's teleport trail hooks. The
@@ -2918,7 +2918,7 @@ The timing below is from the unmodified game only; the contact and collision res
   it). Upward-facing slopes turn a downward pull into a launch, downward-facing ones (overhangs) the reverse; two
   vertical walls (a V) kill the horizontal speed in a few bounces. Collision is two-sided.
 - **Link's shape:** contacts come with his centre 0.18–0.22 m from the face (standing, child). His collision box (the
-  `hknpBody` from the cct.c chain: `+0x30` position, AABB `+0x60..0x74`) is about 0.7 × 1.42 × 0.7 and is stretched along
+  `hknpBody` from the game/phive.cpp chain: `+0x30` position, AABB `+0x60..0x74`) is about 0.7 × 1.42 × 0.7 and is stretched along
   the frame's motion; whole triangles touching it are collected.
 - **Missed contacts:** faces are sometimes crossed with no contact at all, from either side, while others on the same
   path collide. Seen: on long steps (every miss on Kakariko's kerb was a step of 7.4–18 m; all 14 shorter crossings of it
@@ -2952,5 +2952,5 @@ The timing below is from the unmodified game only; the contact and collision res
   current gain at `+0x80`). `Sound::calcVolume` (`main+0x1D08E0`, at `0x1D09B4–0x1D09C0`) multiplies each sound's volume
   by both `group+0x15C` (`ManualDucking`) and `group+0x80` (`mMuteFader.current`), so `setMute` is independent of the
   game's own ducking system and resumes seamlessly on unmute. (Note: `Sound::setIgnoreDucking` `main+0x36CEA70` sets
-  `[sound+1] |= 1`, which skips both `+0x15C` and `+0x80` for that sound.) `cheats.c` (`CHEAT_MUTE_BGM`) mutes `Bgm`,
+  `[sound+1] |= 1`, which skips both `+0x15C` and `+0x80` for that sound.) `features/link/cheats.cpp` (`CHEAT_MUTE_BGM`) mutes `Bgm`,
   `BgmInsideWorldFolder`, and `DemoBgmDefault` with a 0.05 s fade while leaving fanfares and all SFX audible.

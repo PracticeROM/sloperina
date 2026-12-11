@@ -14,7 +14,7 @@ Source: [github.com/PracticeROM/sloperina](https://github.com/PracticeROM/sloper
 - [`INSTALLATION.md`](INSTALLATION.md): installing it (with the installer or by hand), updating, removing, languages.
 - [`docs/BUILDING.md`](docs/BUILDING.md): building and testing it, where things are, how it loads.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the code's layers and rules, and how a feature plugs in.
-  [`docs/TODO.md`](docs/TODO.md): what's left of the C++ rewrite's clean-up.
+  [`docs/TODO.md`](docs/TODO.md): open clean-up and refactor work.
 - [`docs/FINDINGS.md`](docs/FINDINGS.md): how the game's data works and every problem solved so far (cause, fix,
   how it was found) and the approaches that don't work. **Start here if you want to work on it.**
 - [`docs/COLLISION.md`](docs/COLLISION.md): the collision view (shelved): the plan, its cost, and the decoded

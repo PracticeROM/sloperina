@@ -5,14 +5,14 @@ info boxes and bands), instead of gz's pixel font in opaque boxes. Work in progr
 
 ## Approach
 
-Draw with the GPU, just before the game's present (where `nvn.c` copies the panels in today), using the game's own UI
+Draw with the GPU, just before the game's present (where `render/nvn_hook.cpp` copies the panels in today), using the game's own UI
 shader, font and textures, all loaded from the game's RomFS at start-up:
 
 - **Same pixels as the game's UI**: the shader the game draws its menus with, its textures and its font.
 - **Works when the game doesn't run**: drawn at present time, not in the game's frame, so it can keep working while the
   game is held (pause, frame advance), in loading screens and cutscenes.
 - **No new game addresses**: the shader, font and textures come from files; NVN comes through the `nvnBootstrapLoader`
-  hook `got.c` already has. The same code serves 1.0.0, 1.1.1 and later updates.
+  hook `platform/got.cpp` already has. The same code serves 1.0.0, 1.1.1 and later updates.
 - **Nothing in the game changes**: no state in the game's UI system. Memory comes from the game's heap at start-up
   (fonts, shader, GPU buffers, and the game's pictures: about 15 MB for a few seconds the first time they're made,
   6.4 MB kept; later starts read them from the SD card).
@@ -93,31 +93,31 @@ Read with [KillzXGaming/ShaderLibrary](https://github.com/KillzXGaming/ShaderLib
 The game's style is the only one offered (`menu_style=0` in `settings.ini`). **settings > style** and gz's pixel
 font (`1`) were removed from the menu in 0.0.6.1: a saved `1` loads as the game's style.
 
-- `gamefile.c` reads `content:` files and decompresses `.zs` with the game's dictionaries (`zstd.c`: zstd's
+- `game/romfs.cpp` reads `content:` files and decompresses `.zs` with the game's dictionaries (`game/zstd.cpp`: zstd's
   educational decoder, errors jump back instead of exiting; big files a block at a time through their window,
   `zstd_stream_t`).
-- `gamefont.c` loads Clarimo UD PE (regular, DemiBold) and External at start-up (game thread, about 4 ms) and
+- `render/game_font.cpp` loads Clarimo UD PE (regular, DemiBold) and External at start-up (game thread, about 4 ms) and
   rasterises glyphs with stb_truetype on the render thread.
-- `uishader.c` loads `MergeShader` and finds two programs by their options' values (a quad in its corner colours;
-  a texture times them). `gpuui.c` draws with them in nvn.c's present hook: quads, glyphs from an atlas, shapes
+- `render/ui_shader.cpp` loads `MergeShader` and finds two programs by their options' values (a quad in its corner colours;
+  a texture times them). `render/gpu/gpu_context.cpp` draws with them in render/nvn_hook.cpp's present hook: quads, glyphs from an atlas, shapes
   painted once into the atlas, and the game's pictures as textures from their packaged data. The interface it found
-  is at the top of `gpuui.c`.
+  is at the top of `render/gpu/gpu_context.cpp`.
   - Each quad is its own draw (its element is bound for it), so the count of quads is the count of draws. A run of
     text is one quad a character: the atlas is RG8 (a luminance and a coverage), and `gpuui_glyph_shadowed` bakes a
     glyph's shadow into its image (luminance 0 where only the shadow shows), where a glyph and its shadow drawn
     apart were two. **Not yet checked in game** (written without a console or an emulator to hand): the RG8 atlas
     and its swizzle are the part to look at first if text is missing or the wrong colour.
-  - A frame has room for some 4000 quads. `nvn.c` keeps 2000 of them back for the panels while the air walls and
-    the enemies' health are drawn under them (`gpuui_reserve`), and `overlayui.c` shares the rest out (the bars
+  - A frame has room for some 4000 quads. `render/nvn_hook.cpp` keeps 2000 of them back for the panels while the air walls and
+    the enemies' health are drawn under them (`gpuui_reserve`), and `render/gpu/gpu_overlay3d.cpp` shares the rest out (the bars
     first, then the lines, their glows last), so a busy scene can't cost the menu its text.
-- `nativeui.c` lays the panels out. The menu by what its rows are (`gfx_row`):
+- `render/gpu/gpu_menu.cpp` lays the panels out. The menu by what its rows are (`gfx_row`):
   - text set with its capitals centred in its row, as the game sets a button's (descenders hang below), and
     checkboxes, chevrons and glyphs on that middle;
   - the breadcrumb in the game's gold over the game's ornament line (`SystemLine`, a curl at each end); headings
     with a rule; taller item rows;
   - values in a column after the longest label, between chevrons; a chevron for what opens a menu; buttons named
     in labels and values ("(R + d-up)", "< L >") and in the hint as the game's glyphs;
-  - the hint (`gfx_hint`) wrapped by its own type in the rows menu.c keeps for it, and no hint area in a menu
+  - the hint (`gfx_hint`) wrapped by its own type in the rows app/ui/menu.cpp keeps for it, and no hint area in a menu
     that has no hints; a heading never ends the visible list;
   - the game's options cursor round the selected item, or the selected part of it (`OptionBtnThinCursorLine` /
     `Glow` as frames); the game's scroll bar left of a list that scrolls (`ScrollBar` / `ScrollBarBase`), its
@@ -146,13 +146,13 @@ font (`1`) were removed from the menu in 0.0.6.1: a saved `1` loads as the game'
   pictures). GL and GR are the system's to assign (`nn::hid::GetGlGrButtonConfigState`): pressed, they light the
   button they're set to. Buttons this module doesn't know are logged once, to learn on a console whether a game
   ever sees them as their own.
-- `gameimage.c` loads the game's pictures (the controllers, the cursor, the scroll bar, the ornament line) from `Common.bntx` a few
+- `render/game_image.cpp` loads the game's pictures (the controllers, the cursor, the scroll bar, the ornament line) from `Common.bntx` a few
   milliseconds each frame from start-up (about 160 MB unpacked, until the last of them; 0.37 s in all on a Mac).
   Until then the menu has its own selection band, a plain line under its title and ^ / v marks, and the input
   display its glyphs.
 - The items' icons (`UI/Tex/Icon/<name>.bntx.zs`, one ASTC 4x4 texture each, 341 to 1366 px, about 18 MB
   in all) would take more of the game's heap than it has to spare (it refused them past about 11 MB). So
-  `gameimage.c` decodes each as it's read (`astc.c`, the LDR part of texture2ddecoder's ASTC decoder, checked
+  `render/game_image.cpp` decodes each as it's read (`game/astc.cpp`, the LDR part of texture2ddecoder's ASTC decoder, checked
   pixel for pixel against it), puts its blocks in place and shrinks it to 64 px into one RGBA atlas (8 x 9
   slots, 2.5 MB with its texture), which gpuui brings up as slots fill. The packaged layout is block linear:
   GOBs of 64 bytes x 8 rows, 2^layout[0] of them stacked in each column; on the Switch 2 (BNTX platform
@@ -201,7 +201,7 @@ font (`1`) were removed from the menu in 0.0.6.1: a saved `1` loads as the game'
   property byte), curves (keys' frames and (value, slope) pairs, cubic between them) and constants. Its
   materials' values are a block of floats after the material's texture list. Tools in
   `sloperina-ui/scripts` (`sarc.py`, `buil_annot.py`, `buil_anim.py`).
-- In-game overlays (`overlayui.c`, in the gpuui frame under the panels): the air walls' outlines as smooth
+- In-game overlays (`render/gpu/gpu_overlay3d.cpp`, in the gpuui frame under the panels): the air walls' outlines as smooth
   lines (`gpuui_line`: a quad along the line sampling a soft profile from the atlas) with a glow under the
   nearest, fading a little with distance; each enemy's health as the HUD's magic meter (`MpGaugeBase`,
   `MpGaugeBaseFrame`, `MpGaugeSh`, and `MpGaugeCenter`'s segments loaded a second time with red and green
@@ -216,17 +216,17 @@ font (`1`) were removed from the menu in 0.0.6.1: a saved `1` loads as the game'
   0.28 s and draining over 0.42;
   frame advance's icon as smooth bars and a play triangle. They share the frame's quads with the panels, so
   they're budgeted (1400 lines, 500 glows, 16 bars, the nearest first). Without its pictures (still
-  loading, or not found) a bar is plain, in their colours. The game thread (airwall.c, enemyhp.c) reads
+  loading, or not found) a bar is plain, in their colours. The game thread (features/views/airwall.cpp, features/views/enemyhp.cpp) reads
   the walls and enemies and projects them with the game's camera, making only what will be drawn: lines
   and bars while `overlayui_on_gpu()` (the game's style, its shader and type loaded, gpuui started), else
   the rectangles gz's style clears. Each frame's lines and bars go to the render thread in the same three
-  buffers as its dots and rectangles (`publish.h`, as the panels' screens): the render thread takes them once a
+  buffers as its dots and rectangles (`render/overlay3d.hpp`, as the panels' screens): the render thread takes them once a
   frame (`airwall_take`, `enemyhp_take`) and releases them after the present.
-- Hidden behind Link and the scenery (`scenedepth.c`; FINDINGS.md 9.6 has the depth): each gameplay frame the
+- Hidden behind Link and the scenery (`render/scene_depth.cpp`; FINDINGS.md 9.6 has the depth): each gameplay frame the
   game copies its scene depth (Depth32F at the render resolution) right after its depth pre-pass, and our
   `nvnCommandBufferCopyTextureToTexture` adds to its command buffer, right after that copy (on the console
   the game puts HUD targets over the depth's memory before the present):
-  - for the health bars, 1x1 copies of the texels at four points up each enemy (enemyhp.c gives them with the
+  - for the health bars, 1x1 copies of the texels at four points up each enemy (features/views/enemyhp.cpp gives them with the
     depth the scene must be nearer than: their own, 0.5 m + 4% nearer) into a 6 KiB buffer, read two or more
     presents later behind a fence (a slot whose texels are still the marker NaN is fenced again: the game
     sometimes records the next frame's copy before this present). A bar fades out (140 ms) while all of its
@@ -235,7 +235,7 @@ font (`1`) were removed from the menu in 0.0.6.1: a saved `1` loads as the game'
     present time gpuui makes it Link's alone, then draws the lines into an R8 layer that size against it,
     a colour at a time, and lays the layer over the picture in that colour (sampled through a view as
     1, 1, 1, R: a colour's glow and line give the same as drawn straight on the picture). Link's alone: his
-    box (airwall.c: square to the camera, 0.35 m each way round him, 0.45 adult, from 4 cm over his feet to
+    box (features/views/airwall.cpp: square to the camera, 0.35 m each way round him, 0.45 adult, from 4 cm over his feet to
     his height) is a rectangle on the picture and three planes (its front, its back and the ground under
     him), each as a depth linear on the picture, so a quad's z row gives it. Into the layer: white where the
     depth is beyond the front (LEQUAL), black where it's past the back (LESS) or at the ground or under it;
