@@ -121,6 +121,7 @@ struct BuildOffsets {
   ReqOff bone_find;
   ReqOff vt_safety_mgr;
   OptOff hs_hit_vt;
+  ReqOff ragdoll_controller;  // Link's ragdoll controller from its holder (FINDINGS 9.9)
   ReqOff abyss_check;
   ReqOff trail_site;
   ReqOff trail_slot;
