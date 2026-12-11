@@ -182,8 +182,15 @@ const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept {
 f32 measure_text(std::string_view text, FontFace face, i32 px_h) noexcept {
   f32 w = 0.0f;
   u32 prev = 0;
-  for (char ch : text) {
-    const u32 cp = static_cast<u8>(ch);
+  for (usize i = 0; i < text.size(); ++i) {
+    const u32 cp = static_cast<u8>(text[i]);
+    if (is_text_icon(static_cast<u8>(cp))) {
+      int cells = 1;
+      i += text_icon_len(text, i, cells) - 1;
+      w += draw_text_icon(static_cast<u8>(cp), cells, 0.0f, 0.0f, px_h, {}, false);
+      prev = 0;
+      continue;
+    }
     if (prev != 0)
       w += static_cast<f32>(game_font_kern(face, prev, cp, px_h));
     const auto* rg = game_font_glyph(face, cp, px_h);
@@ -194,14 +201,36 @@ f32 measure_text(std::string_view text, FontFace face, i32 px_h) noexcept {
   return w;
 }
 
+namespace {
+
+// The middle of the text's capitals, from the top of its line: where an icon among it is centred.
+f32 text_icon_mid(FontFace face, i32 px_h) noexcept {
+  const i32 asc = game_font_ascent(face, px_h);
+  if (const auto* h = game_font_glyph(face, 'H', px_h); h && h->h > 0)
+    return static_cast<f32>(asc + h->yoff) + static_cast<f32>(h->h) * 0.5f;
+  return static_cast<f32>(px_h) * 0.5f;
+}
+
+}  // namespace
+
 void push_text_scaled(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h, GpuColor c,
                       f32 scale_about_start) noexcept {
   const i32 asc = game_font_ascent(face, px_h);
   const f32 mid_y = y + static_cast<f32>(px_h) * 0.5f;
   f32 cx = 0.0f;
   u32 prev = 0;
-  for (char ch : text) {
-    const u32 cp = static_cast<u8>(ch);
+  for (usize i = 0; i < text.size(); ++i) {
+    const u32 cp = static_cast<u8>(text[i]);
+    if (is_text_icon(static_cast<u8>(cp))) {
+      int cells = 1;
+      i += text_icon_len(text, i, cells) - 1;
+      const f32 icon_mid = mid_y + (text_icon_mid(face, px_h) - static_cast<f32>(px_h) * 0.5f) * scale_about_start;
+      cx += draw_text_icon(static_cast<u8>(cp), cells, x + cx * scale_about_start, icon_mid,
+                           static_cast<i32>(static_cast<f32>(px_h) * scale_about_start + 0.5f), c, true) /
+            scale_about_start;
+      prev = 0;
+      continue;
+    }
     if (prev != 0)
       cx += static_cast<f32>(game_font_kern(face, prev, cp, px_h));
     const auto* rg = game_font_glyph(face, cp, px_h);
