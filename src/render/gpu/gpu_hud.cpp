@@ -348,7 +348,7 @@ f32 emit_hud_widgets_gpu(const CpuUiFrame& frame, i32 tex_w, i32 tex_h, f32 fp_p
 
   f32 w_w = 0.0f, w_h = 0.0f, i_w = 0.0f, i_h = 0.0f;
   if (has_w) measure_watches_gpu(frame.watches, fp_px, w_w, w_h);
-  if (has_i) measure_input_display_gpu(frame.input_display, fp_px, in_band_sc, i_w, i_h);
+  if (has_i) measure_input_display_gpu(frame.input_display, fp_px, i_w, i_h);
   if (stacked) {
     const f32 wider = w_w > i_w ? w_w : i_w;
     w_w = wider;

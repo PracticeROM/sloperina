@@ -30,6 +30,17 @@ constexpr f32 kHeldAlpha = 0.70f;
 // (10 x 10 + 8) high
 constexpr i32 kPadReadoutsFp = 95;
 constexpr i32 kPadGridFp = 108;
+// The minimal style's grid (19 columns, the readouts in its 4th row) and its band's slimmer bottom;
+// any of gz's panels is at least 16 columns wide
+constexpr i32 kMiniCols = 19;
+constexpr i32 kMiniRows = 4;
+constexpr i32 kMiniTrimFp = 3;
+constexpr i32 kMinPanelCols = 16;
+// The row style is laid out as the game's rows: one buttons row (12 font pixels) with the list's
+// padding (5) above and below, its text 9 font pixels tall, capitals centred
+constexpr f32 kRowPadFp = 5.0f;
+constexpr f32 kRowButtonsFp = 12.0f;
+constexpr f32 kRowTextFp = 9.0f;
 
 struct CtrlSpot {
   i16 x, y, r;
@@ -278,41 +289,51 @@ f32 input_display_scale(const InputDisplayFrame& pad, f32 fp_px) noexcept {
   const f32 sz_mult = (pad.size == InputDisplaySize::Small)
                           ? 0.50f
                           : (pad.size == InputDisplaySize::Medium ? 0.75f : 1.00f);
-  return fp_px * sz_mult;
+  const f32 sc = fp_px * sz_mult;
+  return sc > 1.0f ? sc : 1.0f;  // never below one screen pixel a font pixel
 }
 
-void measure_input_display_gpu(const InputDisplayFrame& pad, f32 fp_px, f32 band_sc, f32& out_w,
-                               f32& out_h) noexcept {
+void measure_input_display_gpu(const InputDisplayFrame& pad, f32 fp_px, f32& out_w, f32& out_h) noexcept {
   const f32 sc = input_display_scale(pad, fp_px);
   const int dev = pad.controller <= 2 ? static_cast<int>(pad.controller) : 0;
   const bool have_pic = (pad.style == InputDisplayStyle::Pro) && ctrl_tex_ready(dev);
-  const f32 fl = pad.show_background ? (12.0f * band_sc) : 0.0f;
-  const f32 fr = pad.show_background ? (16.0f * band_sc) : 0.0f;
-  const f32 pad_l = pad.show_background ? (fl + 4.0f * band_sc) : 0.0f;
-  const f32 pad_r = pad.show_background ? (fr + 4.0f * band_sc) : 0.0f;
-  const f32 pad_y = pad.show_background ? (4.0f * sc) : 0.0f;
-
-  f32 content_w = 0.0f;
-  f32 content_h = 0.0f;
-  if (pad.style == InputDisplayStyle::Row) {
-    i32 total_cols = 0;
-    if (pad.show_lstick) total_cols += 10;
-    if (pad.show_rstick) total_cols += 10;
-    if (pad.show_buttons) {
-      for (const auto& s : kRowButtonSlots)
-        total_cols += s.name_len + 1;
+  const i32 su = static_cast<i32>(sc * static_cast<f32>(kScaleOne) + 0.5f);
+  if (pad.style == InputDisplayStyle::Row || pad.style == InputDisplayStyle::Minimal) {
+    // gz's grid of it (its columns and a cell each side; the row style's slots, the minimal one's 19
+    // columns over 4 rows) and its band: 14 + 18 font pixels at the sides and one above and below in its
+    // own scale, the minimal one's bottom margin 3 font pixels slimmer
+    i32 cols = kMiniCols;
+    i32 rows = kMiniRows;
+    if (pad.style == InputDisplayStyle::Row) {
+      cols = 0;
+      if (pad.show_lstick) cols += 10;
+      if (pad.show_rstick) cols += 10;
+      if (pad.show_buttons) {
+        for (const auto& slot : kRowButtonSlots)
+          cols += slot.name_len + 1;
+      }
+      rows = 1;
     }
-    if (total_cols == 0) total_cols = 10;
-    content_w = static_cast<f32>(total_cols + 2) * kInputCellW * sc;
-    content_h = (kInputTextTop * 2.0f + kInputCellHt) * sc;
-  } else if (pad.style == InputDisplayStyle::Minimal) {
-    content_w = 21.0f * kInputCellW * sc;
-    content_h = (kInputTextTop + 1.0f + 4.0f * kInputCellHt + kInputTextTop - 3.0f) * sc;
+    cols = cols > kMinPanelCols ? cols : kMinPanelCols;
+    out_w = static_cast<f32>(((cols + 2) * static_cast<i32>(kInputCellW) * su + kScaleOne - 1) / kScaleOne);
+    if (pad.show_background)
+      out_w += static_cast<f32>(static_cast<i32>(32.0f * sc + 0.999f));
+    if (pad.style == InputDisplayStyle::Row) {  // one row of the game's buttons rows, and its list padding
+      const f32 band = pad.show_background ? 2.0f : 0.0f;
+      out_h = static_cast<f32>(static_cast<i32>((2.0f * kRowPadFp + kRowButtonsFp + band) * sc + 0.999f));
+      return;
+    }
+    out_h = static_cast<f32>(((rows * static_cast<i32>(kInputCellHt) + static_cast<i32>(kInputCellW)) * su +
+                              kScaleOne - 1) / kScaleOne);
+    if (pad.show_background) {
+      out_h += static_cast<f32>(static_cast<i32>(2.0f * sc + 0.999f));
+      out_h -= static_cast<f32>(kMiniTrimFp * su / kScaleOne);
+    }
+    return;
   } else {
-    // gz's grid of it (20 x 10 cells, the readouts in the last row) and its band (0.0.18's nativeui.c): the
-    // picture as wide as it is at the height left above the readouts, a cell each side; the band a font
-    // pixel above and below it, its fades and padding at the sides in the watches' scale when joined
-    const i32 su = static_cast<i32>(sc * static_cast<f32>(kScaleOne) + 0.5f);
+    // gz's grid of it (20 x 10 cells, the readouts in the last row) and its band: the picture as wide as
+    // it is at the height left above the readouts, a cell each side; the band a font pixel above and
+    // below it, its fades and padding at the sides in the watches' scale when joined
     const i32 grid_h = (kPadGridFp * su + kScaleOne - 1) / kScaleOne;
     f32 picture = 0.0f;
     if (have_pic) {
@@ -324,14 +345,11 @@ void measure_input_display_gpu(const InputDisplayFrame& pad, f32 fp_px, f32 band
     }
     const f32 grid_w = picture > 0.0f ? static_cast<f32>(static_cast<i32>(picture + 0.999f))
                                       : static_cast<f32>((22 * static_cast<i32>(kInputCellW) * su + kScaleOne - 1) / kScaleOne);
-    const f32 ext_x = pad.show_background ? static_cast<f32>(static_cast<i32>(32.0f * band_sc + 0.999f)) : 0.0f;
+    const f32 ext_x = pad.show_background ? static_cast<f32>(static_cast<i32>(32.0f * sc + 0.999f)) : 0.0f;
     const f32 ext_y = pad.show_background ? static_cast<f32>(static_cast<i32>(2.0f * sc + 0.999f)) : 0.0f;
     out_w = grid_w + ext_x;
     out_h = static_cast<f32>(grid_h) + ext_y;
-    return;
   }
-  out_w = content_w + pad_l + pad_r;
-  out_h = content_h + pad_y * 2.0f;
 }
 
 // --- Draw helpers ------------------------------------------------------------------------------
@@ -344,7 +362,7 @@ struct InputCtx {
   f32 sc;
   int dev;
   bool have_pic;
-  f32 ix, iy, iw, ih;  // inner content rect
+  f32 ix, iy, iw;      // gz's grid: its left, top and width
   i32 sticks[4];       // lx, ly, rx, ry in -100..100 (0 when the stick is hidden)
   i32 em, gem;         // text / glyph pixel sizes
   bool shadow;
@@ -383,10 +401,14 @@ constexpr BandBox kProBandBox = compute_band_box();
 void draw_input_row(const InputCtx& c) noexcept {
   const InputDisplayFrame& pad = c.pad;
   const f32 sc = c.sc;
-  const i32 em = c.em;
   const f32 ox = c.ix + kInputCellW * sc;
-  const f32 mid_y = c.iy + c.ih * 0.5f;
-  const f32 ty = mid_y - static_cast<f32>(em) * 0.5f;
+  const f32 row_top = c.iy + static_cast<f32>(static_cast<i32>(kRowPadFp * sc + 0.5f));
+  const f32 row_h = kRowButtonsFp * sc;
+  const f32 mid_y = row_top + row_h * 0.5f;
+  const i32 em = game_font_em_for_height(FontFace::Regular, static_cast<i32>(kRowTextFp * sc + 0.5f));
+  const auto* h = game_font_glyph(FontFace::Regular, 'H', em);
+  const f32 cap = h && h->h > 0 ? static_cast<f32>(-h->yoff) : static_cast<f32>(em) * 0.66f;
+  const f32 base = row_top + static_cast<f32>(static_cast<i32>((row_h - cap) * 0.5f + cap + 0.5f));
   i32 col = 0;
   auto draw_stick_pair = [&](i32 sx, i32 sy) {
     FixedString<8> bx, by;
@@ -396,8 +418,8 @@ void draw_input_row(const InputCtx& c) noexcept {
     const f32 wy = measure_text(by, FontFace::Regular, em);
     const f32 rx1 = ox + static_cast<f32>(col + 4) * kInputCellW * sc;
     const f32 rx2 = ox + static_cast<f32>(col + 9) * kInputCellW * sc;
-    push_text(rx1 - wx, ty, bx, FontFace::Regular, em, rgb_to_gpu(kLogRgb, 1.0f));
-    push_text(rx2 - wy, ty, by, FontFace::Regular, em, rgb_to_gpu(kLogRgb, 1.0f));
+    push_run(rx1 - wx, base, bx, FontFace::Regular, em, rgb_to_gpu(kLogRgb, 1.0f));
+    push_run(rx2 - wy, base, by, FontFace::Regular, em, rgb_to_gpu(kLogRgb, 1.0f));
     col += 10;
   };
   if (pad.show_lstick) draw_stick_pair(c.sticks[0], c.sticks[1]);
@@ -469,7 +491,8 @@ void draw_minimal_sticks(const InputCtx& c, f32 ox, f32 oy, GpuColor line_col,
 void draw_minimal_readouts(const InputCtx& c, f32 ox, f32 oy, f32 grid_w) noexcept {
   const i32 em = c.em;
   const f32 row_top = oy + 3.0f * kInputCellHt * c.sc;
-  const f32 ty = row_top + (kInputCellHt * c.sc - static_cast<f32>(em)) * 0.5f;
+  const f32 base = static_cast<f32>(static_cast<i32>(row_top + kInputCellHt * c.sc * 0.5f) +
+                                    game_font_ascent(FontFace::Regular, em) / 2);
   const f32 slot_w = measure_text("-100", FontFace::Regular, em);
   const f32 gap = static_cast<f32>(em) * 0.45f;
   const f32 lw = measure_text("L", FontFace::Regular, em);
@@ -481,13 +504,13 @@ void draw_minimal_readouts(const InputCtx& c, f32 ox, f32 oy, f32 grid_w) noexce
   for (int s = 0; s < 2; ++s) {
     if (!show_s[s]) continue;
     const f32 left = s ? (grid_right - total_w) : ox;
-    push_text(left, ty, s ? "R" : "L", FontFace::Regular, em, rgb_to_gpu(kLogRgb, 1.0f));
+    push_run(left, base, s ? "R" : "L", FontFace::Regular, em, rgb_to_gpu(kLogRgb, 1.0f));
     for (int v = 0; v < 2; ++v) {
       FixedString<8> txt;
       txt.cat(c.sticks[2 * s + v]);
       const f32 right = left + label_w + static_cast<f32>(v + 1) * (gap + slot_w);
       const f32 tw = measure_text(txt, FontFace::Regular, em);
-      push_text(right - tw, ty, txt, FontFace::Regular, em, rgb_to_gpu(kLogRgb, 1.0f));
+      push_run(right - tw, base, txt, FontFace::Regular, em, rgb_to_gpu(kLogRgb, 1.0f));
     }
   }
 }
@@ -497,7 +520,7 @@ void draw_input_minimal(const InputCtx& c) noexcept {
   const f32 grid_w = 19.0f * kInputCellW * sc;
   f32 ox = c.ix + (c.iw - grid_w) * 0.5f;
   if (ox < c.ix + kInputCellW * sc) ox = c.ix + kInputCellW * sc;
-  const f32 oy = c.iy + (kInputTextTop + 1.0f) * sc;
+  const f32 oy = c.iy + kInputTextTop * sc;
   const GpuColor line_col = rgb_to_gpu(kNormalRgb, 0.90f);
   const GpuColor lit_col = rgb_to_gpu(kNormalRgb, 1.00f);
 
@@ -797,14 +820,13 @@ void draw_input_display_at_gpu(const InputDisplayFrame& pad, f32 x, f32 y, f32 b
   const f32 sc = input_display_scale(pad, fp_px);
   const int dev = pad.controller <= 2 ? static_cast<int>(pad.controller) : 0;
   const bool have_pic = (pad.style == InputDisplayStyle::Pro) && ctrl_tex_ready(dev);
-  const f32 fl = pad.show_background ? (12.0f * band_sc) : 0.0f;
-  const f32 fr = pad.show_background ? (16.0f * band_sc) : 0.0f;
-  const f32 pad_l = pad.show_background ? (fl + 4.0f * band_sc) : 0.0f;
-  const f32 pad_r = pad.show_background ? (fr + 4.0f * band_sc) : 0.0f;
-  const f32 pad_y = pad.show_background ? (4.0f * sc) : 0.0f;
-
   if (pad.show_background)
-    draw_band(x, y, band_w, band_h, fl, fr, 0.0f, 0.0f, opacity);
+    draw_band(x, y, band_w, band_h, 12.0f * band_sc, 16.0f * band_sc, 0.0f, 0.0f, opacity);
+  // gz's grid inside the band: 14 and 18 font pixels at the sides in the band's scale, one above in
+  // its own
+  const f32 in_l = pad.show_background ? static_cast<f32>(static_cast<i32>(14.0f * band_sc + 0.5f)) : 0.0f;
+  const f32 in_t = pad.show_background ? static_cast<f32>(static_cast<i32>(sc + 0.5f)) : 0.0f;
+  const f32 in_w = pad.show_background ? static_cast<f32>(static_cast<i32>(32.0f * band_sc + 0.5f)) : 0.0f;
 
   const i32 em_raw = static_cast<i32>(kInputCellHt * kInputTextFill * sc + 0.5f);
   const i32 em = em_raw > 7 ? em_raw : 7;
@@ -813,10 +835,9 @@ void draw_input_display_at_gpu(const InputDisplayFrame& pad, f32 x, f32 y, f32 b
       sc,
       dev,
       have_pic,
-      x + pad_l,
-      y + pad_y,
-      band_w - pad_l - pad_r,
-      band_h - pad_y * 2.0f,
+      x + in_l,
+      y + in_t,
+      band_w - in_w,
       {
           pad.show_lstick ? stick_percent(pad.lx) : 0,
           pad.show_lstick ? stick_percent(pad.ly) : 0,
@@ -833,18 +854,12 @@ void draw_input_display_at_gpu(const InputDisplayFrame& pad, f32 x, f32 y, f32 b
   } else if (pad.style == InputDisplayStyle::Minimal) {
     draw_input_minimal(c);
   } else {
-    // gz's grid inside the band (nativeui.c's band_of: its padding and fades at the sides, a font pixel
-    // above and below)
-    InputCtx g = c;
-    g.ix = pad.show_background ? x + static_cast<f32>(static_cast<i32>(14.0f * band_sc + 0.5f)) : x;
-    g.iy = pad.show_background ? y + static_cast<f32>(static_cast<i32>(sc + 0.5f)) : y;
-    g.iw = pad.show_background ? band_w - static_cast<f32>(static_cast<i32>(32.0f * band_sc + 0.5f)) : band_w;
     const i32 su = static_cast<i32>(sc * static_cast<f32>(kScaleOne) + 0.5f);
-    const f32 readouts_top = g.iy + static_cast<f32>(kPadReadoutsFp * su / kScaleOne);
+    const f32 readouts_top = c.iy + static_cast<f32>(kPadReadoutsFp * su / kScaleOne);
     if (have_pic)
-      draw_input_picture(g, readouts_top);
+      draw_input_picture(c, readouts_top);
     else
-      draw_input_fallback(g, readouts_top);
+      draw_input_fallback(c, readouts_top);
   }
 }
 
