@@ -28,6 +28,7 @@ class HitViewFeature final : public app::Feature {
   constexpr HitViewFeature() noexcept = default;
 
   std::string_view name() const noexcept override { return "hitview"; }
+  void on_frame(bool menu_open) noexcept override;
   void on_overlay(render::Overlay3D& ov) noexcept override;
   void on_menu(app::MenuBuilder& root) noexcept override;
   void on_settings(app::SettingsVisitor& s) noexcept override;

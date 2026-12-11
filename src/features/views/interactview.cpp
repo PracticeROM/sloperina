@@ -912,7 +912,12 @@ void InteractViewFeature::door_text(StringSink& out) const noexcept {
     out.cat("closed");
     return;
   }
-  out.cat(Fixed{node_count(dr.nodes[i].node), 0});
+  // As printf's %.0f: the nearest whole number, ties to even, and "-0" for a negative under a half.
+  const f64 v = node_count(dr.nodes[i].node);
+  const f64 whole = __builtin_rint(v);
+  if (whole == 0.0 && __builtin_signbit(v))
+    out.cat('-');
+  out.cat(static_cast<i64>(whole));
 }
 
 std::optional<uptr> InteractViewFeature::door_close_address() const noexcept {

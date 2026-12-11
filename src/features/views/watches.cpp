@@ -685,12 +685,7 @@ void WatchesFeature::watch_text(W w, StringSink& out) noexcept {
           out.append(map->view());
       break;
     case W::Airwall:
-      if (const auto q = airwall_feature().query_link(); !q)
-        out.append(app::tr("no walls here"));
-      else if (!q->inside)
-        out.append(app::tr("outside"));
-      else
-        putf(out, "inside %.2f", static_cast<double>(q->penetration));
+      airwall_feature().link_text(out);
       break;
     case W::DoorClose:
       interactview_feature().door_text(out);

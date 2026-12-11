@@ -162,9 +162,11 @@ void emit_lines(const View& v, usize budget) noexcept {
         continue;
       const f32 w = (pass ? kLineW : kGlowW) * v.px_scale;
       const bool tested = ln.depth_test ? v.layered : v.behind_link;
+      // A hitbox's lines don't lie on the ground's cells: the narrow margin.
+      const bool loose = ln.depth_test && !ln.hit;
       if (tested)
-        push_line_tested(proj->a.x, proj->a.y, line_depth(proj->wa, ln.depth_test), proj->b.x,
-                         proj->b.y, line_depth(proj->wb, ln.depth_test), w, col, ln.depth_test);
+        push_line_tested(proj->a.x, proj->a.y, line_depth(proj->wa, loose), proj->b.x,
+                         proj->b.y, line_depth(proj->wb, loose), w, col, ln.depth_test);
       else
         push_line(proj->a.x, proj->a.y, proj->b.x, proj->b.y, w, col);
     }

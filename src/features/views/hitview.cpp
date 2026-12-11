@@ -113,7 +113,7 @@ constexpr std::array<usize, kKinds> kKindPart = {kHitAttack, kHitInvincible, kHi
 
 constexpr usize kMaxFound = 384;
 constexpr render::BudgetedOverlay::Style kDrawStyle{
-    .max_lines = 1100, .max_faces = 2400, .line_width = 2.0f, .face_alpha = render::palette::kHitFaceAlpha};
+    .max_lines = 1100, .max_faces = 2400, .line_width = 2.4f, .face_alpha = render::palette::kHitFaceAlpha};
 constexpr usize kMaxSeen = 64;
 constexpr usize kMaxOwn = 16;
 constexpr u32 kPartsEvery = 30;  // frames between scans of one actor's parts
@@ -188,6 +188,9 @@ struct State {
   std::array<int, kKinds> counts{};
   FixedVec<Seen, kMaxSeen> seen{};
   u32 link_number = 0;
+  bool ready = false;  // this frame's bodies are found (Link and the camera read)
+  Vec3 link_pos{};
+  int report_wait = 0;
   render::BudgetedOverlay out{};
   bool no_outline = false;
   bool camera_inside = false;
@@ -819,6 +822,40 @@ constexpr std::array<std::string_view, 3> kStyles = {{"off", "outline", "fill"}}
 constexpr std::array<std::string_view, kKinds> kKindNames = {"attack", "invincible", "link",
                                                              "bump",   "hurt",       "pickup"};
 
+// Every kReportFrames while it's on: how many of each, and the first few attacks and invincible
+// shapes, to the log.
+void report(const game::GameEnv& env, usize n_lines, usize n_faces) noexcept {
+  constexpr int kReportFrames = 300;
+  if (g.report_wait-- > 0)
+    return;
+  g.report_wait = kReportFrames;
+  platform::log_printf("hitboxes: %d attacks, %d bodies, %d Link, %d invincible, %d hurt; %d lines %d faces",
+                       g.counts[kAttack], g.counts[kBump], g.counts[kBumpLink], g.counts[kInvincible],
+                       g.counts[kHurt], static_cast<int>(n_lines), static_cast<int>(n_faces));
+  for (usize i = 0, logged = 0; i < g.found.size() && logged < 3; ++i) {
+    const Found& f = g.found[i];
+    if (f.kind != kAttack && f.kind != kInvincible)
+      continue;
+    ++logged;
+    const uptr owner = rd_ptr(env, f.body, kBodyOwner), layer_obj = rd_ptr(env, owner, kOwnerLayer);
+    const uptr al = rd_ptr(env, owner, kOwnerActor), actor = al ? rd_ptr(env, al, 8) : 0;
+    std::array<char, 72> buf{};
+    const std::string_view name = actor ? actor_name(env, actor, buf) : std::string_view{};
+    FixedString<72> nm(name.empty() ? std::string_view{"(no actor)"} : name);
+    const u64 layer = layer_obj ? env.read_or<u64>(layer_obj + 8) : 0;
+    const u64 mask = owner ? env.read_or<u64>(owner + kOwnerHitMask) : 0;
+    const Vec3 pos = env.read_or<Vec3>(f.body + kBodyPos);
+    const u32 points = env.read_or<u32>(f.shape + kShapePoints + 4);
+    const f32 r = env.read_or<f32>(f.shape + kShapeRadius, -1.0f);
+    platform::log_printf("hitboxes: %s %s layer %#llx mask %#llx at %.2f %.2f %.2f, %u points r %.2f, body %#lx owner %#lx",
+                         f.kind == kAttack ? "attack" : "invincible", nm.c_str(),
+                         static_cast<unsigned long long>(layer), static_cast<unsigned long long>(mask),
+                         static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z),
+                         static_cast<unsigned>(points), static_cast<double>(r),
+                         static_cast<unsigned long>(f.body), static_cast<unsigned long>(owner));
+  }
+}
+
 }  // namespace
 
 constinit HitViewFeature g_hitview{};
@@ -841,6 +878,8 @@ bool HitViewFeature::own(uptr actor, usize part) const noexcept {
 void HitViewFeature::toggle(uptr actor, usize part) noexcept {
   if (!actor || part >= kHitParts)
     return;
+  if (!g.own.find(actor) && g.own.size() >= kMaxOwn)
+    return;
   Own& o = g.own.find_or_add(Own{actor, 0});
   o.parts ^= static_cast<u8>(1u << part);
   platform::log_printf("hitboxes: %#lx's part %u %s", static_cast<unsigned long>(actor), static_cast<unsigned>(part),
@@ -861,7 +900,6 @@ u8 HitViewFeature::parts_of(uptr actor) noexcept {
   if (g.frame_no - g.parts_scanned < kPartsEvery)
     return g.parts;
   g.parts_scanned = g.frame_no;
-  g.parts = 0;
   const uptr link = game::link_actor();
   const bool is_link = actor == link;
   // Its bodies: those that lead to it, and those with its number (its weapon's, as Link's sword is his).
@@ -920,27 +958,27 @@ void HitViewFeature::status_text(StringSink& out) const noexcept {
   out.cat(g.counts[kInvincible], " invincible near");
 }
 
-void HitViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
-  ov.set_hit(true);
+// Every module frame, the game paused or not: the bodies near, attacks first, then nearest first
+// (what the budget keeps).
+void HitViewFeature::on_frame(bool) noexcept {
   ++g.frame_no;
   g.found.clear();
   g.seen.clear();
-  g.out = {};
   g.counts = {};
+  g.ready = false;
   if (!active())
     return;
   const auto& env = game::active_env();
+  const auto link_pos = game::link_drawn_pos();
+  if (!env || !link_pos || !read_cam(g.cam))
+    return;
   if (!g.own.empty() && --g.forget_wait <= 0) {
     g.own.drop_gone();
     g.forget_wait = 30;
   }
-  const auto link_pos = game::link_drawn_pos();
-  if (!env || !link_pos || !read_cam(g.cam))
-    return;
-  const uptr link = game::link_actor();
-  g.out = render::BudgetedOverlay(ov, xray, kDrawStyle);
-
-  walk(env, *this, *link_pos, link);
+  g.ready = true;
+  g.link_pos = *link_pos;
+  walk(env, *this, *link_pos, game::link_actor());
   for (usize i = 1; i < g.found.size(); ++i) {
     const Found f = g.found[i];
     usize j = i;
@@ -950,10 +988,19 @@ void HitViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
       g.found[j] = g.found[j - 1];
     g.found[j] = f;
   }
+}
+
+void HitViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_hit(true);
+  const auto& env = game::active_env();
+  if (!g.ready || !active() || !env)
+    return;
+  g.out = render::BudgetedOverlay(ov, xray, kDrawStyle);
   for (usize i = 0; i < g.found.size() && !g.out.lines_full(); ++i)
     draw(env, *this, g.found[i]);
   if (shown && guard)
-    guards(env, *this, *link_pos, link);
+    guards(env, *this, g.link_pos, game::link_actor());
+  report(env, g.out.lines(), g.out.faces());
   g.out = {};
 }
 
@@ -970,7 +1017,8 @@ void HitViewFeature::on_menu(app::MenuBuilder& root) noexcept {
   app::environment_page(
       root, "hitboxes", "attacks, bodies and invincibility, as the game's physics has them",
       [&](app::MenuBuilder& m) {
-        m.setting_toggle("show", shown).hint("the kinds under it, near link and the camera");
+        m.setting_toggle("show", shown)
+            .hint("the kinds under it, near link and the camera (an actor's own: debug > actors, its options)");
         for (usize p = 0; p < kHitParts; ++p)
           m.setting_choice(kParts[p], style[p], kStyles).hint(kHints[p]).indent(2);
         m.setting_toggle("shield guard angle", guard)
@@ -1009,32 +1057,48 @@ void HitViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
   s.visit("hitboxes_shield_guard", guard);
 }
 
+namespace {
+
+// What a remote reply line may take, at most: no line is started with less room than this left.
+constexpr usize kListLineRoom = 300;
+
+bool list_room(const StringSink& out) noexcept { return out.size() + kListLineRoom <= out.capacity(); }
+
+// printf's %#x: 0, or 0x and lowercase hex digits.
+void alt_hex(StringSink& out, u64 v) noexcept {
+  if (v)
+    out.cat("0x", Hex{v, 0, false});
+  else
+    out.cat('0');
+}
+
+}  // namespace
+
 // Every body, drawn or not, of the actors whose name has `name` in it, or with "#<hex>" those whose
-// layer object has that number: a line each, as many as `out` has room for.
-static void list_bodies(std::string_view name, StringSink& out) noexcept {
+// layer object has that number; a line each, as many as fit. Returns the lines.
+static usize list_bodies(std::string_view name, StringSink& out) noexcept {
   const auto& env = game::active_env();
   if (!env)
-    return;
+    return 0;
   const bool by_number = name.front() == '#';
   u32 want = 0;
-  for (const char c : by_number ? sv_slice(name, 1) : std::string_view{})
+  for (const char c : sv_slice(name, 1))
     want = want * 16 + static_cast<u32>(c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+  usize n = 0;
   for (u32 w = 0; w < 2; ++w) {
     const uptr world = game::phive_world_ptr(w);
-    const u32 capacity = world ? env.read_or<u32>(world + kWorldBodyCapacity) : 0;
-    if (!capacity || capacity > kMaxBodies)
+    const auto capacity = world ? env.read_opt<u32>(world + kWorldBodyCapacity) : std::nullopt;
+    if (!capacity || *capacity > kMaxBodies)
       continue;
     const uptr blocks = rd_ptr(env, world, kWorldBodyBlocks);
     if (!blocks)
       continue;
-    const u32 n_blocks = (capacity + kBodiesPerBlock - 1) / kBodiesPerBlock;
+    const u32 n_blocks = (*capacity + kBodiesPerBlock - 1) / kBodiesPerBlock;
     for (u32 bi = 0; bi < n_blocks; ++bi) {
       const uptr block = env.read_ptr(blocks + bi * 8u);
       if (!game::plausible_heap_ptr(block) || !env.mem->read_bytes(block, g.block).has_value())
         continue;
-      for (u32 i = 0; i < kBodiesPerBlock && bi * kBodiesPerBlock + i < capacity &&
-                      out.size() + 300 < out.capacity();
-           ++i) {
+      for (u32 i = 0; i < kBodiesPerBlock && bi * kBodiesPerBlock + i < *capacity && list_room(out); ++i) {
         const u8* b = g.block.data() + i * kBodySize;
         const uptr owner = load_le<uptr>(b + kBodyOwner);
         if (!game::plausible_heap_ptr(owner))
@@ -1045,31 +1109,62 @@ static void list_bodies(std::string_view name, StringSink& out) noexcept {
         std::array<char, 72> buf{};
         const std::string_view actor_nm = actor ? actor_name(env, actor, buf) : std::string_view{};
         if (by_number) {
-          if (!lo || env.read_or<u32>(lo + kLayerNumber) != want)
+          const auto number = lo ? env.read_opt<u32>(lo + kLayerNumber) : std::nullopt;
+          if (!number || *number != want)
             continue;
         } else if (actor_nm.empty() || actor_nm.find(name) == std::string_view::npos) {
           continue;
         }
-        const std::string_view shown = actor_nm.empty() ? std::string_view{"(no actor)"} : actor_nm;
         const uptr shape = load_le<uptr>(b + kBodyShape);
         const u32 pts = game::plausible_heap_ptr(shape) ? env.read_or<u32>(shape + kShapePoints + 4) : 0;
         const f32 r = game::plausible_heap_ptr(shape) ? env.read_or<f32>(shape + kShapeRadius, -1.0f) : -1.0f;
-        app::reply_printf(
-            out, true,
-            "hitlist: w%u %.*s owner %#lx state %#llx layer %#llx mask %#llx contacts %d on %d "
-            "world %d, %u points r %.2f at %.2f %.2f %.2f",
-            w, app::pf_len(shown), shown.data(), static_cast<unsigned long>(owner),
-            static_cast<unsigned long long>(env.read_or<u64>(owner + kOwnerState)),
-            static_cast<unsigned long long>(lo ? env.read_or<u64>(lo + 8) : 0),
-            static_cast<unsigned long long>(env.read_or<u64>(owner + kOwnerHitMask)),
-            rd_ptr(env, owner, kOwnerContacts) != 0 ? 1 : 0, switched_on(env, owner) ? 1 : 0,
-            is_bounded(load_le<f32>(b + kBodyAabbMax), game::kPlausibleCoord) ? 1 : 0, pts,
-            static_cast<double>(r), static_cast<double>(load_le<f32>(b + kBodyPos)),
-            static_cast<double>(load_le<f32>(b + kBodyPos + 4)),
-            static_cast<double>(load_le<f32>(b + kBodyPos + 8)));
+        out.cat("hitlist: w", w, ' ', actor_nm.empty() ? std::string_view{"(no actor)"} : actor_nm, " owner ");
+        alt_hex(out, owner);
+        out.cat(" state ");
+        alt_hex(out, rd_ptr(env, owner, kOwnerState));
+        out.cat(" layer ");
+        alt_hex(out, lo ? rd_ptr(env, lo, 8) : 0);
+        out.cat(" mask ");
+        alt_hex(out, rd_ptr(env, owner, kOwnerHitMask));
+        out.cat(" contacts ", rd_ptr(env, owner, kOwnerContacts) != 0 ? 1 : 0, " on ");
+        out.cat(switched_on(env, owner) ? 1 : 0, " world ");
+        out.cat(is_bounded(load_le<f32>(b + kBodyAabbMax), 1e7f) ? 1 : 0, ", ");
+        out.cat(pts, " points r ", Fixed{r, 2}, " at ", Fixed{load_le<f32>(b + kBodyPos), 2}, ' ');
+        out.cat(Fixed{load_le<f32>(b + kBodyPos + 4), 2}, ' ');
+        out.cat(Fixed{load_le<f32>(b + kBodyPos + 8), 2}, '\n');
+        ++n;
       }
     }
   }
+  return n;
+}
+
+// This frame's bodies, as drawn: a line each, as many as fit. Returns the lines.
+static usize list_found(StringSink& out) noexcept {
+  const auto& env = game::active_env();
+  if (!env)
+    return 0;
+  usize n = 0;
+  for (usize i = 0; i < g.found.size() && list_room(out); ++i) {
+    const Found& f = g.found[i];
+    const uptr owner = rd_ptr(env, f.body, kBodyOwner);
+    const uptr lo = rd_ptr(env, owner, kOwnerLayer), al = rd_ptr(env, owner, kOwnerActor);
+    const uptr actor = al ? rd_ptr(env, al, 8) : 0;
+    std::array<char, 72> buf{};
+    const std::string_view name = actor ? actor_name(env, actor, buf) : std::string_view{};
+    const u32 state = actor ? env.read_or<u32>(actor + kActorState) : 0;
+    const Vec3 p = env.read_or<Vec3>(f.body + kBodyPos);
+    out.cat("hitlist: ", kKindNames[f.kind], ' ', name.empty() ? std::string_view{"-"} : name, " state ");
+    out.cat(state, " layer ");
+    alt_hex(out, lo ? rd_ptr(env, lo, 8) : 0);
+    out.cat(" flags ");
+    alt_hex(out, env.read_or<u32>(f.body + 0x50));
+    out.cat(" owner ");
+    alt_hex(out, owner);
+    out.cat(' ', Fixed{f.distance, 1}, " m at ", Fixed{p.x, 2}, ' ', Fixed{p.y, 2}, ' ', Fixed{p.z, 2}, '\n');
+    ++n;
+  }
+  return n;
 }
 
 bool HitViewFeature::remote_hitview(std::string_view args, StringSink& out) noexcept {
@@ -1100,39 +1195,11 @@ bool HitViewFeature::remote_hitparts(std::string_view args, StringSink& out) noe
 // "hitlist [name]": the bodies drawn now, a line each; with a name, every body of those actors.
 // Then how many lines.
 bool HitViewFeature::remote_hitlist(std::string_view args, StringSink& out) noexcept {
-  const usize start = out.size();
-  const std::string_view name = next_token(args);
-  const auto& env = game::active_env();
-  if (!name.empty()) {
-    list_bodies(name, out);
-  } else if (env) {
-    for (usize i = 0; i < g.found.size() && out.size() + 200 < out.capacity(); ++i) {
-      const Found& f = g.found[i];
-      const uptr owner = env.read_ptr(f.body + kBodyOwner);
-      const uptr lo = rd_ptr(env, owner, kOwnerLayer);
-      const uptr al = rd_ptr(env, owner, kOwnerActor);
-      const uptr actor = al ? rd_ptr(env, al, 8) : 0;
-      std::array<char, 72> buf{};
-      const std::string_view nm = actor ? actor_name(env, actor, buf) : std::string_view{};
-      const std::string_view shown = nm.empty() ? std::string_view{"-"} : nm;
-      app::reply_printf(out, true,
-                        "hitlist: %.*s %.*s state %u layer %#llx flags %#x owner %#lx %.1f m at "
-                        "%.2f %.2f %.2f",
-                        app::pf_len(kKindNames[f.kind]), kKindNames[f.kind].data(),
-                        app::pf_len(shown), shown.data(),
-                        actor ? env.read_or<u32>(actor + kActorState) : 0u,
-                        static_cast<unsigned long long>(lo ? env.read_or<u64>(lo + 8) : 0),
-                        env.read_or<u32>(f.body + 0x50), static_cast<unsigned long>(owner),
-                        static_cast<double>(f.distance),
-                        static_cast<double>(env.read_or<f32>(f.body + kBodyPos)),
-                        static_cast<double>(env.read_or<f32>(f.body + kBodyPos + 4)),
-                        static_cast<double>(env.read_or<f32>(f.body + kBodyPos + 8)));
-    }
-  }
-  usize lines = 0;
-  for (const char c : sv_slice(out.view(), start))
-    lines += c == '\n' ? 1 : 0;
-  return app::reply_printf(out, true, "hitlist: %d", static_cast<int>(lines));
+  app::ArgReader r(args);
+  const std::string_view name = r.word();
+  const usize n = name.empty() ? list_found(out) : list_bodies(name, out);
+  out.cat("hitlist: ", n, '\n');
+  return true;
 }
 
 std::span<const app::FeatureVerb> HitViewFeature::remote_verbs() const noexcept {
