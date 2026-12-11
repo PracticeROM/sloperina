@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "app/remote.hpp"
+#include "app/remote_args.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "features/debug/placer.hpp"
@@ -911,7 +912,12 @@ void InteractViewFeature::door_text(StringSink& out) const noexcept {
     out.cat("closed");
     return;
   }
-  out.cat(Fixed{node_count(dr.nodes[i].node), 0});
+  // As printf's %.0f: the nearest whole number, ties to even, and "-0" for a negative under a half.
+  const f64 v = node_count(dr.nodes[i].node);
+  const f64 whole = __builtin_rint(v);
+  if (whole == 0.0 && __builtin_signbit(v))
+    out.cat('-');
+  out.cat(static_cast<i64>(whole));
 }
 
 std::optional<uptr> InteractViewFeature::door_close_address() const noexcept {
@@ -1275,14 +1281,14 @@ void InteractViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
 
 // "doortimer <name>": the door close watch put on the first of that name, and what it reads now.
 bool InteractViewFeature::remote_doortimer(std::string_view args, StringSink& out) noexcept {
+  app::ArgReader r(args);
+  const std::string_view name = r.word();
   std::array<uptr, 8> found{};
-  const usize n = args.empty() ? 0 : game::actors_named(args, found);
-  if (!n) {
-    out.cat("doortimer: none named ", args);
-    return true;
-  }
+  const usize n = name.empty() ? 0 : game::actors_named(name, found);
+  if (!n)
+    return app::reply_err(out, "doortimer: none named ", name);
   door_watch(found[0]);
-  out.cat("doortimer: ", args, " 0x", Hex{found[0], 0, false}, ": ");
+  out.cat("doortimer: ", name, " 0x", Hex{found[0], 0, false}, ": ");
   door_text(out);
   out.cat(", open ", door_is_open(found[0]), " (turned ", Fixed{door_angle(found[0]), 1});
   out.cat(" deg)");
