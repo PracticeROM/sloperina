@@ -4,11 +4,13 @@
 #include <variant>
 
 #include "app/binds.hpp"
+#include "app/lang.hpp"
 #include "app/remote_args.hpp"
 #include "app/ui/menu.hpp"
 #include "app/ui/osk.hpp"
 #include "core/containers.hpp"
 #include "core/state_machine.hpp"
+#include "render/game_image.hpp"
 
 namespace gz::app::remote {
 
@@ -87,11 +89,11 @@ bool has_name(const MenuItem& it) noexcept {
          !std::holds_alternative<LabelData>(it.data);
 }
 
-// A label as the menu shows it: its binds' buttons in place of their {key}.
+// A label as the menu shows it: translated, its binds' buttons in place of their {key}.
 void shown_label(const MenuItem& it, StringSink& out) noexcept {
   FixedString<160> text;
   auto ts = text.sink();
-  binds().expand(it.label, ts);
+  binds().expand(tr(it.label), ts);
   plain_name(text.view(), out);
 }
 
@@ -201,8 +203,6 @@ bool resolve(std::string_view path, Target& t, StringSink& problem) noexcept {
         return false;
       }
       t.chain.push_back(sm->target_page);
-      if (MenuPage* sub = ms.page(sm->target_page); sub && sub->on_enter)
-        sub->on_enter();
     }
     const MenuPage* page = t.page();
     usize used = 0;
@@ -342,7 +342,9 @@ std::string_view choose(MenuItem& it) noexcept {
             return {};
           },
           [](DynamicValueData& dv) noexcept -> std::string_view {
-            if (!dv.selectable || !dv.on_activate)
+            if (!dv.selectable)  // a line of text
+              return "not something to choose";
+            if (!dv.on_activate)
               return "nothing to do on it";
             dv.on_activate();
             return {};
@@ -469,6 +471,20 @@ void list_page(const MenuPage& page, StringSink& out) noexcept {
   out.cat(page.title.empty() ? std::string_view("the menu") : page.title, '\n');
 }
 
+// The game's picture of the item is drawn (its own, or an option's choices'): not lost.
+bool picture_shown(const MenuItem& it) noexcept {
+  if (it.icon == render::GamePic::None)
+    return false;
+  if (!render::game_image_lost(it.icon))
+    return true;
+  if (const auto* ch = std::get_if<ChoiceData>(&it.data)) {
+    for (const render::GamePic pic : ch->choice_icons)
+      if (pic != render::GamePic::None && !render::game_image_lost(pic))
+        return true;
+  }
+  return false;
+}
+
 // An item's line as the menu draws it: the label with its binds' buttons, then its value
 // ("name >", a checkbox's box, "name  < choice >", "name  < 150 > / 999"). The game's pictures
 // before some labels are left out.
@@ -483,13 +499,13 @@ void item_line(const MenuItem& it, StringSink& out) noexcept {
     if (idx >= 0 && static_cast<usize>(idx) < ch->choice_icons.size())
       pic = ch->choice_icons[static_cast<usize>(idx)];
   }
-  if (it.icon != render::GamePic::None) {
+  if (picture_shown(it)) {
     const i32 number = static_cast<i32>(pic) > 0 ? static_cast<i32>(pic) - 1 : 0;
     ls.push_back('\x0E');
     ls.push_back(static_cast<char>(0x81 + number));
     ls.push_back(' ');
   }
-  binds().expand(it.label, ls);
+  binds().expand(tr(it.label), ls);
   // gz's icon before the whole line, two cells for a folder or a floppy
   if (it.gfx_icon != 0) {
     const u8 k = it.gfx_icon;
@@ -503,12 +519,18 @@ void item_line(const MenuItem& it, StringSink& out) noexcept {
                  [&](const ToggleData& t) noexcept {
                    out.push_back(t.has_binding() && t.read() ? '\x02' : '\x01');
                    out.cat('\x03', label.view());
+                   if (t.text) {  // the label in 13 columns, then the value
+                     for (usize k = label.size(); k < 13; ++k)
+                       out.push_back(' ');
+                     out.push_back(' ');
+                     t.text(out);
+                   }
                  },
                  [&](const ChoiceData& ch) noexcept {
                    const i32 idx = ch.has_binding() ? ch.read_index() : -1;
                    out.cat(label.view(), "  < ");
                    if (idx >= 0 && static_cast<usize>(idx) < ch.options.size())
-                     out.cat(ch.options[static_cast<usize>(idx)]);
+                     out.cat(tr(ch.options[static_cast<usize>(idx)]));
                    else
                      out.cat('-');
                    out.cat(" >");
@@ -648,9 +670,11 @@ bool verb_do(std::string_view args, StringSink& out) noexcept {
   MenuItem* it = resolve_item(args, t, ps);
   if (!it)
     return fail(out, "do", problem.view());
+  const MenuItem before = *it;  // the action may build its page again
   if (const auto p = choose(*it); !p.empty())
     return fail(out, "do", p);
-  kind_and_value(*it, out, false);
+  const MenuItem* now = t.item();
+  kind_and_value(now ? *now : before, out, false);
   return true;
 }
 
@@ -664,9 +688,11 @@ bool verb_set(std::string_view args, StringSink& out) noexcept {
   MenuItem* it = resolve_item(trim_ascii(sv_slice(args, 0, eq)), t, ps);
   if (!it)
     return fail(out, "set", problem.view());
+  const MenuItem before = *it;  // the setter may build its page again
   if (const auto p = assign(*it, trim_ascii(sv_slice(args, eq + 1))); !p.empty())
     return fail(out, "set", p);
-  kind_and_value(*it, out, true);
+  const MenuItem* now = t.item();
+  kind_and_value(now ? *now : before, out, true);
   return true;
 }
 
@@ -693,8 +719,6 @@ bool verb_list(std::string_view args, StringSink& out) noexcept {
     const auto* sm = std::get_if<SubmenuData>(&it->data);
     if (!sm)
       return fail(out, "list", "not a menu");
-    if (MenuPage* sub = ms.page(sm->target_page); sub && sub->on_enter)
-      sub->on_enter();
     page = ms.page(sm->target_page);
   }
   if (!page)
@@ -716,10 +740,8 @@ bool verb_open(std::string_view args, StringSink& out) noexcept {
     t.chain.push_back(sm->target_page);
   ms.open_chain(t.chain.span());
   MenuPage* page = ms.page(ms.current_page());
-  if (it && !sm && page) {
-    page->cursor = static_cast<usize>(t.index);
-    ms.refresh_page(ms.current_page());
-  }
+  if (it && !sm && page)
+    ms.show_item(static_cast<usize>(t.index));  // on that row, a line of text too
   out.cat("open ", page ? page->title : std::string_view("?"), '\n');
   return true;
 }
