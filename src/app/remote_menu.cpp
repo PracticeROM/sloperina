@@ -475,7 +475,29 @@ void list_page(const MenuPage& page, StringSink& out) noexcept {
 void item_line(const MenuItem& it, StringSink& out) noexcept {
   FixedString<160> label;
   auto ls = label.sink();
+  // the game's picture of the item before its label (master's: 0x0E, then 0x81 + its number)
+  render::GamePic pic = it.icon;
+  if (const auto* ch = std::get_if<ChoiceData>(&it.data);
+      ch && pic != render::GamePic::None && !ch->choice_icons.empty()) {
+    const i32 idx = ch->has_binding() ? ch->read_index() : -1;
+    if (idx >= 0 && static_cast<usize>(idx) < ch->choice_icons.size())
+      pic = ch->choice_icons[static_cast<usize>(idx)];
+  }
+  if (it.icon != render::GamePic::None) {
+    const i32 number = static_cast<i32>(pic) > 0 ? static_cast<i32>(pic) - 1 : 0;
+    ls.push_back('\x0E');
+    ls.push_back(static_cast<char>(0x81 + number));
+    ls.push_back(' ');
+  }
   binds().expand(it.label, ls);
+  // gz's icon before the whole line, two cells for a folder or a floppy
+  if (it.gfx_icon != 0) {
+    const u8 k = it.gfx_icon;
+    out.push_back(static_cast<char>(k));
+    if (k == render::gfx_icon::kFolder || (k >= render::gfx_icon::kFolderAdd && k <= render::gfx_icon::kSaveAdd))
+      out.push_back('\x03');
+    out.push_back(' ');
+  }
   std::visit(Overloaded{
                  [&](const SubmenuData&) noexcept { out.cat(label.view(), " >"); },
                  [&](const ToggleData& t) noexcept {
