@@ -751,7 +751,10 @@ void CaptionReloader::tick() noexcept {
     return;
   }
   if (step_ == Step::Waiting) {
-    frames_ = 0;  // waiting doesn't count towards giving up
+    // waiting doesn't count towards giving up, unless it holds the game's controller (asked again
+    // while the open list was being read): that hold ends in time even if the list never comes back
+    if (!hold_input_)
+      frames_ = 0;
     if (ops_->copy_busy() || !captions_settled(m))
       return;
     if (changed_known_ && !changed_slots_ && m[caption_abi::kCapState] == caption_abi::kCapLoaded) {
