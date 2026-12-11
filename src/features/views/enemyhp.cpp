@@ -11,6 +11,7 @@
 #include "game/gamedata.hpp"
 #include "game/link.hpp"
 #include "platform/log.hpp"
+#include "platform/time.hpp"
 #include "render/overlay3d.hpp"
 #include "render/scene_depth.hpp"
 
@@ -29,20 +30,94 @@ struct NearEnemy {
 
 constinit std::array<NearEnemy, kMaxEnemies> g_near{};
 
+// Last frame's enemies and their life, for the log of hits.
+struct Seen {
+  uptr actor = 0;
+  i32 life = 0;
+};
+constinit std::array<Seen, kMaxEnemies> g_seen{};
+constinit usize g_n_seen = 0;
+
+// Logs each drop in life since last frame (the log file only), then remembers this frame's enemies.
+void log_hits(usize n) noexcept {
+  for (usize i = 0; i < n; ++i) {
+    const game::ActorInfo& a = g_near[i].info;
+    for (usize j = 0; j < g_n_seen; ++j)
+      if (g_seen[j].actor == a.ptr && a.hp < g_seen[j].life)
+        platform::log_printf("enemy hp: %#lx %d -> %d of %d", static_cast<unsigned long>(a.ptr),
+                             static_cast<int>(g_seen[j].life), static_cast<int>(a.hp),
+                             static_cast<int>(a.max_hp));
+  }
+  g_n_seen = 0;
+  for (usize i = 0; i < n; ++i)
+    g_seen[g_n_seen++] = {g_near[i].info.ptr, g_near[i].info.hp};
+}
+
 }  // namespace
 
 constinit EnemyHpFeature g_enemyhp{};
 
-void EnemyHpFeature::on_frame(bool /*menu_open*/) noexcept {
+namespace {
+
+constexpr f32 kDrainWaitMs = 280.0f;
+constexpr f32 kDrainMs = 420.0f;
+constexpr f32 kForgetMs = 2000.0f;
+
+f32 ms_since(u64 then, u64 now) noexcept {
+  return static_cast<f32>(now - then) * 1000.0f / static_cast<f32>(platform::tick_frequency());
+}
+
+}  // namespace
+
+// The share above the life still shown as lost: it stays for kDrainWaitMs after a hit, then drains
+// over kDrainMs, easing out, in real time; a second hit drains on from where the first got to.
+f32 EnemyHpFeature::drained(uptr actor, i32 life, i32 max_life, f32 share, u64 now) noexcept {
+  TrackedEnemy* slot = nullptr;
+  TrackedEnemy* free_slot = nullptr;
   for (auto& t : tracked_) {
-    if (t.actor != 0 && ++t.stale > 120u)
-      t = TrackedEnemy{};
+    if (t.actor == actor && t.seen)
+      slot = &t;
+    else if (!free_slot && (!t.seen || ms_since(t.seen, now) > kForgetMs))
+      free_slot = &t;
   }
+  if (!slot) {
+    if (!free_slot)
+      return share;
+    slot = free_slot;
+    *slot = TrackedEnemy{.actor = actor, .life = life, .shown = share, .hit = 0, .seen = 0};
+  }
+  const auto eased = [&](f32 from, f32 to) noexcept {
+    f32 t = (ms_since(slot->hit, now) - kDrainWaitMs) / kDrainMs;
+    t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    return from + (to - from) * (1.0f - (1.0f - t) * (1.0f - t));
+  };
+  if (life < slot->life) {
+    f32 from = slot->shown;
+    if (slot->hit) {
+      const f32 prev = max_life > 0 ? static_cast<f32>(slot->life) / static_cast<f32>(max_life) : 0.0f;
+      from = eased(from, prev);
+    }
+    slot->shown = from;
+    slot->hit = now;
+  } else if (life > slot->life) {
+    slot->hit = 0;
+  }
+  slot->life = life;
+  slot->seen = now;
+  if (!slot->hit)
+    return slot->shown = share;
+  if ((ms_since(slot->hit, now) - kDrainWaitMs) / kDrainMs >= 1.0f) {
+    slot->hit = 0;
+    return slot->shown = share;
+  }
+  return eased(slot->shown, share);
 }
 
 void EnemyHpFeature::on_overlay(render::Overlay3D& ov) noexcept {
-  if (!shown)
+  if (!shown) {
+    g_n_seen = 0;
     return;
+  }
   if (auto gd = game::active_gamedata();
       gd.has_value() && (gd->game_paused() || gd->game_menu_screen())) {
     return;
@@ -81,39 +156,13 @@ void EnemyHpFeature::on_overlay(render::Overlay3D& ov) noexcept {
     g_near[slot].dist_sq = dist_sq;
   });
 
+  log_hits(n_near);
+  const u64 now = platform::monotonic_ticks();
   for (usize n = 0; n < n_near; ++n) {
     const game::ActorInfo& a = g_near[n].info;
     const f32 frac = a.hp >= a.max_hp ? 1.0f : static_cast<f32>(a.hp) / static_cast<f32>(a.max_hp);
 
-    // Find or allocate drain-trail tracker for this enemy.
-    const auto find = [this](uptr actor) noexcept -> TrackedEnemy* {
-      for (auto& t : tracked_) {
-        if (t.actor == actor)
-          return &t;
-      }
-      return nullptr;
-    };
-    TrackedEnemy* tr = find(a.ptr);
-    if (!tr && (tr = find(0)) != nullptr) {
-      tr->actor = a.ptr;
-      tr->last_hp = a.hp;
-      tr->trail_frac = frac;
-      tr->stale = 0;
-    }
-
-    f32 trail_frac = frac;
-    if (tr) {
-      tr->stale = 0;
-      if (a.hp < tr->last_hp)
-        platform::log_printf("enemyhp: %s %d -> %d / %d", a.name.c_str(), tr->last_hp, a.hp,
-                             a.max_hp);
-      tr->last_hp = a.hp;
-      if (tr->trail_frac > frac)
-        tr->trail_frac -= (tr->trail_frac - frac) * 0.08f;
-      else
-        tr->trail_frac = frac;
-      trail_frac = tr->trail_frac;
-    }
+    const f32 trail_frac = drained(a.ptr, a.hp, a.max_hp, frac, now);
 
     render::OverlayBar bar{};
     bar.id = a.ptr;

@@ -12,7 +12,6 @@ class EnemyHpFeature final : public app::Feature {
   constexpr EnemyHpFeature() noexcept = default;
 
   std::string_view name() const noexcept override { return "enemyhp"; }
-  void on_frame(bool menu_open) noexcept override;
   void on_overlay(render::Overlay3D& ov) noexcept override;
   void on_menu(app::MenuBuilder& root) noexcept override;
   void on_settings(app::SettingsVisitor& s) noexcept override;
@@ -23,12 +22,15 @@ class EnemyHpFeature final : public app::Feature {
   bool xray = false;
 
  private:
+  // Each enemy's lost part as it drains: still for a moment after a hit, then easing out.
   struct TrackedEnemy {
     uptr actor = 0;
-    i32 last_hp = 0;
-    f32 trail_frac = 1.0f;
-    u32 stale = 0;
+    i32 life = 0;
+    f32 shown = 0.0f;  // the share the lost part reaches down from
+    u64 hit = 0;       // ticks of the last hit, 0 once drained
+    u64 seen = 0;      // ticks it was last drawn, 0 for a free slot
   };
+  f32 drained(uptr actor, i32 life, i32 max_life, f32 share, u64 now) noexcept;
   std::array<TrackedEnemy, 32> tracked_{};
 };
 
