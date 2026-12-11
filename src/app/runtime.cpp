@@ -589,7 +589,7 @@ bool fa_tools_frame(BindManager& bm, platform::NpadInput& inp, bool menu_open) n
   }
   (void)game::pause_freeze(false);
   g_fa.tools_frozen = g_fa.tools_ending = false;
-  platform::log_raw("frame advance: the camera tool is done: held again");
+  platform::log_printf("frame advance: the camera tool is done: held again");
   return false;
 }
 
@@ -654,7 +654,7 @@ void fa_hold_game(platform::NpadInput& inp, BindManager& bm, MenuSystem& ms) noe
     if (fa_tool_wanted() && game::pause_freeze(true)) {
       g_fa.tools_frozen = true;
       g_fa.tools_ending = false;
-      platform::log_raw("frame advance: a camera tool: the world stopped, the game drawing it");
+      platform::log_printf("frame advance: a camera tool: the world stopped, the game drawing it");
       break;
     }
     // Return to title screen, chosen in the menu, by its bind or by a script: the game is let go to
@@ -864,7 +864,7 @@ void publish_overlay3d() noexcept {
           static_cast<unsigned>(screen.value_or(0)), world_overlays_hidden() ? "hidden" : "still shown");
     }
     else
-      platform::log_raw("air walls: game unpaused");
+      platform::log_printf("air walls: game unpaused");
     g_ov_was_paused = paused;
   }
 
