@@ -47,6 +47,7 @@
 #define STICK_MAX 32767
 
 bool remote_enabled;
+bool high_precision_status; /* settings > high precision status */
 static bool tool_paused(void); /* a camera tool has frame advance's world stopped (remote_paused_by_tool) */
 
 static char script[SCRIPT_MAX];
@@ -643,13 +644,29 @@ static void link_state(link_state_t *s)
   s->weapon = read_s32(read_ptr(actions, OFFSET(action_weapon_slot)), OFFSET(action_id));
 }
 
-/* "vy=6.125 hs=5.000", or "vy=- hs=-" where Link's velocity isn't known */
+/* One of Link's numbers as status and trace print it, as settings > high precision status says: on, the game's own
+ * f32, all of it (9 significant digits read back as the very number the game holds, so a tool can compare a place or
+ * a speed with the one it asked for); off, the 3 decimals (1 for the facing) a script written against the old text
+ * expects. The watches have a setting of their own (watches.c). */
+static void number_text(double value, bool facing, char *buf, size_t cap)
+{
+  if (high_precision_status)
+    snprintf(buf, cap, "%.9g", value);
+  else
+    snprintf(buf, cap, facing ? "%.1f" : "%.3f", value);
+}
+
+/* "vy=6.125 hs=5", or "vy=- hs=-" where Link's velocity isn't known */
 static void motion_text(const link_state_t *s, char *buf, size_t cap)
 {
-  if (s->moving)
-    snprintf(buf, cap, "vy=%.3f hs=%.3f", (double)s->vy, (double)hypotf(s->vx, s->vz));
-  else
+  if (s->moving) {
+    char vy[32], hs[32];
+    number_text((double)s->vy, false, vy, sizeof(vy));
+    number_text((double)hypotf(s->vx, s->vz), false, hs, sizeof(hs));
+    snprintf(buf, cap, "vy=%s hs=%s", vy, hs);
+  } else {
     snprintf(buf, cap, "vy=- hs=-");
+  }
 }
 
 /* one frame of a trace: "<line> t y=... vy=... hs=... x=... z=... hand=... zr=... paused=..." */
@@ -659,11 +676,14 @@ static void trace_line(void)
   link_state_t s;
   link_drawn_pos(&pos);
   link_state(&s);
-  char motion[48], text[240];
+  char y[32], x[32], z[32], motion[72], text[320];
+  number_text((double)pos.y, false, y, sizeof(y));
+  number_text((double)pos.x, false, x, sizeof(x));
+  number_text((double)pos.z, false, z, sizeof(z));
   motion_text(&s, motion, sizeof(motion));
-  snprintf(text, sizeof(text), "%d t y=%.3f %s x=%.3f z=%.3f hand=%d zr=%d paused=%d lock=%d ground=%d act=%d wpn=%d",
-           line_no, (double)pos.y, motion, (double)pos.x, (double)pos.z, (int)s.hand, (int)s.zr,
-           (int)(gd_ready() && gd_game_paused(0, 0)), (int)s.lock, (int)s.ground, (int)s.action, (int)s.weapon);
+  snprintf(text, sizeof(text), "%d t y=%s %s x=%s z=%s hand=%d zr=%d paused=%d lock=%d ground=%d act=%d wpn=%d",
+           line_no, y, motion, x, z, (int)s.hand, (int)s.zr, (int)(gd_ready() && gd_game_paused(0, 0)),
+           (int)s.lock, (int)s.ground, (int)s.action, (int)s.weapon);
   out_line(text);
 }
 
@@ -1319,7 +1339,7 @@ static void run_status(bool held)
   bool has_pos = link_drawn_pos(&pos);
   const char *map = gd_ready() ? gd_get_str(GD_STR_MAP) : 0;
   const char *warp = warp_state();
-  char motion[48];
+  char motion[64];
   motion_text(&s, motion, sizeof(motion));
   dialog_t d;
   dialog_read(&d);
@@ -1335,11 +1355,15 @@ static void run_status(bool held)
   const char *screen = gd_ready() ? gd_menu_screen_name() : 0;
   static const char *const wheel_names[] = { "closed", "opening", "open" };
   int wheel = wheel_phase();
-  result(true, "screen=%s wheel=%s dialog=%s msg=%s event=%s frame=%u map=%s link=%s x=%.3f y=%.3f z=%.3f facing=%.1f %s hand=%d zr=%d lock=%d ground=%d act=%d "
-               "wpn=%d held=%d menu=%d game_paused=%d warp=%s",
+  char x[32], y[32], z[32], facing[32];
+  number_text((double)pos.x, false, x, sizeof(x));
+  number_text((double)pos.y, false, y, sizeof(y));
+  number_text((double)pos.z, false, z, sizeof(z));
+  number_text((double)s.facing, true, facing, sizeof(facing));
+  result(true, "screen=%s wheel=%s dialog=%s msg=%s event=%s frame=%u map=%s link=%s x=%s y=%s z=%s facing=%s %s "
+               "hand=%d zr=%d lock=%d ground=%d act=%d wpn=%d held=%d menu=%d game_paused=%d warp=%s",
          screen ? screen : "-", wheel >= 0 && wheel <= 2 ? wheel_names[wheel] : "-", dialog, d.msg[0] ? d.msg : "-", event, (unsigned)frame_counter(), map && map[0] ? map : "?",
-         has_pos ? "yes" : "no", (double)pos.x, (double)pos.y,
-         (double)pos.z, (double)s.facing, motion, (int)s.hand, (int)s.zr, (int)s.lock, (int)s.ground,
+         has_pos ? "yes" : "no", x, y, z, facing, motion, (int)s.hand, (int)s.zr, (int)s.lock, (int)s.ground,
          (int)s.action, (int)s.weapon, (int)held, menu_current != 0, (int)(gd_ready() && gd_game_paused(0, 0)),
          warp && warp[0] ? warp : "-");
 }
@@ -1354,7 +1378,11 @@ static void run_status(bool held)
 #define STILL_FRAMES 8 /* still: frames in a row at rest (after a warp Link slides in and the game ignores the item
                        * wheel until he has stopped) */
 typedef enum { U_NONE, U_CONTROL, U_DIALOG, U_NODIALOG, U_CHOICE, U_EVENT, U_NOEVENT, U_PAUSED, U_UNPAUSED, U_MAP,
-               U_ACTOR, U_MOVED, U_ZR, U_STILL, U_VALUE, U_WHEEL } until_t;
+               U_ACTOR, U_MOVED, U_ZR, U_STILL, U_VALUE, U_WHEEL, U_LINK } until_t;
+
+/* a number condition: one of Link's own readings (status shows every one of them) compared with a number */
+typedef enum { LF_NONE = -1, LF_X, LF_Y, LF_Z, LF_FACING, LF_VY, LF_HS, LF_ACT, LF_GROUND } link_field_t;
+typedef enum { CMP_NONE, CMP_LT, CMP_LE, CMP_GT, CMP_GE, CMP_EQ } compare_t;
 /* s starts with the word w (then a space or the end) */
 static bool starts_word(const char *s, const char *w)
 {
@@ -1372,14 +1400,18 @@ typedef struct {
   vec3f_t from;     /* moved: where Link was when the wait began */
   int still_for;    /* still: frames in a row with control and Link at rest */
   int32_t zr;       /* zr: the item wanted on ZR */
+  link_field_t field; /* a number condition: which of Link's readings (status shows them all) */
+  compare_t op;     /* ... compared how */
+  float value;      /* ... with what */
 } cond_t;
 static struct {
   cond_t c;
   int left, waited;
 } until;
-/* repeat until: each level's condition (checked at its end) and rounds so far */
+/* repeat until: each level's condition (checked at its end), rounds so far, and whether it loops while it holds */
 static struct {
   bool on;
+  bool while_loop; /* while: the lines go on while the condition holds (repeat until: until it does) */
   cond_t c;
   int rounds;
 } repeat_until[REPEAT_DEPTH];
@@ -1451,6 +1483,95 @@ static bool value_is(const char *now, const char *want)
   return false;
 }
 
+/* a number condition's field: the word, or LF_NONE if it isn't one */
+static link_field_t link_field_of(const char *word)
+{
+  if (same(word, "x"))
+    return LF_X;
+  if (same(word, "y"))
+    return LF_Y;
+  if (same(word, "z"))
+    return LF_Z;
+  if (same(word, "facing"))
+    return LF_FACING;
+  if (same(word, "vy"))
+    return LF_VY;
+  if (same(word, "hs"))
+    return LF_HS;
+  if (same(word, "act"))
+    return LF_ACT;
+  if (same(word, "ground"))
+    return LF_GROUND;
+  return LF_NONE;
+}
+
+/* a number condition's comparison: the word, or CMP_NONE if it isn't one */
+static compare_t compare_of(const char *word)
+{
+  if (same(word, "<"))
+    return CMP_LT;
+  if (same(word, "<="))
+    return CMP_LE;
+  if (same(word, ">"))
+    return CMP_GT;
+  if (same(word, ">="))
+    return CMP_GE;
+  if (same(word, "="))
+    return CMP_EQ;
+  return CMP_NONE;
+}
+
+static bool compare_met(float now, compare_t op, float want)
+{
+  switch (op) {
+  case CMP_LT: return now < want;
+  case CMP_LE: return now <= want;
+  case CMP_GT: return now > want;
+  case CMP_GE: return now >= want;
+  case CMP_EQ: return now == want;
+  default: return false;
+  }
+}
+
+/* one of Link's readings for a number condition: false where the game doesn't give it (as status shows it: -1, or
+ * the velocity unknown) */
+static bool link_field_now(link_field_t field, float *out)
+{
+  if (field == LF_X || field == LF_Y || field == LF_Z) {
+    vec3f_t pos;
+    if (!link_drawn_pos(&pos))
+      return false;
+    *out = field == LF_X ? pos.x : field == LF_Y ? pos.y : pos.z;
+    return true;
+  }
+  link_state_t s;
+  link_state(&s);
+  switch (field) {
+  case LF_FACING: *out = s.facing; return true; /* degrees, 0 = +z (0 too where the facing isn't known) */
+  case LF_VY:
+    if (!s.moving)
+      return false;
+    *out = s.vy;
+    return true;
+  case LF_HS:
+    if (!s.moving)
+      return false;
+    *out = hypotf(s.vx, s.vz);
+    return true;
+  case LF_ACT:
+    if (s.action < 0)
+      return false;
+    *out = (float)s.action;
+    return true;
+  case LF_GROUND:
+    if (s.ground < 0)
+      return false;
+    *out = (float)s.ground;
+    return true;
+  default: return false;
+  }
+}
+
 static bool cond_met(cond_t *c)
 {
   dialog_t d;
@@ -1496,6 +1617,10 @@ static bool cond_met(cond_t *c)
     item_value(item, now, sizeof(now));
     return value_is(now, c->want);
   }
+  case U_LINK: {
+    float now;
+    return link_field_now(c->field, &now) && compare_met(now, c->op, c->value);
+  }
   default: return true;
   }
 }
@@ -1513,6 +1638,16 @@ static bool parse_cond(char *args, cond_t *c, int32_t *max)
           : same(what, "actor") ? U_ACTOR : same(what, "value") ? U_VALUE : same(what, "wheel") ? U_WHEEL : U_NONE;
   c->metres = 10;
   link_drawn_pos(&c->from);
+  c->field = link_field_of(what);
+  if (c->field != LF_NONE) { /* <field> <op> <number>: Link's own number, as status shows it (100.5, -20) */
+    char *op = take_word(&args);
+    double want;
+    c->kind = U_LINK;
+    c->op = compare_of(op);
+    if (c->op == CMP_NONE || !parse_decimal(take_word(&args), &want))
+      return false;
+    c->value = (float)want;
+  }
   if (c->kind == U_VALUE) { /* value <menu path> = <value> */
     char *eq = args;
     while (*eq && *eq != '=')
@@ -1561,8 +1696,9 @@ static bool parse_cond(char *args, cond_t *c, int32_t *max)
 static const char cond_usage[] = "control, dialog, nodialog, choice, event, noevent, paused, unpaused, wheel (the item "
                                  "wheel open, taking the stick), moved [metres] "
                                  "(somewhere else, with control), still (control and at rest for 8 frames), zr <item "
-                                 "number>, value <menu path> = <value>, map <name> (loaded) or actor <name> [within "
-                                 "<metres>], then max <%s>";
+                                 "number>, value <menu path> = <value>, map <name> (loaded), actor <name> [within "
+                                 "<metres>], or x, y, z, facing, vy, hs, act, ground with < <= > >= = and a number "
+                                 "(the readings status shows), then max <%s>";
 
 /* "wait until <condition> [max <frames>]" */
 static void run_wait_until(char *args)
@@ -1571,7 +1707,7 @@ static void run_wait_until(char *args)
   until.waited = 0;
   if (!parse_cond(args, &until.c, &max)) {
     until.c.kind = U_NONE;
-    char usage[400];
+    char usage[512];
     snprintf(usage, sizeof(usage), cond_usage, "frames (1800 unless said)");
     result(false, "wait until: %s", usage);
     return;
@@ -1719,19 +1855,24 @@ static void run_line(char *line, bool held)
     }
   } else if (same(verb, "id")) {
     snprintf(script_id, sizeof(script_id), "%s", *args ? take_word(&args) : "-");
-  } else if (same(verb, "repeat") && starts_word(args, "until")) { /* repeat until <condition> [max <rounds>] */
+  } else if (same(verb, "while") || (same(verb, "repeat") && starts_word(args, "until"))) {
+    /* while <condition> [max <rounds>] ... end: the lines between while the condition holds, or
+     * repeat until <condition> [max <rounds>] ... end: until it does */
+    bool while_loop = same(verb, "while");
     char *rest = args;
     int32_t max = REPEAT_UNTIL_DEFAULT;
     cond_t c;
-    take_word(&rest);
+    if (!while_loop)
+      take_word(&rest); /* the word "until" */
     if (repeat_depth >= REPEAT_DEPTH)
-      result(false, "repeat: more than %d inside one another", REPEAT_DEPTH);
+      result(false, "%s: more than %d inside one another", verb, REPEAT_DEPTH);
     else if (!parse_cond(rest, &c, &max)) {
-      char usage[400];
+      char usage[512];
       snprintf(usage, sizeof(usage), cond_usage, "rounds (100 unless said)");
-      result(false, "repeat until: %s", usage);
+      result(false, "%s: %s", while_loop ? "while" : "repeat until", usage);
     } else {
       repeat_until[repeat_depth].on = true;
+      repeat_until[repeat_depth].while_loop = while_loop;
       repeat_until[repeat_depth].c = c;
       repeat_until[repeat_depth].rounds = 0;
       repeats[repeat_depth].cursor = cursor;
@@ -1751,17 +1892,24 @@ static void run_line(char *line, bool held)
     }
   } else if (same(verb, "end")) {
     int top = repeat_depth - 1;
-    if (!repeat_depth)
+    if (!repeat_depth) {
       result(false, "end: no repeat to end");
-    else if (repeat_until[top].on && (++repeat_until[top].rounds, cond_met(&repeat_until[top].c))) {
-      result(true, "until met after %d rounds", repeat_until[top].rounds);
-      repeat_depth--;
-    } else if (repeat_until[top].on && repeat_until[top].rounds >= repeats[top].left) {
-      result(false, "until: not met after %d rounds", repeat_until[top].rounds);
-      repeat_depth--;
     } else if (repeat_until[top].on) {
-      cursor = repeats[top].cursor;
-      line_no = repeats[top].line_no;
+      /* until: the loop goes on until the condition holds; while: until it stops */
+      bool while_loop = repeat_until[top].while_loop;
+      bool holds = cond_met(&repeat_until[top].c);
+      bool done = while_loop ? !holds : holds;
+      int rounds = ++repeat_until[top].rounds;
+      if (done) {
+        result(true, "%s after %d rounds", while_loop ? "while: it stopped" : "until met", rounds);
+        repeat_depth--;
+      } else if (rounds >= repeats[top].left) {
+        result(false, "%s after %d rounds", while_loop ? "while: still holding" : "until: not met", rounds);
+        repeat_depth--;
+      } else {
+        cursor = repeats[top].cursor;
+        line_no = repeats[top].line_no;
+      }
     } else if (--repeats[repeat_depth - 1].left > 0) {
       cursor = repeats[repeat_depth - 1].cursor;
       line_no = repeats[repeat_depth - 1].line_no;

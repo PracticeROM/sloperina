@@ -22,6 +22,8 @@ typedef enum {
 extern const char *const watch_labels[W_COUNT];
 extern bool watches_shown;
 extern bool watches_header; /* a small "watches" header over them in the box */
+extern bool high_precision_watch; /* settings > high precision watch: their numbers to 9 significant digits (the
+                                   * game's own f32) rather than 2 decimals, 1 for an angle */
 /* The watches on screen, in order (gz's watch list): the predefined ones, each at most once, and
  * memory watches (gz's: an address and a type), at most one per address. Memory watches aren't
  * saved: addresses change every time the game starts. */

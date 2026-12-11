@@ -59,6 +59,7 @@ int save_backup_kinds = SAVE_BACKUP_BOTH;
 bool voidmap_shown, voidmap_ground, voidmap_deadly = true, voidmap_ring = true, voidmap_shift = true, voidmap_areas = true, voidmap_bounds = true, voidmap_xray;
 bool hsstore_shown;
 bool remote_enabled;
+bool high_precision_status;   /* settings puts both back; watches.c reads high_precision_watch */
 bool placer_take_link, tools_show_watches, tools_show_input; /* settings.c: the explorer's and the tools' settings */
 bool freecam_show_watches, markers_beam, markers_shown; /* settings.c: watches in the free camera, the markers */
 bool tod_get(uint32_t *seconds) { (void)seconds; return false; } /* no game clock here */
@@ -146,7 +147,8 @@ static void expect(const char *s, int nreads)
   assert(reads == nreads);
 }
 
-bool link_drawn_pos(vec3f_t *p) { *p = (vec3f_t){ 1, 2, 3 }; return true; }
+static vec3f_t link_pos = { 1, 2, 3 }; /* where the stand-in puts Link (the watches read it) */
+bool link_drawn_pos(vec3f_t *p) { *p = link_pos; return true; }
 uintptr_t camera(void) { return 0; }
 uint32_t frame_counter(void) { return 0; }
 uint64_t sys_tick(void) { return 1; }
@@ -302,7 +304,28 @@ static void test_settings(void)
   sd_available = false;
   settings_load();
   assert(watch_has(W_JS_HEIGHT));
+  sd_available = true;
   puts("PASS: old/current settings, IDs, order, labels, visibility, restart, memory watches, no SD");
+}
+
+/* settings > high precision watch: the watches' numbers as the game holds them (9 significant digits, an f32 read
+ * back as the number asked for) rather than 2 decimals and 1 for an angle */
+static void test_watch_precision(void)
+{
+  char text[48];
+  link_pos.x = -11.489103f;
+  snprintf(settings, sizeof(settings), "high_precision_watch=1\nwatch_list=0:0:0,1:0:0\n");
+  settings_load();
+  assert(high_precision_watch);
+  watch_text(W_X, text, sizeof(text));
+  assert(!strcmp(text, "-11.4891033"));                 /* the f32 of -11.489103, digit for digit */
+  snprintf(settings, sizeof(settings), "high_precision_watch=0\nwatch_list=0:0:0,1:0:0\n");
+  settings_load();
+  assert(!high_precision_watch);
+  watch_text(W_X, text, sizeof(text));
+  assert(!strcmp(text, "-11.49"));
+  link_pos = (vec3f_t){ 1, 2, 3 };
+  puts("PASS: high precision watch (9 digits, or 2 and 1) and its setting");
 }
 
 static void render_panel(const gfx_panel_t *p, const char *image)
@@ -480,6 +503,7 @@ int main(int argc, char **argv)
   assert(watch_entry_has_address(&watch_list[6])); /* the wrench (debug > memory), added with save/load position */
   test_values();
   test_settings();
+  test_watch_precision();
   test_hud(argc > 1 ? argv[1] : NULL);
   test_menu_filler(argc > 2 ? argv[2] : NULL);
   test_reset_lock();

@@ -762,7 +762,8 @@ second. It starts fresh each time the game starts. Send it along when you report
 ### 2.9 Settings
 
 The settings menu lists its menus: **menu settings**, **input display**, **levitate**, **frame advance** and **rebind
-commands**, and has the **remote control** switch ([2.9.5](#295-remote-control)).
+commands**, and has the **remote control**, **high precision status** and **high precision watch** switches
+([2.9.5](#295-remote-control)).
 
 **menu settings**: **language** ([6](#6-languages)), **size** (auto, small 2x, medium 2.5x, large 3x: the menu, watches
 and log), **background opacity** (0 to 100%, 100% at first; below 100% the game shows through, slightly behind) and
@@ -877,6 +878,16 @@ rs-down rs-left rs-right SL SR`.
 **remote control** (off at first) lets a script or a tool on the PC use sloperinaGZ without the controller: it runs the
 lines of a text file as if each were pressed or chosen in the menu. Nothing happens while it's off.
 
+**high precision status** (off at first) is what `status` and `trace` print Link's numbers with: on, as the game
+holds them (an f32, 9 significant digits), so a place or a speed reads back as the number it was given and a tool can
+compare them exactly; off, rounded to 3 decimals (1 for the facing), as they always were — a script written against
+that text keeps working. It's `high_precision_status` in the settings file.
+
+**high precision watch** (off at first) is the same for the watches: on, their numbers as the game holds them (9
+significant digits, a wider box: the numbers take more room); off, 2 decimals, 1 for an angle. It's
+`high_precision_watch`. The two are separate on purpose: a watch should stay readable at a glance, and `status` is for
+tools.
+
 With it on, sloperinaGZ looks ten times a second for `sloperinaGZ/remote/cmd.txt` on the SD card (on an emulator, its
 virtual SD card: a folder on the PC). It reads the file, deletes it (so the next can be written) and runs its lines in
 order on the game's thread. What each line did is added to `sloperinaGZ/remote/out.txt` and to the log.
@@ -896,13 +907,14 @@ order on the game's thread. What each line did is added to `sloperinaGZ/remote/o
 | `repeat <n>` ... `end` | Runs the lines between that many times (up to four inside one another): with `wait` and `input`, a sequence of any length. |
 | `wait until <condition> [max <frames>]` | The next line runs once the condition holds (see below); an error after `max` frames (1,800 unless said), Held frames don't count: held by frame advance's buttons it waits on, and goes on when the game runs; held by the script's own `pause` or `step` (nothing else would let it go) it ends with an error (`talk`, `choose` and `place` too). |
 | `repeat until <condition> [max <rounds>]` ... `end` | Runs the lines between until the condition holds at the `end` (so at least once); an error after `max` rounds (100 unless said). |
+| `while <condition> [max <rounds>]` ... `end` | Runs the lines between while the condition holds at the `end` (so at least once, as `repeat until`); an error after `max` rounds (100 unless said). The same block as `repeat until`, the other way up: `while dialog` / `input A for 1` / `wait 6` / `end` presses A through a message window. |
 | `onerr stop` / `onerr go` | `stop`: the script ends at the first line that fails (with what that line was waiting for), and `out.txt` says `end (onerr stop)`. `go` (each script's start): it carries on. |
 | `pause` | Holds the game as frame advance does (frame advance needn't be on). |
 | `step [frames]` | Lets that many frames through (one unless said), then holds the game again. Pauses first if the game was running. |
 | `run` | Lets the game run again. |
 | `input <buttons> [ls <x> <y>] [rs <x> <y>] [for <frames>]` | Buttons and sticks for the game, on top of the controller's: names with `+` between (`A+ZL`, at most four), a number (`0x41`) or `-` for none; a stick is -32767 to 32767 each way. For one frame unless said; `for 0` lasts until the next `input`; `input off` ends it. The menu's shortcuts don't see these buttons: use `fire` for those. |
-| `status` | The menu screen that's up (`screen`: `None` in play, `Loading`, `ItemMenu`, `GameOver`...), the item wheel (`wheel`: `closed`, `opening`, `open`), the message window (`dialog`: `closed`, `typing`, `waiting` for A, `turning` the page, `choices` appearing, `choice:<n>` with the cursor on option n) and its message (`msg`, e.g. `Npc_Hylia_Soldier_008_Child:Talk_03`), the event that's running (`event`, its current flow), the game's frame counter, the map, where Link is and which way he faces (`facing`, degrees), how he moves (`vy`, `hs`: his speed up and across), what he holds and has on ZR (`hand`, `zr`), whether ZL has a target (`lock`: 2 yes, 3 no), whether he's on the ground, his main and weapon action ids (`act`, `wpn`), whether the menu and the game's pause screen are open, whether the game is held, and the warp's state. `vy` and `hs` are the velocity as the game last set it, so they can keep a value while Link stands still (after a landing, for one). |
-| `trace <frames>` / `trace off` | A line for each of the next frames, without holding the script up: `<line> t y= vy= hs= x= z= hand= zr= paused= lock= ground= act= wpn=`. |
+| `status` | The menu screen that's up (`screen`: `None` in play, `Loading`, `ItemMenu`, `GameOver`...), the item wheel (`wheel`: `closed`, `opening`, `open`), the message window (`dialog`: `closed`, `typing`, `waiting` for A, `turning` the page, `choices` appearing, `choice:<n>` with the cursor on option n) and its message (`msg`, e.g. `Npc_Hylia_Soldier_008_Child:Talk_03`), the event that's running (`event`, its current flow), the game's frame counter, the map, where Link is and which way he faces (`facing`, degrees), how he moves (`vy`, `hs`: his speed up and across), what he holds and has on ZR (`hand`, `zr`), whether ZL has a target (`lock`: 2 yes, 3 no), whether he's on the ground, his main and weapon action ids (`act`, `wpn`), whether the menu and the game's pause screen are open, whether the game is held, and the warp's state. `vy` and `hs` are the velocity as the game last set it, so they can keep a value while Link stands still (after a landing, for one). With **high precision status** on ([2.9.5](#295-remote-control)), `x`, `y`, `z`, `facing`, `vy` and `hs` are the number the game holds, in full (an f32, 9 significant digits: a place or a speed reads back as the one asked for), so a script can compare them exactly; with it off they are 3 decimals (1 for `facing`), as they always were. The watches have their own setting. |
+| `trace <frames>` / `trace off` | A line for each of the next frames, without holding the script up: `<line> t y= vy= hs= x= z= hand= zr= paused= lock= ground= act= wpn=`, the numbers as full as `status`'s (**high precision status** decides). |
 | `actors [metres]` | The running actors within that distance of Link (6 unless said), nearest first, by the game's names, with where each is (`x y z`) and its address (for `drown` and `peek`; spawned actors that `actor` doesn't list are here too). |
 | `spawn <actor> [metres]` | The game makes that actor that far in front of Link (2 m unless said), facing him, as **debug > actors > quick spawn** does; the line ends once it's running in the scene (`ok spawn <actor>: made after <n> frames`), or with `err` if the game refused it or it didn't appear within 600 frames. Only the names the game has (those in quick spawn's **all** lists, and the animals), in any case (`Enemy_Wolfos`). |
 | `place <x> <y> <z> [facing]` | Puts Link on that spot of this map as **load position** does, and goes on once he's there and load position has let go of him (it loads the position again while it only found him; an error after 120 frames). With a facing (degrees, 0 = +z) he is turned to it; without, he faces as he did. |
@@ -922,14 +934,21 @@ order on the game's thread. What each line did is added to `sloperinaGZ/remote/o
 | `findref <hex>` | For finding what the game keeps: where Link's components (two pointers deep) hold that value, or for an actor's address also its components, attention sender and id. |
 | `id <word>` | The word that starts this script's lines in `out.txt` (otherwise `-`), to tell them from another's. |
 
-**Conditions** for `wait until` and `repeat until`: `control` (the game in play, no event, no message window, not
-paused), `still` (control, and Link at rest for 8 frames: after a warp he slides in, and the item wheel won't open
-until he has stopped), `moved [metres]` (control, and Link more than that far, 1 m unless said, from where the wait
-began: a warp or a teleport has landed), `map <name>` (that map, loaded and in play), `dialog`, `nodialog`, `choice`,
-`event`, `noevent`, `paused`, `unpaused`, `wheel` (the item wheel open and taking the stick), `zr <item number>`
-(`status` shows the number), `actor <name> [within <metres>]` (10 m unless said) and `value <menu path> = <value>`
-(the item's value as `get` shows it: the whole of it, its number, or the name in its brackets, `bug` for
+**Conditions** for `wait until`, `repeat until` and `while`: `control` (the game in play, no event, no message
+window, not paused), `still` (control, and Link at rest for 8 frames: after a warp he slides in, and the item wheel
+won't open until he has stopped), `moved [metres]` (control, and Link more than that far, 1 m unless said, from where
+the wait began: a warp or a teleport has landed), `map <name>` (that map, loaded and in play), `dialog`, `nodialog`,
+`choice`, `event`, `noevent`, `paused`, `unpaused`, `wheel` (the item wheel open and taking the stick), `zr <item
+number>` (`status` shows the number), `actor <name> [within <metres>]` (10 m unless said) and `value <menu path> =
+<value>` (the item's value as `get` shows it: the whole of it, its number, or the name in its brackets, `bug` for
 `10 (bug)`).
+
+One of Link's own numbers, compared with `<`, `<=`, `>`, `>=` or `=`: `x`, `y`, `z`, `facing` (degrees, 0 = +z),
+`vy`, `hs`, `act` and `ground`, the readings `status` shows (`wait until ground = 1` is the frame he lands on, and
+`wait until act = 33` the one he starts to fall). Numbers are as in the rest of a script (`99.5`, `-20`), and a
+reading the game doesn't give (`-` in `status`, e.g. a build whose offsets aren't known) is never met. `=` is exact,
+for the action ids and the ground (0 or 1) rather than for a place: for a number the game works out (a facing, a
+speed) use `<` or `>`.
 
 A **menu path** is the names from the top menu down with `/` between them (or, starting `~/`, from the menu on the screen: a guard's menu opened from the actor browser, `~/vision`), in any case: `cheats/infinite magic`,
 `scene/end cutscene`, `settings/frame advance/enabled`. `name#2` is the second item of that name in its menu and `@7`
@@ -1000,7 +1019,7 @@ game's pause screen closed):
 Settings are saved on the SD card in `sloperinaGZ/settings.ini` (on an emulator, its virtual SD card) a couple of
 seconds after you close the menu. It's plain `key=value` text: cheats, watches (which, in what order, their types,
 names and whether shown), the watches box, menu size, background, hiding in game menus, language, input display,
-levitate, frame advance, save position, flag logging, void out, remote control and the commands' binds. Delete it to go back to the defaults. Your game saves are never touched. The markers of **debug > mark coordinates** are in their own file, `sloperinaGZ/markers.txt`.
+levitate, frame advance, save position, flag logging, void out, remote control, high precision status, high precision watch and the commands' binds. Delete it to go back to the defaults. Your game saves are never touched. The markers of **debug > mark coordinates** are in their own file, `sloperinaGZ/markers.txt`.
 
 The game's pictures sloperinaGZ uses (the controllers in the input display, the menus' parts, the item icons)
 are kept in `sloperinaGZ/cache/` once they're made from your copy of the game, so later starts don't have to make
