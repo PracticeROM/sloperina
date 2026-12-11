@@ -9,7 +9,6 @@
 #include "core/alloc.hpp"
 #include "core/binary.hpp"
 #include "core/math.hpp"
-#include "core/state_machine.hpp"
 #include "core/string.hpp"
 #include "core/types.hpp"
 #include "game/link.hpp"

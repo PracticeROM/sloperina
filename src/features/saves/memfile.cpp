@@ -16,7 +16,6 @@
 #include "app/lang.hpp"
 #include "app/remote_args.hpp"
 #include "app/runtime.hpp"
-#include "app/settings.hpp"
 #include "core/math.hpp"
 #include "core/string.hpp"
 #include "features/link/age.hpp"

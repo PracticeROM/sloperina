@@ -601,7 +601,7 @@ bool fa_tools_frame(BindManager& bm, platform::NpadInput& inp, bool menu_open) n
 // lines are read, also while the game is held and with remote control off.
 void write_captures() noexcept { features::frametrace_feature().on_frame(false); }
 
-void publish_ui_frame(MenuSystem& ms, const BindManager& bm) noexcept;
+void publish_ui_frame(MenuSystem& ms) noexcept;
 
 // Holds the game's thread here while paused, running the menu and the panels, until a frame is let
 // through or the game is set running again.
@@ -690,7 +690,7 @@ void fa_hold_game(platform::NpadInput& inp, BindManager& bm, MenuSystem& ms) noe
     }
     fa_buffer_input(inp, bm, menu_has_input(ms));
     features::watches_feature().on_frame(menu_has_input(ms));
-    publish_ui_frame(ms, bm);
+    publish_ui_frame(ms);
     if (render::nvn_present_held())
       shown = true;
     settings_frame(fs, menu_has_input(ms));
@@ -774,7 +774,7 @@ bool hud_hidden() noexcept {
   return gd->game_menu_screen() ? core_settings().hide_in_game_menus : core_settings().hide_over_item_wheel;
 }
 
-void publish_ui_frame(MenuSystem& ms, const BindManager& bm) noexcept {
+void publish_ui_frame(MenuSystem& ms) noexcept {
   const auto& cs = core_settings();
   const bool open = menu_has_input(ms);
   auto& ui_buf = render::cpu_ui_channel().write_buf();
@@ -810,7 +810,6 @@ void publish_ui_frame(MenuSystem& ms, const BindManager& bm) noexcept {
   } else {
     render::tick_notices(ui_buf.log_notices);
   }
-  (void)bm;
 
   // The game's HUD hidden (its menus, the item wheel): the watches, the input display and the
   // notices too, but not with the menu open (they can be moved then); built all the same, so the
@@ -979,7 +978,7 @@ void on_frame() noexcept {
   arb.hide_from_game = 0;
   run_frame_steps(ms, arb);
 
-  publish_ui_frame(ms, bm);
+  publish_ui_frame(ms);
   publish_overlay3d();
 
   // Last: the frame's work is done before the game is held.
