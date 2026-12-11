@@ -476,7 +476,7 @@ bool restore_bb_blob(uptr bb, std::span<const u8> src) noexcept {
   return wrote;
 }
 
-bool capture_actors_and_cuccos(MemfileSlot& slot, MemfilePool& pool) noexcept {
+bool capture_actors(MemfileSlot& slot, MemfilePool& pool) noexcept {
   const auto env = game::active_env();
   if (!env.valid())
     return true;
@@ -577,7 +577,7 @@ bool capture_actors_and_cuccos(MemfileSlot& slot, MemfilePool& pool) noexcept {
   return true;
 }
 
-void restore_actors_pass(const MemfileSlot& slot, bool first, bool last) noexcept {
+void restore_actors_pass(const MemfileSlot& slot, usize, bool first, bool last) noexcept {
   if (!slot.have_actors)
     return;
   const auto env = game::active_env();
@@ -738,21 +738,14 @@ bool capture_held_actor(MemfileSlot& slot, MemfilePool& pool) noexcept {
   return true;
 }
 
+namespace {
 void cancel_held_restore() noexcept {
   if (g_held_state.spawn_handle)
     game::actor_spawn_cancel(g_held_state.spawn_handle);
   g_held_state = HeldRestoreState{};
 }
 
-void begin_held_restore(const MemfileSlot& slot) noexcept {
-  cancel_held_restore();
-  if (!slot.held.valid)
-    return;
-  g_held_state.phase = HeldRestoreState::Phase::Finding;
-  g_held_state.frames = 0;
-}
-
-bool step_held_restore(const MemfileSlot& slot) noexcept {
+bool step_held_restore_old(const MemfileSlot& slot) noexcept {
   if (!slot.held.valid || g_held_state.phase == HeldRestoreState::Phase::Idle)
     return false;
   const auto env = game::active_env();
@@ -854,5 +847,24 @@ bool step_held_restore(const MemfileSlot& slot) noexcept {
   }
   return false;
 }
+
+}  // namespace
+
+bool held_restore_possible(const MemfileSlot& slot) noexcept { return slot.held.valid; }
+
+void begin_held_restore() noexcept {
+  cancel_held_restore();
+  g_held_state.phase = HeldRestoreState::Phase::Finding;
+  g_held_state.frames = 0;
+}
+
+bool step_held_restore(const MemfileSlot& slot, usize, i32) noexcept {
+  return !step_held_restore_old(slot);
+}
+
+void drop_link_held_actor() noexcept {}
+void delete_spawned_held_actors() noexcept {}
+void clear_post_load_jobs() noexcept {}
+void step_post_load_jobs() noexcept {}
 
 }  // namespace gz::features

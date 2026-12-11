@@ -382,15 +382,36 @@ u32 szm_crc32(std::span<const u8> data) noexcept;
                                   std::string_view expected_game_version,
                                   MemfilePool& pool) noexcept;
 
+// The actor an actor handle points at (generation-checked), or 0.
+uptr memfile_handle_actor(platform::IMemory& mem, uptr handle) noexcept;
+
 // Actor, Blackboard, Cucco & Held-Actor engine (implemented in memfile_actors.cpp).
 bool capture_bb_blob(uptr bb, std::span<u8> dst, u32& len_out) noexcept;
 bool restore_bb_blob(uptr bb, std::span<const u8> src) noexcept;
-bool capture_actors_and_cuccos(MemfileSlot& slot, MemfilePool& pool) noexcept;
-void restore_actors_pass(const MemfileSlot& slot, bool first, bool last) noexcept;
+// Scene actors and their Cuccos into `slot`; false only when out of memory.
+bool capture_actors(MemfileSlot& slot, MemfilePool& pool) noexcept;
+// What Link holds into `slot.held`; false only when out of memory.
 bool capture_held_actor(MemfileSlot& slot, MemfilePool& pool) noexcept;
-void begin_held_restore(const MemfileSlot& slot) noexcept;
-bool step_held_restore(const MemfileSlot& slot) noexcept;
-void cancel_held_restore() noexcept;
+// One of the post-load actor frames: `first` on the first, `last` on the last.
+void restore_actors_pass(const MemfileSlot& slot, usize slot_idx, bool first, bool last) noexcept;
+// Whether the held actor can be put back (it was saved and the game's functions are known).
+bool held_restore_possible(const MemfileSlot& slot) noexcept;
+// Starts the held-actor phase afresh (cancels a pending spawn).
+void begin_held_restore() noexcept;
+// One frame of the held-actor phase (`phase_frames` counts from 1); true when it is over. It
+// calls memfile_restore_link_extra() itself where the load needs it.
+bool step_held_restore(const MemfileSlot& slot, usize slot_idx, i32 phase_frames) noexcept;
+// Drops what Link holds; deletes the held actors earlier loads spawned.
+void drop_link_held_actor() noexcept;
+void delete_spawned_held_actors() noexcept;
+// The jobs that follow a load (Cucco drowns, watches, held blackboard re-applies).
+void clear_post_load_jobs() noexcept;
+void step_post_load_jobs() noexcept;
+
+// Link's placement on load, shared with the held-actor phase (memfile.cpp).
+bool memfile_link_at(const MemfileSlot& st, i32 frames) noexcept;
+bool memfile_move_link(const MemfileSlot& st) noexcept;
+void memfile_restore_link_extra(const MemfileSlot& st) noexcept;
 
 // Camera capture, restore & guard helpers (implemented in memfile_camera.cpp).
 void capture_camera_state(const game::GameEnv& env, MemfileSlot& st) noexcept;

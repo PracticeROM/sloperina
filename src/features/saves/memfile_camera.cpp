@@ -43,6 +43,20 @@ uptr resolve_camera_state(const game::GameEnv& env) noexcept {
 
 }  // namespace
 
+uptr memfile_handle_actor(platform::IMemory& mem, uptr handle) noexcept {
+  if (!mem.is_mapped(handle, 0x14u, platform::MemPerm::Read))
+    return 0;
+  const i32 gen = mem.read<i32>(handle + 0x10u).value_or(-1);
+  if (gen == -1)
+    return 0;
+  const uptr entry = aptr(mem, handle + 8u);
+  if (!entry || !mem.is_mapped(entry, 0x4Cu, platform::MemPerm::Read) ||
+      mem.read<u32>(entry + 0x48u).value_or(0) != static_cast<u32>(gen)) {
+    return 0;
+  }
+  return mem.read_ptr(entry + 0x40u).value_or(0);
+}
+
 void capture_camera_state(const game::GameEnv& env, MemfileSlot& st) noexcept {
   st.have_camera = false;
   st.have_component = false;

@@ -508,6 +508,17 @@ std::string_view active_game_version() noexcept {
 
 }  // namespace
 
+bool memfile_link_at(const MemfileSlot&, i32) noexcept { return true; }
+bool memfile_move_link(const MemfileSlot& st) noexcept {
+  place_link_from_slot(st);
+  return true;
+}
+void memfile_restore_link_extra(const MemfileSlot& st) noexcept {
+  const auto env = game::active_env();
+  if (env.valid())
+    restore_link_extra(env, st);
+}
+
 constinit MemfileFeature g_memfile{};
 MemfileStore& MemfileFeature::store() noexcept { return g_memfile_store; }
 
@@ -603,7 +614,7 @@ bool MemfileFeature::save_slot(usize idx) noexcept {
   capture_link_extra(env, s);
   capture_camera_state(env, s);
   if (actors_) {
-    (void)capture_actors_and_cuccos(s, g_memfile_pool);
+    (void)capture_actors(s, g_memfile_pool);
     (void)capture_held_actor(s, g_memfile_pool);
   }
 
@@ -708,7 +719,7 @@ bool MemfileFeature::load_slot(usize idx) noexcept {
     return false;
   }
   state_ = Idle{};
-  cancel_held_restore();
+  begin_held_restore();
 
   const auto& s = store().slots[idx];
   auto gd = game::active_gamedata();
@@ -755,7 +766,7 @@ void MemfileFeature::begin_post_load(usize idx, bool fast) noexcept {
     ra.pass = 0;
     state_ = ra;
   } else if (actors_ && s.held.valid) {
-    begin_held_restore(s);
+    begin_held_restore();
     state_ = RestoreHeld{idx, fast};
   } else {
     enter_camera_or_done(idx, fast);
@@ -886,7 +897,7 @@ void MemfileFeature::frame(WaitLoading& wl) noexcept {
 void MemfileFeature::frame(RestoreActors& ra) noexcept {
   const bool first = (ra.pass == 0);
   const bool last = (ra.pass + 1 >= kActorRestorePasses);
-  restore_actors_pass(store().slots[ra.slot_idx], first, last);
+  restore_actors_pass(store().slots[ra.slot_idx], ra.slot_idx, first, last);
   place_link_from_slot(store().slots[ra.slot_idx]);
   ++ra.pass;
   if (!last)
@@ -894,7 +905,7 @@ void MemfileFeature::frame(RestoreActors& ra) noexcept {
   const usize idx = ra.slot_idx;
   const bool fast = ra.fast_reload;
   if (store().slots[idx].held.valid) {
-    begin_held_restore(store().slots[idx]);
+    begin_held_restore();
     state_ = RestoreHeld{idx, fast};
   } else {
     enter_camera_or_done(idx, fast);
@@ -958,7 +969,7 @@ void MemfileFeature::on_frame(bool menu_open) noexcept {
                  [&](WaitLoading& s) noexcept { frame(s); },
                  [&](RestoreActors& s) noexcept { frame(s); },
                  [&](RestoreHeld& rh) noexcept {
-                   if (!step_held_restore(store().slots[rh.slot_idx]))
+                   if (step_held_restore(store().slots[rh.slot_idx], rh.slot_idx, 0))
                      enter_camera_or_done(rh.slot_idx, rh.fast_reload);
                  },
                  [&](RestoreCamera& s) noexcept { frame(s, env); },

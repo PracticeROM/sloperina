@@ -38,6 +38,10 @@ bool cct_set_position(const CctHandles& cct, Vec3 pos) noexcept;
 bool cct_set_velocity(const CctHandles& cct, Vec3 vel) noexcept;
 bool cct_force_no_hit(const CctHandles& cct, bool enable) noexcept;
 
+// Moves Link's controller to `position` (each axis within +-100000) and, when `rotation` (a 3x3
+// row-major matrix) is given, turns it; then stops his vertical velocity.
+bool cct_teleport(Vec3 position, const f32* rotation) noexcept;
+
 // Temporary collision bypass for Link (re-resolves controller every call; fails closed).
 bool cct_noclip_begin() noexcept;
 bool cct_noclip_move(Vec3 position) noexcept;
