@@ -271,8 +271,7 @@ void wrap_copy_tex_to_tex(NvnCommandBuffer* cmd, const NvnTexture* src, const vo
     g_line_copied.store(now, std::memory_order_relaxed);
     g_line_any.store(true, std::memory_order_release);
   }
-  if (!g_keep_last.load(std::memory_order_relaxed))
-    copy_points(cmd, src, src_view, w, h);
+  copy_points(cmd, src, src_view, w, h);  // (kept-last is the lines' only, as gz's)
 }
 
 i32 known_slot(uptr id, u64 now, bool make) noexcept {
@@ -459,8 +458,7 @@ void scene_depth_ask_bars(std::span<const DepthBarProbe> probes) noexcept {
 f32 scene_depth_bar_alpha(uptr id, u64 now_ticks) noexcept {
   if (!g_ready.load(std::memory_order_acquire) || g_last_result == 0)
     return 1.0f;
-  const bool keep = g_keep_last.load(std::memory_order_relaxed);
-  if (!keep && ms_between(g_last_result, now_ticks) > kNoDepthMs)
+  if (ms_between(g_last_result, now_ticks) > kNoDepthMs)  // no depth to go by
     return 1.0f;
   const i32 k = known_slot(id, now_ticks, true);
   if (k < 0)

@@ -180,7 +180,69 @@ struct ProjectedBar {
   f32 sx = 0.0f;
   f32 sy = 0.0f;
   f32 dist = 0.0f;
+  usize probes = 0;  // its probes' place in project_bars
 };
+
+// Each enemy's lost part as it drains, by its actor, at present time (a held or paused picture's too):
+// it stays kDrainWaitMs after a hit, then drains over kDrainMs, easing out; a second hit drains on
+// from where the first got to (gz's overlayui.c).
+constexpr f32 kDrainWaitMs = 280.0f;
+constexpr f32 kDrainMs = 420.0f;
+struct Tracked {
+  uptr id = 0;
+  i32 life = 0;
+  f32 shown = 0.0f;  // the share the lost part reaches down from
+  u64 hit = 0;
+  u64 seen = 0;
+};
+constinit std::array<Tracked, 32> g_tracked{};
+
+f32 ms_since(u64 then, u64 now) noexcept {
+  const u64 freq = platform::tick_frequency();
+  return freq ? static_cast<f32>(now - then) * 1000.0f / static_cast<f32>(freq) : 0.0f;
+}
+
+// The share above the life still shown as lost.
+f32 drained(const OverlayBar& b, f32 share, u64 now) noexcept {
+  i32 slot = -1, free_slot = -1;
+  for (usize i = 0; i < g_tracked.size() && slot < 0; ++i) {
+    if (g_tracked[i].id == b.id && g_tracked[i].seen)
+      slot = static_cast<i32>(i);
+    else if (free_slot < 0 && (!g_tracked[i].seen || ms_since(g_tracked[i].seen, now) > 2000.0f))
+      free_slot = static_cast<i32>(i);
+  }
+  if (slot < 0) {
+    if (free_slot < 0)
+      return share;
+    slot = free_slot;
+    g_tracked[static_cast<usize>(slot)] = Tracked{b.id, b.hp, share, 0, 0};
+  }
+  Tracked& t = g_tracked[static_cast<usize>(slot)];
+  if (b.hp < t.life) {  // a hit: the lost part from where the bar showed it
+    f32 from = t.shown;
+    if (t.hit) {  // still draining from an earlier hit: from where that has got to
+      f32 k = (ms_since(t.hit, now) - kDrainWaitMs) / kDrainMs;
+      k = k < 0.0f ? 0.0f : k > 1.0f ? 1.0f : k;
+      const f32 prev = b.max_hp > 0 ? static_cast<f32>(t.life) / static_cast<f32>(b.max_hp) : 0.0f;
+      from = from + (prev - from) * (1.0f - (1.0f - k) * (1.0f - k));
+    }
+    t.shown = from;
+    t.hit = now;
+  } else if (b.hp > t.life) {  // healed: nothing lost
+    t.hit = 0;
+  }
+  t.life = b.hp;
+  t.seen = now;
+  if (!t.hit)
+    return t.shown = share;
+  f32 k = (ms_since(t.hit, now) - kDrainWaitMs) / kDrainMs;
+  if (k >= 1.0f) {
+    t.hit = 0;
+    return t.shown = share;
+  }
+  k = k < 0.0f ? 0.0f : k;
+  return t.shown + (share - t.shown) * (1.0f - (1.0f - k) * (1.0f - k));
+}
 
 // Projects the bars on screen into `out`, nearest last, and asks scene depth for 4 probes along
 // each enemy's body (25%, 50%, 75% and 100% of its height). Returns how many are on screen.
@@ -191,6 +253,8 @@ usize project_bars(const View& v, std::span<ProjectedBar, kMaxOverlayBars> out) 
   usize n_probes = 0;
   const Vec3 cam_fwd{ov.view_proj.m[3][0], ov.view_proj.m[3][1], ov.view_proj.m[3][2]};
 
+  std::array<std::array<DepthBarProbe, 4>, kMaxOverlayBars> bar_probes{};
+  std::array<u8, kMaxOverlayBars> bar_n{};
   for (usize i = 0; i < ov.bars.size() && n < kMaxOverlayBars; ++i) {
     const auto& bar = ov.bars[i];
     const Vec4 c = ov.view_proj.mul({bar.world_pos.x, bar.world_pos.y, bar.world_pos.z, 1.0f});
@@ -201,13 +265,14 @@ usize project_bars(const View& v, std::span<ProjectedBar, kMaxOverlayBars> out) 
     const f32 sy = (0.5f - c.y * inv_w * 0.5f);
     if (sx < -0.05f || sx > 1.05f || sy < -0.05f || sy > 1.05f)
       continue;
-    out[n++] = ProjectedBar{i, sx, sy, c.w};
+    const usize at = n;
+    out[n++] = ProjectedBar{i, sx, sy, c.w, at};
 
     if (bar.xray || bar.id == 0)
       continue;
     constexpr f32 kHiddenM = 0.5f;
     constexpr f32 kHiddenShare = 0.04f;
-    for (int k = 1; k <= 4 && n_probes < 64u; ++k) {
+    for (int k = 1; k <= 4; ++k) {
       const f32 f = static_cast<f32>(k) * 0.25f;
       const Vec3 up = bar.base_pos + (bar.world_pos - bar.base_pos) * f;
       const Vec4 pc = ov.view_proj.mul({up.x, up.y, up.z, 1.0f});
@@ -221,10 +286,9 @@ usize project_bars(const View& v, std::span<ProjectedBar, kMaxOverlayBars> out) 
       const Vec3 shifted = up - cam_fwd * margin;
       const Vec4 sc = ov.view_proj.mul({shifted.x, shifted.y, shifted.z, 1.0f});
       const f32 ref_d = sc.w > 0.01f ? std::clamp(sc.z / sc.w, 0.0f, 1.0f) : 0.0f;
-      probes[n_probes++] = DepthBarProbe{bar.id, psx, psy, ref_d, pc.w};
+      bar_probes[at][bar_n[at]++] = DepthBarProbe{bar.id, psx, psy, ref_d, pc.w};
     }
   }
-  scene_depth_ask_bars({probes, n_probes});
 
   // Back-to-front (farthest first).
   for (usize i = 1; i < n; ++i) {
@@ -236,6 +300,11 @@ usize project_bars(const View& v, std::span<ProjectedBar, kMaxOverlayBars> out) 
     }
     out[j] = key;
   }
+  // scene depth looks at the first bars asked for: the nearest first (gz's, its 16 nearest)
+  for (usize i = n; i-- > 0;)
+    for (u8 k = 0; k < bar_n[out[i].probes] && n_probes < 64u; ++k)
+      probes[n_probes++] = bar_probes[out[i].probes][k];
+  scene_depth_ask_bars({probes, n_probes});
   return n;
 }
 
@@ -352,7 +421,7 @@ i32 em_for_digits(f32 cap) noexcept {
 // the meter 196 long at 1080 lines, its track, the lost part draining in pale gold, the life in red
 // (glowing slowly below a quarter), its frame; the life over the most on a plate above it, the
 // slash lifted to the digits' middle.
-void draw_bar(const View& v, const ProjectedBar& pb, f32 occ, f32 low_glow) noexcept {
+void draw_bar(const View& v, const ProjectedBar& pb, f32 occ, f32 low_glow, u64 now) noexcept {
   const auto& bar = v.ov.bars[pb.idx];
   const f32 px = v.px_scale;
   const f32 bw = 196.0f * px;
@@ -385,7 +454,7 @@ void draw_bar(const View& v, const ProjectedBar& pb, f32 occ, f32 low_glow) noex
   const f32 inset = bh * 0.16f;
   const f32 fx = x + inset, fy = y + inset, fw = bw - 2.0f * inset, fh = bh - 2.0f * inset;
   const f32 share = std::clamp(bar.hp_frac, 0.0f, 1.0f);
-  const f32 lost = std::clamp(bar.trail_frac, 0.0f, 1.0f);
+  const f32 lost = std::clamp(drained(bar, share, now), 0.0f, 1.0f);
   if (lost > share) {  // the lost part, pale gold, draining
     const GpuColor pale[2] = {{0.86f, 0.70f, 0.42f, 0.0f}, {1.0f, 0.95f, 0.78f, 1.0f}};
     segments(fx, fy, fw, fh, bar.max_hp, share, lost, GpuColor{0.96f, 0.86f, 0.62f, occ}, pale, pictures);
@@ -453,15 +522,16 @@ void emit_bars(const View& v) noexcept {
   const f32 pulse_t = static_cast<f32>(now % pulse_period) / static_cast<f32>(pulse_period);
   const f32 low_glow = 1.25f - 0.25f * (2.0f * (pulse_t < 0.5f ? pulse_t : 1.0f - pulse_t));
 
-  // The nearest kMaxBarsDrawn (the last of the list), farthest first.
-  for (usize i = n > kMaxBarsDrawn ? n - kMaxBarsDrawn : 0; i < n; ++i) {
-    if (quad_count() + kBarQuads >= g_quad_end)
-      break;
+  // The nearest kMaxBarsDrawn (the last of the list), farthest first; short of quads, the farthest
+  // are left out.
+  usize most = quad_count() < g_quad_end ? (g_quad_end - quad_count()) / kBarQuads : 0;
+  most = most < kMaxBarsDrawn ? most : kMaxBarsDrawn;
+  for (usize i = n > most ? n - most : 0; i < n; ++i) {
     const auto& bar = v.ov.bars[bars[i].idx];
     const uptr bar_id = bar.id != 0 ? bar.id : static_cast<uptr>(bar.probe_slot + 1);
     const f32 occ = (bar.xray ? 1.0f : scene_depth_bar_alpha(bar_id, now)) * v.ov.fade;
     if (occ > 0.004f)
-      draw_bar(v, bars[i], occ, low_glow);
+      draw_bar(v, bars[i], occ, low_glow, now);
   }
 }
 
