@@ -34,10 +34,6 @@ class Feature {
   virtual const char* on_module_init(uptr /*main_base*/) noexcept { return nullptr; }
   virtual void on_init() noexcept {}
   virtual void on_input(platform::InputArbitrator& /*arb*/) noexcept {}
-  // True while a camera tool (free camera, placer) drives the view. Frame advance then stops the
-  // world through the PauseMgr instead of holding the game thread (the tool needs frames drawn),
-  // and watches / input display follow the "... while exploring" settings.
-  virtual bool wants_world_freeze() const noexcept { return false; }
   virtual void on_frame(bool /*menu_open*/) noexcept {}
   virtual void on_frame_end() noexcept {}
   virtual void on_ui_frame(render::CpuUiFrame& /*frame*/) noexcept {}
