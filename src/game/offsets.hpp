@@ -11,7 +11,6 @@ inline constexpr u32 kActorComponents = 0x270;
 inline constexpr u32 kCompBase = 0x2B8;    // life / hit / fall (FINDINGS: "Life")
 inline constexpr u32 kCompPlayer = 0x358;  // player: restart point, JS height, Nayru, ground flags
 inline constexpr u32 kCompProbe = 0x460;   // ground-map probe
-inline constexpr u32 kCompRagdoll = 0x17C;
 
 // Actor fields.
 inline constexpr u32 kActorHomePos = 0x2EC;  // Vec3
