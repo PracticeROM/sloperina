@@ -151,7 +151,7 @@ void test_old_file() {
   assert(cs.hide_in_game_menus && !cs.hide_over_item_wheel && cs.hide_world_over_item_wheel);
   const auto& sb = features::savebackup_feature();
   assert(!sb.auto_backup && !sb.backup_location && sb.backup_kinds == 2 && sb.hard_numbered);
-  assert(sb.archive_folder.empty());
+  assert(sb.archive_folder().empty());
   const auto& fl = features::flaglog_feature();
   assert(!fl.enabled && !fl.log_player_status && !fl.log_story);
   assert(!features::hsstore_feature().show_overlay);
@@ -268,7 +268,7 @@ void test_old_values() {
   assert(hv.style[features::kHitPickup] == features::kHitFill);
   const auto& iv = features::interactview_feature();
   assert(!iv.parts[0] && iv.parts[1] && !iv.parts[2] && iv.parts[3]);
-  assert(features::savebackup_feature().archive_folder == " Any% run/Forest ");
+  assert(features::savebackup_feature().archive_folder() == " Any% run/Forest ");
 
   // Updated from version 0: written with the version at the first chance, the old keys gone.
   run_frames(fs, 120, false);

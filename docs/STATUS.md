@@ -1,7 +1,15 @@
 # Status
 
-Where the work stands, for picking it up again. Last updated 6th December 2026: 0.0.18 released (#61, #64, #66, #68,
-#71, #72, #73, #74).
+Where the work stands, for picking it up again. Last updated 10th December 2026: 0.0.18 released (#61, #64, #66, #68,
+#71, #72, #73, #74); the C++23 rewrite on `experimental/cpp_next`.
+
+## The C++23 rewrite
+
+The module is being rewritten from C (`src/ootgz/`, up to 0.0.18) to freestanding C++23 in layers (`src/core`,
+`platform`, `game`, `render`, `app`, `features`; [ARCHITECTURE.md](ARCHITECTURE.md), [BUILDING.md](BUILDING.md)). The
+host tests are `tests/test_*.cpp`, run by `make test` (GCC 13 or newer). It is not yet at parity with 0.0.18: the
+differences are being ported back from 0.0.18's code, area by area, before it replaces it. The file names below are
+where that code is now.
 
 ## Released
 
@@ -18,13 +26,13 @@ Where the work stands, for picking it up again. Last updated 6th December 2026: 
 
 **0.0.17** (tag `v0.0.17`, GitHub release with `sloperinaGZ-0.0.17.zip`). Since 0.0.16:
 
-- **Mark coordinates** (debug > mark coordinates, markers.c, markerfile.c): magenta rings and beams at coordinates
-  taken from the hookshot's hook (out now, or the furthest it got on the last shot: hsstore_hook_pos), the free
+- **Mark coordinates** (debug > mark coordinates, views/markers.cpp): magenta rings and beams at coordinates
+  taken from the hookshot's hook (out now, or the furthest it got on the last shot: HsStoreFeature::hook_pos), the free
   camera's eye or the actor browser's actor or spot, drawn at the same coordinates in every map; each keeps the map
   it was marked in. Kept in `sd:/sloperinaGZ/markers.txt` (one a line: shown, x, y, z, map, name; hand-editable, read
   again from the menu). Rows: delete (L twice), show, rename, and the coordinates open the marker's own menu (x, y, z
   by a step, go to). **show markers** and **show beam** in settings.ini (`markers_shown`, `marker_beams`).
-  **watches > show in free camera** (`watches_in_free_camera`). The game's style: `menu_item_t.squeeze_from` draws a
+  **watches > show in free camera** (`watches_in_free_camera`). The game's style: `MenuItem::squeeze_from` draws a
   grid row's cells at 70% from a column on (the markers' columns); two numbers one space apart stay on their cells.
   Checked on 1.1.1 by remote control (marking from the free camera and browser, delete, the file, the settings), and
   the user tried the build in game and found it fine (29th November). **Not known**: marking the hookshot's hook,
@@ -33,16 +41,14 @@ Where the work stands, for picking it up again. Last updated 6th December 2026: 
   until`, `talk`, `choose`, `place near`, `flag`, `str`, `event`, `menu`), **#62** (MutantAura: watches' wrench to
   more values, a lock on each watch; jump height's own lock gone, its reset in link > reset jump height) and **#63**
   (MutantAura: CI builds each pull request and comments a download link).
-- **tests/run_js_height.py fails since #62**: it still uses `js_height_lock` and lacks stubs for #62's lock and
-  drownview calls. The markers' settings are stubbed; the rest is #62's to update.
 
 **0.0.16** (tag `v0.0.16`, GitHub release with `sloperinaGZ-0.0.16.zip`). Since 0.0.15:
 
 - Merged pull request **#59** (MutantAura): memfiles kept in a 4 MiB pool in the module's .bss (falling back to the
   game's heap past it), the saved snapshot shrunk to what was written, unreadable GameData reported apart from out of
   memory. **Not checked in game** before the release (Windows interop from WSL was down, so Lichii couldn't be
-  restarted on the merged build): a memfile save and load with the pool; the host tests (tests/memfile.c) pass.
-- **Drowning animals** (drownview.c, FINDINGS 9.47): cuccos, dogs, horses and Epona drown in deep water and come back.
+  restarted on the merged build): a memfile save and load with the pool; the host tests pass.
+- **Drowning animals** (views/drownview.cpp, FINDINGS 9.47): cuccos, dogs, horses and Epona drown in deep water and come back.
   In the actor browser they have **drown timer watches** (four watches: **drown state** in words, and in frames
   **drown timer** until it starts to fade out, **fade timer**, **respawn in** until it's put back; a cucco's grab
   range hidden while its drowning switches lifting off) and **respawn point** (pink ring and beam where it comes back:
@@ -77,7 +83,7 @@ Where the work stands, for picking it up again. Last updated 6th December 2026: 
 
 - **scene > environment** folded into **air walls**, **guards** and **actors** submenus.
 - **Guard vision** (guards): the Gerudo guards' and castle soldiers' sight on the ground, cut by what hides Link,
-  green searching / blue alerted / red caught / grey off duty, and their **patrol paths** (guardview.c, FINDINGS 9.36).
+  green searching / blue alerted / red caught / grey off duty, and their **patrol paths** (views/guardview.cpp, FINDINGS 9.36).
   Checked on 1.1.1 in Hyrule Castle's courtyard and Gerudo's Fortress, and with spawned guards on both builds.
 - **Interaction ranges** (actors): where Link can talk to or act on an actor, each part its own option: **talk
   radius** (a door's **open door prompt radius**), **z-target talk**, **target break line** and a door's **door
@@ -135,7 +141,7 @@ The game patches are the same as 0.0.11's (patch v6).
 
 ## 0.0.15 in detail: hitboxes
 
-- **scene > environment > hitboxes** (hitview.c, FINDINGS 9.39): the game's own physics shapes near Link or the
+- **scene > environment > hitboxes** (views/hitview.cpp, FINDINGS 9.39): the game's own physics shapes near Link or the
   camera, read live from both Havok worlds each frame, in gz's hit view colours and, as gz, only what can touch
   something now (switched on; a sensor with a contact collection): **attacks** (red, gz's AT, while their hit mask
   has Link's layer in it), **bump boxes** (white, gz's OC), **hurtboxes** (blue, gz's AC), **invincibility** (purple,
@@ -157,9 +163,9 @@ The game patches are the same as 0.0.11's (patch v6).
   the actor browser's options (every actor now has options). Seen in game: hidden vs through walls, only Link's,
   fill. Not seen: the actor browser's switch.
 - **Under the HUD: tried, then turned off** at the user's word, as it flashed (FINDINGS 9.40): the world's overlays
-  are drawn at present time again, over the HUD. The code stays behind WORLD_UNDER_HUD (nvn.c, off; gpuui.c's SLOTS
-  to 5 with it), and the game's render target calls aren't wrapped while it's off. What it would need: a dependable
-  marker for where the game's HUD starts in its 1920x1080 picture.
+  are drawn at present time, over the HUD, and the game's render target calls aren't wrapped (the C++ tree has no
+  under-the-HUD path). What it would need: a dependable marker for where the game's HUD starts in its 1920x1080
+  picture.
 - **Fill** is solid shapes at about 30% opacity, back faces left out (as gz's); from inside a sphere or capsule its
   inner side.
 - **Bump boxes and hurtboxes** only for actors that are out (state 4 or 5): a bombchu's stayed after it went off
@@ -190,7 +196,7 @@ The game patches are the same as 0.0.11's (patch v6).
   bump box alone, then with its hurtbox, then its hurtbox alone, with show off.
 - **Frame advance's camera tools** (asked for 27th November): the free camera, the actor browser and the explorer work
   while frame advance holds the game: it draws with its world stopped (`DebugPause` raised with one bit more,
-  pausemgr.c, FINDINGS 9.41), and is held again where it was when they're left. Seen in game on 1.1.1: the free
+  game/pause_mgr.cpp, FINDINGS 9.41), and is held again where it was when they're left. Seen in game on 1.1.1: the free
   camera flown and the browser stepped through actors; the actors within 30 m and a boomerang in flight identical
   before and after; one step after moved it one frame. Catch: actors off screen at the pause aren't drawn meanwhile.
   With the free camera, frame advance's button steps frames (the freeze lowered for one frame) and pauses a running
@@ -242,7 +248,7 @@ The game patches are the same as 0.0.11's (patch v6).
   game's menu screens, which the item wheel setting doesn't cover. The fade now stops the flashing either way, and the
   user found it fine. If the overlays should stay over that wheel too, read the menu screen value from the log's
   `air walls: game paused (... menu screen ...)` line and treat that value as the wheel.
-- **Enemy health bars** still go and come back at once over the game's pauses (enemyhp.c); they could fade the same
+- **Enemy health bars** still go and come back at once over the game's pauses (views/enemyhp.cpp); they could fade the same
   way.
 - **Return to title screen, not checked in game**: a game over (setting health to 0 didn't kill Link), a dialogue or
   chest, Link mid-air or swimming.

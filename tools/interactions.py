@@ -21,7 +21,7 @@ it, turned with it). Several area checks in one client must all pass: kept as th
 The model box is the actor's own, live: its bounds at actor+0x3B8 (min) / +0x3C4 (max), its whole model (a broad
 shopkeeper's is 3.2 m across), unless ForceEditModelArea gives ModelMin / ModelMax; IsIgnoreClientSize leaves it out.
 A fan's reach adds the box's widest half (the largest of its x and z bounds, either way) to the radius. So it can't be
-read from the files: "sized" areas get it added in game (interactview.c), and a box's "min" / "max" here are only its
+read from the files: "sized" areas get it added in game (views/interactview.cpp), and a box's "min" / "max" here are only its
 growth (-AttentionMin + Offset, AttentionMax + Offset), with ModelMin / ModelMax added in when forced.
 Its margin, once it has Link's attention: Margin* with ForceEditMargin, else AutoMarginLockOn for a lock-on client and
 AutoMarginDefault (0.1) for the rest. All read from the game's checks (main+0x2C565D0 box, main+0x2C54430 fan, 1.1.1)
