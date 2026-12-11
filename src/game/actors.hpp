@@ -27,6 +27,9 @@ uptr actor_component(platform::IMemory& mem, uptr actor, u32 comp_off) noexcept;
 inline constexpr u32 kActorStateRunning = 4;
 inline constexpr u32 kActorStateRunningLast = 5;
 
+// How reading an actor's life went.
+enum class LifeRead : u8 { Ok, NoComponents, NoLifeComponent, Unreadable, NoValues };
+
 struct ActorInfo {
   uptr ptr = 0;
   u32 id = 0;
@@ -38,6 +41,7 @@ struct ActorInfo {
   bool has_life = false;
   bool invincible = false;
   bool killable = false;
+  LifeRead life_read = LifeRead::Ok;  // why has_life is false
 };
 
 struct ActorNear {
