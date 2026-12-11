@@ -56,43 +56,35 @@ void pending_add(std::string_view text) noexcept {
 void log_set_frame_counter(u32 (*provider)() noexcept) noexcept { g_frame_counter = provider; }
 
 void log_raw(std::string_view msg) noexcept {
-  std::array<char, 512> buf{};
+  std::array<char, 160> buf{};
   usize pos = 0;
   for (char c : kPrefix)
     buf[pos++] = c;
-  const usize avail = buf.size() - pos - 1;
-  const usize n = msg.size() < avail ? msg.size() : avail;
-  if (n > 0)
-    memcpy(buf.data() + pos, msg.data(), n);
-  pos += n;
-  if (pos == 0 || buf[pos - 1] != '\n')
-    buf[pos++] = '\n';
+  for (usize i = 0; i < msg.size() && msg[i] != '\0' && pos < buf.size() - 1; ++i)
+    buf[pos++] = msg[i];
   svc::output_debug_string(buf.data(), pos);
 }
 
 void log_printf(const char* fmt, ...) noexcept {
-  std::array<char, 512> buf{};
-  usize pos = 0;
-  for (char c : kPrefix)
-    buf[pos++] = c;
+  std::array<char, 256> buf{};
+  for (usize i = 0; i < kPrefix.size(); ++i)
+    buf[i] = kPrefix[i];
+  char* message = buf.data() + kPrefix.size();
+  const usize message_max = buf.size() - kPrefix.size() - 1;
 
   std::va_list ap;
   va_start(ap, fmt);
-  const int written = vsnprintf(buf.data() + pos, buf.size() - pos - 1, fmt, ap);
+  const int written = vsnprintf(message, buf.size() - kPrefix.size(), fmt, ap);
   va_end(ap);
-
   if (written < 0)
     return;
 
-  const usize avail = buf.size() - pos - 2;
-  const usize msg_len = static_cast<usize>(written) < avail ? static_cast<usize>(written) : avail;
-  const std::string_view msg(buf.data() + pos, msg_len);
+  const usize msg_len =
+      static_cast<usize>(written) < message_max ? static_cast<usize>(written) : message_max;
+  const std::string_view msg(message, msg_len);
+  svc::output_debug_string(buf.data(), kPrefix.size() + msg_len);
 
-  usize dbg_len = pos + msg_len;
-  if (dbg_len == 0 || buf[dbg_len - 1] != '\n')
-    buf[dbg_len++] = '\n';
-  svc::output_debug_string(buf.data(), dbg_len);
-
+  // the menu's copy (without the prefix), cut to a line
   lock_take();
   g_ring_head = (g_ring_head + 1) % kLogLines;
   const usize ring_len = msg.size() < (kLogLineLen - 1) ? msg.size() : (kLogLineLen - 1);
