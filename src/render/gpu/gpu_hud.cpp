@@ -62,16 +62,28 @@ void measure_watches_gpu(const WatchFrame& watches, f32 fp_px, f32& out_w, f32& 
   const f32 fl = 12.0f * fp_px;
   const f32 fr = 16.0f * fp_px;
 
-  f32 max_lbl = 56.0f * fp_px;
-  f32 max_val = 48.0f * fp_px;
+  // As wide as the labels, a gap of an em and a half and the widest value; the widest value kept
+  // while the same labels are shown at the same size, so the band holds still as they change.
+  static constinit u32 kept_key = 0;
+  static constinit f32 kept_val = 0.0f;
+  u32 key = 2166136261u ^ static_cast<u32>(row_px);
+  f32 max_lbl = 0.0f;
+  f32 max_val = 0.0f;
   for (usize i = 0; i < watches.count && i < watches.rows.size(); ++i) {
     const auto& r = watches.rows[i];
+    for (const char c : std::string_view(r.label.data()))
+      key = (key ^ static_cast<u8>(c)) * 16777619u;
     const f32 lw = draw_or_measure_watch_label(0.0f, 0.0f, r.label.data(), row_px, false);
     const f32 vw = measure_text(r.value.data(), FontFace::Regular, row_px);
     if (lw > max_lbl) max_lbl = lw;
     if (vw > max_val) max_val = vw;
   }
-  const f32 content_w = max_lbl + 12.0f * fp_px + max_val;
+  if (key != kept_key) {
+    kept_key = key;
+    kept_val = 0.0f;
+  }
+  kept_val = std::max(kept_val, max_val);
+  const f32 content_w = max_lbl + 1.5f * static_cast<f32>(row_px) + kept_val;
   out_w = fl + pad_x + content_w + pad_x + fr;
   out_h = pad_y * 2.0f + cap_h + static_cast<f32>(watches.count) * row_h;
 }
@@ -185,8 +197,10 @@ void emit_splash_and_logs_gpu(const SplashState& splash, const LogFrame& logs,
                         static_cast<f32>(e.max_frames - solid),
                     0.0f, 1.0f);
     cur_bottom -= row_h;
-    const f32 tw = measure_text(t, FontFace::Regular, px_h);
-    push_text(static_cast<f32>(tex_w) - margin - tw, cur_bottom, t, FontFace::Regular, px_h,
+    // As gz's grid sets it: right-aligned by its cells (8 font pixels a character, a cell of the
+    // panel's margin after it), the game's narrower type starting at its first cell.
+    const f32 cells = static_cast<f32>(t.size() + 1) * 8.0f * fp_px;
+    push_text(static_cast<f32>(tex_w) - margin - cells, cur_bottom, t, FontFace::Regular, px_h,
               rgb_to_gpu(e.rgb ? e.rgb : kLogRgb, fade));
   }
 
