@@ -198,9 +198,10 @@ inline constinit NvnHandle g_icon_handle = 0;
 inline constinit int g_our_tex_id = 0;
 inline constinit int g_our_smp_id = 0;
 inline constinit NvnMemoryPool g_ctrl_pool{};
-inline constinit NvnObj g_ctrl_tex[3]{};
-inline constinit NvnHandle g_ctrl_handle[3]{};
-inline constinit bool g_ctrl_ok[3]{};
+// The game's pictures (game_image.hpp's shared batch: the controllers first), by shared index.
+inline constinit NvnObj g_ctrl_tex[kSharedPics]{};
+inline constinit NvnHandle g_ctrl_handle[kSharedPics]{};
+inline constinit bool g_ctrl_ok[kSharedPics]{};
 inline constinit bool g_ctrl_init_tried = false;
 inline constinit bool g_descriptors_dirty = true;
 inline constinit std::array<bool, kIconAtlasSlots> g_icon_uploaded{};
@@ -252,6 +253,12 @@ inline constinit usize g_n_layer_colours = 0;
 inline constinit f32 g_world[16]{};  // world points to clip space, column-major
 inline constexpr f32 kFaceNearer = 0.05f;  // units a face is tested nearer than it is
 inline constexpr u8 kTexSlotLayer = 5;
+// A game picture's texture slot (and id after g_our_tex_id): the controllers 2..4, the rest from 6.
+constexpr u8 pic_tex_slot(usize i) noexcept { return static_cast<u8>(i < 3 ? 2 + i : 3 + i); }
+constexpr bool is_pic_tex_slot(int slot) noexcept {
+  return (slot >= 2 && slot <= 4) || (slot >= 6 && slot < 3 + static_cast<int>(kSharedPics));
+}
+constexpr usize pic_of_tex_slot(int slot) noexcept { return static_cast<usize>(slot <= 4 ? slot - 2 : slot - 3); }
 
 // The clip z giving depth `d` (0..1): GL depth mode maps clip z -1..1 to depth 0..1.
 f32 clip_z(f32 d) noexcept;
