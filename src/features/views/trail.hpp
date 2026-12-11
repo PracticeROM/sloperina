@@ -13,7 +13,8 @@ class TrailFeature final : public app::Feature {
   constexpr TrailFeature() noexcept = default;
 
   std::string_view name() const noexcept override { return "trail"; }
-  void on_init() noexcept override;
+  // At module init, as the frame hook goes in: the patch's trail site and slot checked.
+  const char* on_module_init(uptr main_base) noexcept override;
   void on_frame(bool menu_open) noexcept override;
   void on_overlay(render::Overlay3D& ov) noexcept override;
 

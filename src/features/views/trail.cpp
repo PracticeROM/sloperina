@@ -354,27 +354,28 @@ constinit TrailFeature g_trail{};
 
 bool TrailFeature::available() const noexcept { return l.hooked; }
 
-void TrailFeature::on_init() noexcept {
+const char* TrailFeature::on_module_init(uptr /*main_base*/) noexcept {
   const auto& env = game::active_env();
   if (!env)
-    return;
+    return nullptr;
   const uptr site = env.main_base + env.build->trail_site;
   const uptr stub = env.main_base + env.build->cave_start + game::kTrailOffset;
   const u32 branch = 0x14000000u | (static_cast<u32>(static_cast<i64>(stub - site) >> 2) & 0x3FFFFFFu);
   const u32 insn = env.mem->read<u32>(site).value_or(0);
   if (insn != branch) {
     platform::log_printf("trail: the patch's trail site isn't patched (%#x): off", insn);
-    return;
+    return nullptr;
   }
   const uptr slot = env.main_base + env.build->trail_slot;
   if (!env.mem->is_mapped(slot, 8, MemPerm::ReadWrite) || env.mem->read<uptr>(slot).value_or(1) != 0) {
     platform::log_printf("trail: the trail slot is unavailable: off");
-    return;
+    return nullptr;
   }
   s.frame_addr = env.main_base + env.build->frame_counter;
   l.slot = slot;
   l.hooked = true;
   platform::log_printf("trail: hook ready");
+  return nullptr;
 }
 
 bool TrailFeature::own(uptr actor) const noexcept {
