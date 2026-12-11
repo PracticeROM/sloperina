@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <span>
 #include <string_view>
 
 #include "app/feature.hpp"
@@ -24,6 +25,13 @@ struct Marker {
   FixedString<32> name{};
 };
 
+// markers.txt's text: the markers in its lines, at most out.size(); lines that aren't one are left
+// out. Its lines: <shown 0|1>, <x>, <y>, <z>, <map>, <name> (the name to the end of the line, the
+// map and name both optional); blank lines and lines starting '#' are skipped.
+usize markers_parse(std::string_view text, std::span<Marker> out) noexcept;
+// The file's text for `list` in `buf` (cut to fit, NUL-terminated); returns its length.
+usize markers_format(std::span<const Marker> list, std::span<char> buf) noexcept;
+
 // Where a marker is taken from.
 enum class MarkSource : u8 { Hook, Freecam, Browser };
 
@@ -36,7 +44,6 @@ class MarkersFeature final : public app::Feature {
   constexpr MarkersFeature() noexcept = default;
 
   std::string_view name() const noexcept override { return "markers"; }
-  void on_init() noexcept override;
   void on_frame(bool menu_open) noexcept override;
   void on_overlay(render::Overlay3D& ov) noexcept override;
   void on_menu(app::MenuBuilder& root) noexcept override;
@@ -97,6 +104,7 @@ class MarkersFeature final : public app::Feature {
   u32 saved_version_ = 0;
   u32 built_version_ = 0;
   u32 frames_since_change_ = 0;
+  bool loaded_ = false;
 };
 
 extern constinit MarkersFeature g_markers;

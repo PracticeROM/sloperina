@@ -34,7 +34,7 @@ constinit std::array<char, 4096> g_io{};
 
 constexpr u32 kSaveGapFrames = 30;
 
-constexpr u32 kColour = 0xFF00FFFFu;
+constexpr u32 kColour = 0xFFFF00FFu;  // magenta
 constexpr u32 kRingSegs = 24;
 constexpr f32 kRingRadius = 0.5f;
 constexpr f32 kRingLift = 0.03f;
@@ -73,16 +73,6 @@ constexpr std::array<std::string_view, 3> kAxisHints = {{
     "d-left/right: move the marker along z by the step (L held: ten steps)",
 }};
 
-// Splits off the next comma-separated field of `rest` (trimmed); false once nothing is left.
-bool split_csv_field(std::string_view& rest, std::string_view& field) noexcept {
-  if (rest.empty())
-    return false;
-  const usize comma = rest.find(',');
-  field = trim_ascii(sv_slice(rest, 0, comma));
-  rest = comma == std::string_view::npos ? std::string_view{} : sv_slice(rest, comma + 1);
-  return true;
-}
-
 f32 axis_of(const Vec3& v, usize axis) noexcept {
   return axis == 0 ? v.x : (axis == 1 ? v.y : v.z);
 }
@@ -104,7 +94,131 @@ std::string_view map_text(const Marker& m) noexcept {
   return m.map.empty() ? std::string_view{"?"} : m.map.view();
 }
 
+// --- markers.txt, read and written as OLD's markerfile.c ---------------------------------------
+
+bool is_blank(char c) noexcept { return c == ' ' || c == '\t'; }
+
+void skip_spaces(std::string_view& p) noexcept {
+  while (!p.empty() && is_blank(p.front()))
+    p.remove_prefix(1);
+}
+
+// A decimal number ("-12.5", "3", ".25"); false if there are no digits.
+bool parse_number(std::string_view& pp, f32& out) noexcept {
+  std::string_view p = pp;
+  skip_spaces(p);
+  const bool negative = !p.empty() && p.front() == '-';
+  if (!p.empty() && (p.front() == '-' || p.front() == '+'))
+    p.remove_prefix(1);
+  f64 value = 0.0;
+  f64 scale = 1.0;
+  bool digits = false;
+  for (; !p.empty() && p.front() >= '0' && p.front() <= '9'; p.remove_prefix(1), digits = true)
+    value = value * 10.0 + (p.front() - '0');
+  if (!p.empty() && p.front() == '.')
+    for (p.remove_prefix(1); !p.empty() && p.front() >= '0' && p.front() <= '9';
+         p.remove_prefix(1), digits = true)
+      value += (p.front() - '0') * (scale /= 10.0);
+  if (!digits)
+    return false;
+  out = static_cast<f32>(negative ? -value : value);
+  pp = p;
+  return true;
+}
+
+// Past the comma ending a field (spaces before it allowed); false if there isn't one.
+bool next_field(std::string_view& pp) noexcept {
+  std::string_view p = pp;
+  skip_spaces(p);
+  if (p.empty() || p.front() != ',')
+    return false;
+  p.remove_prefix(1);
+  skip_spaces(p);
+  pp = p;
+  return true;
+}
+
+// Text up to the end of the field (a comma, if `to_comma`) or of the line, its spaces trimmed.
+template <usize N>
+void copy_field(std::string_view& p, FixedString<N>& out, usize max, bool to_comma) noexcept {
+  usize end = 0;
+  while (end < p.size() && p[end] != '\n' && p[end] != '\r' && !(to_comma && p[end] == ','))
+    ++end;
+  usize last = end;
+  while (last > 0 && is_blank(p[last - 1]))
+    --last;
+  out.assign(sv_slice(p, 0, std::min(last, max)));
+  p.remove_prefix(end);
+}
+
+bool parse_line(std::string_view p, Marker& m) noexcept {
+  m = Marker{};
+  skip_spaces(p);
+  if (p.empty() || (p.front() != '0' && p.front() != '1'))
+    return false;
+  m.hidden = p.front() != '1';
+  p.remove_prefix(1);
+  for (usize k = 0; k < 3; ++k) {
+    f32 v = 0.0f;
+    if (!next_field(p) || !parse_number(p, v))
+      return false;
+    axis_of(m.pos, k) = v;
+  }
+  if (!next_field(p))
+    return false;
+  copy_field(p, m.map, kMarkerMapMax, true);
+  if (!p.empty() && p.front() == ',') {
+    p.remove_prefix(1);
+    skip_spaces(p);
+    copy_field(p, m.name, kMarkerNameMax, false);
+  }
+  return true;
+}
+
+// A field written back: no line breaks, and the map no commas (they'd end it).
+template <usize N>
+FixedString<N> clean(std::string_view in, bool commas) noexcept {
+  FixedString<N> out{};
+  for (const char c : in)
+    out.push_back(c == '\n' || c == '\r' || (!commas && c == ',') ? ' ' : c);
+  return out;
+}
+
 }  // namespace
+
+usize markers_parse(std::string_view text, std::span<Marker> out) noexcept {
+  usize n = 0;
+  while (!text.empty() && n < out.size()) {
+    std::string_view p = text;
+    skip_spaces(p);
+    if (!p.empty() && p.front() != '#' && p.front() != '\n' && p.front() != '\r' &&
+        parse_line(p, out[n]))
+      ++n;
+    const usize nl = text.find('\n');
+    text.remove_prefix(nl == std::string_view::npos ? text.size() : nl + 1);
+  }
+  return n;
+}
+
+usize markers_format(std::span<const Marker> list, std::span<char> buf) noexcept {
+  if (buf.empty())
+    return 0;
+  const usize len = buf.size();
+  int at = std::snprintf(buf.data(), len,
+                         "# sloperinaGZ markers (debug > mark coordinates), one a line:\n"
+                         "# <shown 0|1>, <x>, <y>, <z>, <map it was marked in>, <name>\n");
+  for (usize i = 0; i < list.size() && at >= 0 && static_cast<usize>(at) < len; ++i) {
+    const Marker& m = list[i];
+    const auto map = clean<kMarkerMapMax + 1>(m.map.view(), false);
+    const auto name = clean<kMarkerNameMax + 1>(m.name.view(), true);
+    at += std::snprintf(buf.data() + at, len - static_cast<usize>(at), "%d, %.2f, %.2f, %.2f, %s, %s\n",
+                        m.hidden ? 0 : 1, static_cast<double>(m.pos.x), static_cast<double>(m.pos.y),
+                        static_cast<double>(m.pos.z), map.c_str(), name.c_str());
+  }
+  if (at < 0)
+    return 0;
+  return static_cast<usize>(at) < len ? static_cast<usize>(at) : len - 1;
+}
 
 constinit MarkersFeature g_markers{};
 
@@ -215,10 +329,8 @@ bool MarkersFeature::goto_marker(usize i) noexcept {
   if (i >= g_list.size())
     return false;
   const Marker& m = g_list[i];
-  if (!position_feature().goto_pos(m.pos.x, m.pos.y, m.pos.z)) {
-    render::post_notice("can't move Link right now");
+  if (!position_feature().goto_pos(m.pos.x, m.pos.y, m.pos.z))
     return false;
-  }
   const auto map = game::current_map();
   platform::log_printf("markers: go to %s at %.2f %.2f %.2f (marked in %.*s, now in %s)",
                        m.name.c_str(), static_cast<double>(m.pos.x), static_cast<double>(m.pos.y),
@@ -231,50 +343,25 @@ bool MarkersFeature::goto_marker(usize i) noexcept {
 // --- the file -----------------------------------------------------------------------------------
 
 bool MarkersFeature::save_file(platform::IFileSystem& fs) const noexcept {
-  StringSink out(g_io);
-  out.cat("# sloperinaGZ markers: shown, x, y, z, map, name\n");
-  for (const Marker& m : g_list) {
-    out.cat(m.hidden ? "0" : "1");
-    for (const f32 v : {m.pos.x, m.pos.y, m.pos.z}) {
-      out.cat(", ", Fixed{v, 2});
-    }
-    out.cat(", ", m.map.view(), ", ", m.name.view(), "\n");
-  }
+  const usize n = markers_format(g_list.span(), g_io);
   (void)fs.create_dir(platform::kSdDir);
-  return fs.write_file(kMarkersPath, bytes_of(std::as_const(g_io).data(), out.size()))
-      .has_value();
+  return fs.write_file(kMarkersPath, bytes_of(std::as_const(g_io).data(), n)).has_value();
 }
 
+// Reads the first 4095 bytes of the file: the markers in them.
 bool MarkersFeature::load_file(platform::IFileSystem& fs) noexcept {
-  auto n = fs.read_file(kMarkersPath, bytes_of(g_io.data(), g_io.size()));
-  if (!n.has_value())
+  auto file = fs.open_scoped_file(kMarkersPath, platform::OpenMode::Read);
+  if (!file.has_value())
     return false;
+  const i64 size = file->size().value_or(0);
+  const usize want = std::min(static_cast<usize>(size < 0 ? 0 : size), g_io.size() - 1);
+  const usize got = file->read_at(0, bytes_of(g_io.data(), want)).value_or(0);
+  std::array<Marker, kMarkersMax> read{};
+  const usize n = markers_parse({g_io.data(), got}, read);
   g_list.clear();
-
-  std::string_view text(g_io.data(), *n);
-  while (!text.empty()) {
-    usize nl = 0;
-    while (nl < text.size() && text[nl] != '\n')
-      ++nl;
-    std::string_view line = trim_ascii(sv_slice(text, 0, nl));
-    text.remove_prefix(nl < text.size() ? nl + 1 : text.size());
-    if (line.empty() || line.front() == '#')
-      continue;
-
-    std::string_view f_shown, f_x, f_y, f_z, f_map;
-    if (!split_csv_field(line, f_shown) || !split_csv_field(line, f_x) ||
-        !split_csv_field(line, f_y) || !split_csv_field(line, f_z) ||
-        !split_csv_field(line, f_map)) {
-      continue;
-    }
-    const std::string_view f_name = trim_ascii(line);
-    if (f_shown != "0" && f_shown != "1")
-      continue;
-    const auto x = parse_f32(f_x), y = parse_f32(f_y), z = parse_f32(f_z);
-    if (!x || !y || !z)
-      continue;
-    (void)add_marker({*x, *y, *z}, f_map, f_name, f_shown == "1");
-  }
+  for (usize i = 0; i < n; ++i)
+    (void)g_list.push_back(read[i]);
+  ++version_;
   saved_version_ = version_;
   return true;
 }
@@ -284,23 +371,30 @@ bool MarkersFeature::reload() noexcept {
     render::post_notice("no markers file to read (sd:/sloperinaGZ/markers.txt)");
     return false;
   }
-  platform::log_printf("markers: read %u from markers.txt", static_cast<unsigned>(g_list.size()));
+  platform::log_printf("markers: read %u from %.*s", static_cast<unsigned>(g_list.size()),
+                       static_cast<int>(kMarkersPath.size()), kMarkersPath.data());
   render::post_noticef("read %u markers", static_cast<unsigned>(g_list.size()));
   return true;
 }
 
-void MarkersFeature::on_init() noexcept {
-  (void)load_file(platform::sd_fs());
-  saved_version_ = version_;
-}
-
 void MarkersFeature::on_frame(bool /*menu_open*/) noexcept {
-  if (version_ != saved_version_ && ++frames_since_change_ >= kSaveGapFrames) {
-    if (save_file(platform::sd_fs()))
-      platform::log_printf("markers: saved %u", static_cast<unsigned>(g_list.size()));
-    else
-      platform::log_printf("markers: couldn't write markers.txt");
-    saved_version_ = version_;
+  auto& fs = platform::sd_fs();
+  if (fs.is_mounted()) {
+    if (!loaded_) {
+      // The first frame the SD card is there: the file, before anything is written over it.
+      loaded_ = true;
+      if (load_file(fs))
+        platform::log_printf("markers: read %u from %.*s", static_cast<unsigned>(g_list.size()),
+                             static_cast<int>(kMarkersPath.size()), kMarkersPath.data());
+      saved_version_ = version_;
+    } else if (version_ != saved_version_ && ++frames_since_change_ >= kSaveGapFrames) {
+      if (save_file(fs))
+        platform::log_printf("markers: saved %u", static_cast<unsigned>(g_list.size()));
+      else
+        platform::log_printf("markers: couldn't write %.*s", static_cast<int>(kMarkersPath.size()),
+                             kMarkersPath.data());
+      saved_version_ = version_;
+    }
   }
   if (built_version_ != version_)
     rebuild_list_page();
@@ -456,12 +550,12 @@ void MarkersFeature::press(usize i) noexcept {
         return;
       }
       armed_ = -1;
-      platform::log_printf("deleted marker %s", g_list[i].name.c_str());
+      render::post_noticef("deleted marker %s", g_list[i].name.c_str());
       remove(i);
       break;
     case kShow:
       set_shown(i, g_list[i].hidden);
-      platform::log_printf("marker %s %s", g_list[i].name.c_str(),
+      render::post_noticef("marker %s %s", g_list[i].name.c_str(),
                            g_list[i].hidden ? "hidden" : "shown");
       break;
     case kEdit:
@@ -474,7 +568,7 @@ void MarkersFeature::press(usize i) noexcept {
             const auto txt = app::ui::osk().text();
             if (i >= g_list.size() || txt.empty())
               return;
-            platform::log_printf("renamed marker %s to %.*s", g_list[i].name.c_str(),
+            render::post_noticef("renamed marker %s to %.*s", g_list[i].name.c_str(),
                                  static_cast<int>(txt.size()), txt.data());
             rename(i, txt);
           });
