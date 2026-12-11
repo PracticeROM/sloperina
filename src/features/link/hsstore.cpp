@@ -156,8 +156,7 @@ void HsStoreFeature::on_menu(app::MenuBuilder& root) noexcept {
 }
 
 void HsStoreFeature::on_settings(app::SettingsVisitor& v) noexcept {
-  v.visit("hs_overlay", show_overlay);
-  v.visit("hs_force", force_storage);
+  v.visit("hookshot_hook_shown", show_overlay);
 }
 
 bool HsStoreFeature::remote_hsstore(std::string_view /*args*/, StringSink& out) noexcept {

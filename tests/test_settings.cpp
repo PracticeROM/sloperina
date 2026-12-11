@@ -1,6 +1,8 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <optional>
+#include <string>
 
 #include "app/binds.hpp"
 #include "app/job_queue.hpp"
@@ -10,32 +12,308 @@
 #include "app/ui/menu.hpp"
 #include "app/ui/osk.hpp"
 #include "fakes/fake_fs.hpp"
+#include "features/debug/flaglog.hpp"
+#include "features/debug/placer.hpp"
+#include "features/link/cheats.hpp"
+#include "features/link/hsstore.hpp"
+#include "features/link/levitate.hpp"
+#include "features/saves/savebackup.hpp"
+#include "features/scene/warp.hpp"
+#include "features/views/airwall.hpp"
+#include "features/views/enemyhp.hpp"
+#include "features/views/hitview.hpp"
+#include "features/views/interactview.hpp"
+#include "features/views/markers.hpp"
+#include "features/views/savepos.hpp"
+#include "features/views/voidmap.hpp"
+#include "features/views/watches.hpp"
 #include "render/cpu_ui.hpp"
 #include "render/nvn_types.hpp"
 
 using namespace gz;
 using namespace gz::app;
 
+namespace {
+
+// A settings.ini written by sloperinaGZ 0.0.18 (a player's own file, unchanged).
+constexpr std::string_view kOldIni =
+    "settings_version=2\ncheats=5119\nwatch_list=0:0:0,1:0:0,6:0:0,2:0:0,3:0:0,5:0:0,14:0:1,17:0:0\n"
+    "watches_shown=1\nwatches_header=1\nwatch_position=2\nwatch_x=30\nwatch_y=600\nopacity=100\n"
+    "arrival_cutscenes=0\nlevitate=1\nlevitate_speed=12\nlevitate_move_speed=12\n"
+    "levitate_through_walls=1\nairwalls_shown=0\nairwalls_push=1\nairwalls_block=1\nairwalls_all=0\n"
+    "savepos_shown=0\nsavepos_load=1\nenemy_health=0\nlanguage=en\nframe_advance=0\n"
+    "frame_advance_in_pause=1\npause_display=1\nmenu_size=0\ninput_display=0\n"
+    "input_display_background=1\ninput_display_parts=7\ninput_display_style=1\n"
+    "input_display_size=0\ninput_display_position=2\ninput_display_x=30\ninput_display_y=800\n"
+    "menu_style=0\nhide_in_game_menus=1\nhide_over_item_wheel=0\nsave_backups=0\n"
+    "save_backup_location=0\nsave_backup_kinds=2\nflag_log=0\nflag_log_player_status=0\n"
+    "flag_log_story=0\nhookshot_hook_shown=0\nvoids_shown=0\nvoids_ground=0\nvoids_deadly=1\n"
+    "voids_ring=1\nvoids_shift=1\nvoids_xray=0\nvoids_areas=1\nvoids_bounds=1\n"
+    "input_display_attach=0\narchive_folder=\nsystem_keyboard=1\nsave_backup_hard_numbered=1\n"
+    "hide_world_over_item_wheel=1\nexplorer_take_link=1\nwatches_while_exploring=0\n"
+    "input_display_while_exploring=0\nbind_menu=R + rs-down\nbind_return=R + d-left\nbind_back=B\n"
+    "bind_menu_up=d-up\nbind_menu_down=d-down\nbind_menu_left=d-left\nbind_menu_right=d-right\n"
+    "bind_select=L\nbind_advance=unbound\nbind_run=unbound\nbind_savepos=unbound\n"
+    "bind_loadpos=unbound\nbind_levitate=L3\nbind_rise=X\nbind_sink=B\nbind_hover=R3\n"
+    "bind_reload_map=unbound\nbind_end_cutscene=unbound\nbind_memfile_save=unbound\n"
+    "bind_memfile_load=unbound\nbind_memfile_next=unbound\nbind_memfile_prev=unbound\n"
+    "bind_watches=unbound\nbind_timer=unbound\nbind_reset_timer=unbound\nbind_reset_lag=unbound\n"
+    "bind_reset_jump=unbound\nbind_title=unbound\nbind_freecam=R + rs-up\nbind_ragdoll=unbound\n"
+    "remote_control=1\n";
+
+void put(test::FakeFileSystem& fs, std::string_view path, std::string_view text) {
+  assert(fs.write_file(path, {reinterpret_cast<const u8*>(text.data()), text.size()}).has_value());
+}
+
+// The value of `key=` in an ini text (the last line wins), or nullopt.
+std::optional<std::string> value_of(std::string_view text, std::string_view key) {
+  std::optional<std::string> found;
+  usize i = 0;
+  while (i < text.size()) {
+    usize end = text.find('\n', i);
+    if (end == std::string_view::npos)
+      end = text.size();
+    const std::string_view line = text.substr(i, end - i);
+    if (line.size() > key.size() && line.starts_with(key) && line[key.size()] == '=')
+      found = std::string(line.substr(key.size() + 1));
+    i = end + 1;
+  }
+  return found;
+}
+
+bool binds_mean(std::string_view text, std::string_view key, Command cmd) {
+  const auto v = value_of(text, key);
+  return v && parse_bind(*v) == binds().bind(cmd);
+}
+
+void run_frames(test::FakeFileSystem& fs, int n, bool menu_open) {
+  for (int i = 0; i < n; ++i)
+    settings_frame(fs, menu_open);
+}
+
+void test_old_file() {
+  auto& cs = core_settings();
+  auto& w = features::watches_feature();
+  test::FakeFileSystem fs;
+  put(fs, kSettingsPath, kOldIni);
+  // set away from the file's values first, so each value is seen to arrive
+  cs.frame_advance = true;
+  cs.frame_advance_in_pause = false;
+  cs.remote_control = false;
+  cs.menu_scale = 48;
+  cs.menu_opacity = 30;
+  features::levitate_feature().enabled = false;
+  features::levitate_feature().speed = 4;
+  features::airwall_feature().show_push = false;
+  features::voidmap_feature().show_deadly = false;
+  features::savebackup_feature().backup_kinds = 0;
+  features::savebackup_feature().hard_numbered = false;
+  features::placer_feature().take_link = false;
+  features::markers_feature().show_beams = false;
+  binds().set_bind(Command::Levitate, kBindNone);
+  binds().set_bind(Command::Freecam, kBindNone);
+  w.input_display_bg = false;
+  w.input_display_lstick = false;
+  w.input_display_style = render::InputDisplayStyle::Row;
+  w.watches_y = 5;
+
+  assert(load_settings(fs).has_value());
+  for (usize i = 0; i < features::kCheatCount; ++i)
+    assert(features::cheats_feature().enabled(static_cast<features::Cheat>(i)) ==
+           (((5119u >> i) & 1u) != 0));
+  using features::BuiltinWatch;
+  for (const auto id : {BuiltinWatch::X, BuiltinWatch::Y, BuiltinWatch::YSpeed, BuiltinWatch::Z,
+                        BuiltinWatch::Facing, BuiltinWatch::Speed, BuiltinWatch::JsHeight})
+    assert(w.builtin_enabled(id));
+  assert(!w.builtin_enabled(BuiltinWatch::Frame));  // 14:0:1, hidden
+  assert(!w.builtin_enabled(BuiltinWatch::Lag) && !w.builtin_enabled(BuiltinWatch::Map));
+  assert(w.show_hud && cs.watch_box_header);
+  assert(w.watches_corner == render::PanelCorner::BottomLeft);
+  assert(w.watches_x == 30 && w.watches_y == 600);
+  assert(cs.menu_opacity == 100 && cs.menu_scale == 0 && cs.lang_index == 0);
+  assert(!features::warp_feature().arrival_cutscenes);
+  const auto& lev = features::levitate_feature();
+  assert(lev.enabled && lev.speed == 12 && lev.move_speed == 12 && lev.no_collision);
+  const auto& aw = features::airwall_feature();
+  assert(!aw.shown && aw.show_push && aw.show_block && !aw.show_all);
+  assert(!features::savepos_feature().shown && features::savepos_feature().load);
+  assert(!features::enemyhp_feature().shown);
+  assert(!cs.frame_advance && cs.frame_advance_in_pause && cs.pause_display);
+  assert(!w.input_display_show && w.input_display_bg);
+  assert(w.input_display_lstick && w.input_display_rstick && w.input_display_buttons);
+  assert(w.input_display_style == render::InputDisplayStyle::Pro);
+  assert(w.input_display_size == render::InputDisplaySize::Small);
+  assert(w.input_display_corner == render::PanelCorner::BottomLeft);
+  assert(w.input_display_x == 30 && w.input_display_y == 800);
+  assert(cs.hide_in_game_menus && !cs.hide_over_item_wheel && cs.hide_world_over_item_wheel);
+  const auto& sb = features::savebackup_feature();
+  assert(!sb.auto_backup && !sb.backup_location && sb.backup_kinds == 2 && sb.hard_numbered);
+  assert(sb.archive_folder.empty());
+  const auto& fl = features::flaglog_feature();
+  assert(!fl.enabled && !fl.log_player_status && !fl.log_story);
+  assert(!features::hsstore_feature().show_overlay);
+  const auto& vm = features::voidmap_feature();
+  assert(!vm.shown && !vm.show_ground && vm.show_deadly && vm.show_ring && vm.show_shift && !vm.xray &&
+         vm.show_areas && vm.show_bounds);
+  assert(w.input_display_attach == features::WatchesFeature::WatchAttach::Off);
+  assert(cs.system_keyboard && features::placer_feature().take_link);
+  assert(!cs.watches_while_exploring && !cs.input_display_while_exploring);
+  assert(cs.remote_control);
+  // every bind whose key the file names, as the file says
+  for (const CommandMeta& meta : kCommandMeta) {
+    if (value_of(kOldIni, meta.key))
+      assert(binds_mean(kOldIni, meta.key, meta.id));
+  }
+  assert(binds().bind(Command::Levitate) == *parse_bind("L3"));
+  assert(binds().bind(Command::Freecam) == *parse_bind("R + rs-up"));
+  assert(bind_length(binds().bind(Command::Ragdoll)) == 0);
+  assert(bind_length(binds().bind(Command::FrameAdvance)) == 0);
+
+  // Written back: every value the same, in 0.0.18's order, nothing else changed or saved early.
+  run_frames(fs, 119, false);
+  assert(fs.read_text(kSettingsPath) == kOldIni);
+  features::warp_feature().arrival_cutscenes = true;
+  run_frames(fs, 1, false);
+  const std::string out = fs.read_text(kSettingsPath);
+  assert(out.starts_with("settings_version=2\ncheats=5119\n"
+                         "watch_list=0:0:0,1:0:0,6:0:0,2:0:0,3:0:0,5:0:0,14:0:1,17:0:0\n"
+                         "watches_shown=1\nwatches_header=1\nwatch_position=2\nwatch_x=30\n"
+                         "watch_y=600\nopacity=100\narrival_cutscenes=1\nlevitate=1\n"));
+  usize lines = 0;
+  for (usize i = 0; i < kOldIni.size();) {
+    const usize end = kOldIni.find('\n', i);
+    const std::string_view line = kOldIni.substr(i, end - i);
+    i = end + 1;
+    const std::string_view key = line.substr(0, line.find('='));
+    if (key.starts_with("bind_") || key == "arrival_cutscenes")
+      continue;
+    assert(value_of(out, key) == std::string(line.substr(key.size() + 1)));
+    ++lines;
+  }
+  assert(lines == 60);
+  for (const CommandMeta& meta : kCommandMeta)
+    assert(binds_mean(out, meta.key, meta.id));
+  assert(out.find("bind_menu=R + rs-down\n") < out.find("bind_freecam=") &&
+         out.find("markers_shown=1\n") < out.find("bind_menu="));
+  // settings 0.0.18 doesn't keep are not written; NEW-only ones go last
+  for (const auto key : {"hitboxes", "guard_vision", "interaction_ranges", "airwalls_xray",
+                         "enemy_health_xray", "lank", "no_void_outs", "hs_force", "memfile_session"})
+    assert(!value_of(out, key));
+  assert(out.find("fa_buffer_input=1\n") > out.find("bind_freecam="));
+
+  // A change with the menu open waits for it to close; a changed bind doesn't.
+  features::warp_feature().arrival_cutscenes = false;
+  run_frames(fs, 300, true);
+  assert(value_of(fs.read_text(kSettingsPath), "arrival_cutscenes") == "1");
+  binds().set_bind(Command::Ragdoll, *parse_bind("R3"));
+  run_frames(fs, 120, true);
+  assert(value_of(fs.read_text(kSettingsPath), "arrival_cutscenes") == "0");
+  assert(value_of(fs.read_text(kSettingsPath), "bind_ragdoll") == "R3");
+  binds().set_bind(Command::Ragdoll, kBindNone);
+}
+
+void test_old_values() {
+  auto& cs = core_settings();
+  auto& w = features::watches_feature();
+  test::FakeFileSystem fs;
+  // a file from before settings versions, with frame advance on R, values parsed as 0.0.18 does
+  put(fs, kSettingsPath,
+      "frame_advance=1\r\nframe_advance_button=1\nlevitate_speed=20.5\nlevitate_move_speed=0\n"
+      "opacity=55\nmenu_size=2\nlevitate=2\nbind_menu=\nbind_freecam=unbound\nbind_return=nonsense\n"
+      "watches=131079\nwatch_label_1=height\nwatch_position=6\nwatch_x=500\nwatch_y=1001\n"
+      "input_display_position=4\ninput_display_style=7\nsave_backup_kinds=3\nhitbox_styles=201\n"
+      "hitbox_collectables=5\ninteraction_range_parts=10\n levitate_through_walls=0\n"
+      "language=es\narchive_folder= Any% run/Forest \nunknown_key=1\n");
+  binds().reset_defaults();
+  auto& lev = features::levitate_feature();
+  lev.move_speed = 6;
+  lev.no_collision = true;
+  w.input_display_corner = render::PanelCorner::TopRight;
+  w.input_display_style = render::InputDisplayStyle::Pro;
+  features::savebackup_feature().backup_kinds = 1;
+  assert(load_settings(fs).has_value());
+  assert(!cs.frame_advance);  // version 0: frame advance off, once
+  assert(binds().bind(Command::FrameAdvance) == *parse_bind("R"));
+  assert(binds().bind(Command::FrameRun) == *parse_bind("R + L3"));
+  assert(binds().bind(Command::MenuOpen) == kCommandMeta[0].default_bind);  // needed: its default
+  assert(binds().bind(Command::MenuReturn) == kCommandMeta[1].default_bind);
+  assert(binds().bind(Command::Freecam) == *parse_bind("R + rs-up"));       // version 2
+  assert(lev.speed == 20 && lev.move_speed == 6 && lev.enabled);
+  assert(lev.no_collision);  // " levitate_through_walls" isn't the key
+  assert(cs.menu_opacity == 50 && cs.menu_scale == 40);
+  assert(cs.lang_index == 0);  // no es.json
+  using features::BuiltinWatch;
+  assert(w.builtin_enabled(BuiltinWatch::X) && w.builtin_enabled(BuiltinWatch::Y) &&
+         w.builtin_enabled(BuiltinWatch::Z) && w.builtin_enabled(BuiltinWatch::JsHeight));
+  assert(!w.builtin_enabled(BuiltinWatch::Facing) && !w.builtin_enabled(BuiltinWatch::Speed));
+  assert(w.builtin_label(BuiltinWatch::Y) == "height");
+  assert(w.watches_corner == render::PanelCorner::Custom);
+  assert(w.watches_x == 30 && w.watches_y == 600);  // y out of range: neither taken
+  assert(w.input_display_corner == render::PanelCorner::TopRight);  // top-centre: none here
+  assert(w.input_display_style == render::InputDisplayStyle::Row);
+  assert(features::savebackup_feature().backup_kinds == 1);
+  const auto& hv = features::hitview_feature();
+  // 201 = 0b11'00'10'01: attack outline, bump fill, invincible off, hurt 3 -> fill
+  assert(hv.style[features::kHitAttack] == features::kHitOutline);
+  assert(hv.style[features::kHitBump] == features::kHitFill);
+  assert(hv.style[features::kHitInvincible] == features::kHitOff);
+  assert(hv.style[features::kHitHurt] == features::kHitFill);
+  assert(hv.style[features::kHitPickup] == features::kHitFill);
+  const auto& iv = features::interactview_feature();
+  assert(!iv.parts[0] && iv.parts[1] && !iv.parts[2] && iv.parts[3]);
+  assert(features::savebackup_feature().archive_folder == " Any% run/Forest ");
+
+  // Updated from version 0: written with the version at the first chance, the old keys gone.
+  run_frames(fs, 120, false);
+  const std::string out = fs.read_text(kSettingsPath);
+  assert(value_of(out, "settings_version") == "2" && value_of(out, "frame_advance") == "0");
+  assert(value_of(out, "bind_advance") == "R" && value_of(out, "bind_run") == "R + L3");
+  assert(value_of(out, "watch_list") == "0:0:0,1:0:0,2:0:0,17:0:0");
+  assert(value_of(out, "watch_label_1") == "height");
+  assert(value_of(out, "watch_position") == "6" && value_of(out, "menu_size") == "2");
+  assert(value_of(out, "language") == "en");
+  assert(!value_of(out, "unknown_key") && !value_of(out, "frame_advance_button") &&
+         !value_of(out, "watches"));
+
+  // A language whose file is there is offered under its own name.
+  put(fs, "ootgz:/sloperinaGZ/lang/es.json", "{\"language\": \"Espa\xC3\xB1ol\", \"strings\": {}}");
+  put(fs, kSettingsPath, "settings_version=2\nlanguage=es\n");
+  assert(load_settings(fs).has_value());
+  assert(kLangCodes[static_cast<usize>(cs.lang_index)] == "es");
+  assert(lang_names()[static_cast<usize>(cs.lang_index)] == "Espanol" && lang_names()[0] == "english");
+  assert(lang_found(1) && !lang_found(2));
+  cs.lang_index = 0;
+  run_frames(fs, 120, false);
+  assert(value_of(fs.read_text(kSettingsPath), "language") == "en");
+}
+
+}  // namespace
+
 int main() {
   // 1. Settings round-trip via FakeFileSystem.
   test::FakeFileSystem fs;
-  core_settings().menu_scale = 3;
+  assert(load_settings(fs).has_value());  // none yet
+  core_settings().menu_scale = 48;
   core_settings().frame_advance = true;
   binds().set_mask(Command::MenuOpen, btn::L | btn::R);
 
   assert(save_settings(fs).has_value());
   const auto saved = fs.read_text(kSettingsPath);
-  assert(saved.find("menu_scale=3") != std::string::npos);
-  assert(saved.find("frame_advance=1") != std::string::npos);
+  assert(saved.find("menu_size=3\n") != std::string::npos);
+  assert(saved.find("frame_advance=1\n") != std::string::npos);
 
   // Reset and reload.
-  core_settings().menu_scale = 1;
+  core_settings().menu_scale = 32;
   core_settings().frame_advance = false;
   binds().reset_defaults();
   assert(load_settings(fs).has_value());
-  assert(core_settings().menu_scale == 3);
+  assert(core_settings().menu_scale == 48);
   assert(core_settings().frame_advance == true);
   assert(binds().mask(Command::MenuOpen) == (btn::L | btn::R));
+  binds().reset_defaults();
+
+  test_old_file();
+  test_old_values();
 
   // 2. Declarative MenuBuilder + navigation + CPU rasterizer across NVN formats.
   auto& ms = menu_system();
@@ -128,20 +406,19 @@ int main() {
   assert(lt.language_name() == "francais");
   assert(lt.count() == 3);
   assert(lt.translate("untranslated") == "untranslated");
-  assert(lt.translate("tab") == "a brc");  // \\r is kept as r
+  assert(lt.translate("tab") == "a brc");  // a \r escape is kept as r
   assert(lt.translate("euro") == "?5");
   assert(lt.translate("quote") == "say \"hi\"");
   assert(lt.translate("missing") == "missing");
 
-  // 5. Legacy settings.ini migration from sd:/ootgz/settings.ini.
+  // 5. Legacy settings.ini migration from sd:/ootgz/settings.ini: read, then saved in the new folder.
   test::FakeFileSystem fs2;
-  const std::string_view legacy_ini = "menu_scale=3\n";
-  assert(fs2.write_file(kLegacySettingsPath,
-                        {reinterpret_cast<const u8*>(legacy_ini.data()), legacy_ini.size()})
-             .has_value());
-  core_settings().menu_scale = 1;
+  put(fs2, kLegacySettingsPath, "settings_version=2\nmenu_size=3\n");
+  core_settings().menu_scale = 32;
   assert(load_settings(fs2).has_value());
-  assert(core_settings().menu_scale == 3 && core_settings().dirty);
+  assert(core_settings().menu_scale == 48);
+  run_frames(fs2, 120, false);
+  assert(value_of(fs2.read_text(kSettingsPath), "menu_size") == "3");
 
   // 6. BindManager::expand & OskState cursor insert/erase.
   FixedString<64> expanded;

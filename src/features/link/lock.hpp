@@ -13,7 +13,6 @@ class LockFeature final : public app::Feature {
   std::string_view name() const noexcept override { return "lock"; }
   void on_frame(bool menu_open) noexcept override;
   void on_menu(app::MenuBuilder& root) noexcept override;
-  void on_settings(app::SettingsVisitor& v) noexcept override;
   std::span<const app::FeatureVerb> remote_verbs() const noexcept override;
   bool remote_lock(std::string_view args, StringSink& out) noexcept;
 

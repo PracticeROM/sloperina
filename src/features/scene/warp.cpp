@@ -214,7 +214,7 @@ void WarpFeature::on_menu(app::MenuBuilder& root) noexcept {
 }
 
 void WarpFeature::on_settings(app::SettingsVisitor& v) noexcept {
-  v.visit("warp_arrival_cutscenes", arrival_cutscenes);
+  v.visit("arrival_cutscenes", arrival_cutscenes);
 }
 
 bool WarpFeature::remote_warp(std::string_view args, StringSink& out) noexcept {

@@ -208,8 +208,12 @@ void CheatsFeature::on_menu(app::MenuBuilder& root) noexcept {
 }
 
 void CheatsFeature::on_settings(app::SettingsVisitor& v) noexcept {
+  u32 bits = 0;  // a bit per Cheat, in its order (append only)
   for (usize i = 0; i < kCheatCount; ++i)
-    v.visit(kCheatMeta[i].key, flags_[i]);
+    bits |= static_cast<u32>(flags_[i]) << i;
+  v.visit("cheats", bits);
+  for (usize i = 0; i < kCheatCount; ++i)
+    flags_[i] = (bits >> i & 1u) != 0;
 }
 
 bool CheatsFeature::remote_cheat(std::string_view args, StringSink& out) noexcept {

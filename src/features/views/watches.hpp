@@ -169,6 +169,8 @@ class WatchesFeature final : public app::Feature {
 
  private:
   void ensure_builtins_init() noexcept;
+  void load_watch_list(app::SettingsVisitor& v) noexcept;
+  void save_watch_list(app::SettingsVisitor& v) noexcept;
   void format_builtin_value(BuiltinWatch id, StringSink& out) const noexcept;
 
   bool builtins_ready_ = false;

@@ -144,8 +144,8 @@ void EnemyHpFeature::on_menu(app::MenuBuilder& root) noexcept {
 }
 
 void EnemyHpFeature::on_settings(app::SettingsVisitor& s) noexcept {
-  s.visit("enemy_hp_shown", shown);
-  s.visit("enemy_hp_xray", xray);
+  s.visit("enemy_health", shown);
+  s.visit("enemy_health_xray", xray);
 }
 
 bool EnemyHpFeature::remote_enemyhp(std::string_view args, StringSink& out) noexcept {

@@ -987,15 +987,25 @@ void HitViewFeature::on_menu(app::MenuBuilder& root) noexcept {
 }
 
 void HitViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
-  s.visit("hitview_shown", shown);
-  s.visit("hitview_attack", style[kHitAttack]);
-  s.visit("hitview_bump", style[kHitBump]);
-  s.visit("hitview_invincible", style[kHitInvincible]);
-  s.visit("hitview_hurt", style[kHitHurt]);
-  s.visit("hitview_pickup", style[kHitPickup]);
-  s.visit("hitview_guard", guard);
-  s.visit("hitview_link_only", link_only);
-  s.visit("hitview_xray", xray);
+  s.visit("hitboxes", shown);
+  // two bits a part (attack, bump, invincible, hurt); collectables on their own; a style out of
+  // range is fill
+  i32 styles = 0;
+  for (usize p = 0; p < kHitPickup; ++p)
+    styles |= (style[p] & 3) << (2 * p);
+  s.visit("hitbox_styles", styles);
+  i32 pickup = style[kHitPickup];
+  s.visit("hitbox_collectables", pickup);
+  if (s.is_loading()) {
+    for (usize p = 0; p < kHitPickup; ++p) {
+      const i32 st = styles >> (2 * p) & 3;
+      style[p] = st <= kHitFill ? st : kHitFill;
+    }
+    style[kHitPickup] = pickup >= kHitOff && pickup <= kHitFill ? pickup : kHitFill;
+  }
+  s.visit("hitboxes_link_only", link_only);
+  s.visit("hitboxes_through_walls", xray);
+  s.visit("hitboxes_shield_guard", guard);
 }
 
 // Every body, drawn or not, of the actors whose name has `name` in it, or with "#<hex>" those whose
