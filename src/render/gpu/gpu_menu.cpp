@@ -270,6 +270,7 @@ struct MenuMetrics {
 // Result of measuring the panel contents.
 struct MenuLayout {
   f32 inner_w;
+  f32 value_right;  // the values' column: their right end, from the content's left (0: none)
   f32 list_h;
   usize list_rows;
   int hint_lines;
@@ -281,6 +282,7 @@ struct RowCtx {
   const MenuMetrics& m;
   f32 content_alpha;
   f32 list_x, val_right, content_right;
+  f32 value_right;  // the values' column's right end
   u64 now;
   bool drew_cursor;
 };
@@ -356,6 +358,8 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
   }
 
   f32 inner_w = m.scroll_gutter + label_col_w + (val_col_w > 0.0f ? (14.0f * fp_px + val_col_w) : 14.0f * fp_px);
+  // master's value column: right after the longest label and a gap, whatever else widens the box
+  const f32 value_right = val_col_w > 0.0f ? m.scroll_gutter + label_col_w + 14.0f * fp_px + val_col_w : 0.0f;
   // at least 0.7 of gz's width, which holds its longest hint in the rows the menu keeps for it (the
   // game's type is narrower than gz's cells)
   if (panel.is_menu && panel.cols > 2) {
@@ -413,6 +417,7 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
 
   MenuLayout lo{};
   lo.inner_w = inner_w;
+  lo.value_right = value_right;
   lo.list_h = list_h;
   lo.list_rows = list_rows;
   lo.hint_lines = hint_lines;
@@ -542,8 +547,9 @@ void draw_row_heading(const RowCtx& c, const RowMeta& rm, f32 ry) noexcept {
   const MenuMetrics& m = c.m;
   const std::string_view hlbl(rm.label.data());
   const f32 hy = ry + (m.heading_row_h - static_cast<f32>(m.heading_px)) * 0.65f;
-  push_text(c.list_x, hy, hlbl, FontFace::Bold, m.heading_px, rgb_to_gpu(kCrumbRgb, 0.95f * c.content_alpha));
-  const f32 hw = measure_text(hlbl, FontFace::Bold, m.heading_px);
+  // gz's heading style: dim, regular, a rule after it
+  push_text(c.list_x, hy, hlbl, FontFace::Regular, m.heading_px, rgb_to_gpu(kDimRgb, c.content_alpha));
+  const f32 hw = measure_text(hlbl, FontFace::Regular, m.heading_px);
   draw_faded_strip(c.list_x + hw + 6.0f * m.fp_px, c.content_right,
                    hy + static_cast<f32>(m.heading_px) * 0.55f, 1.0f * m.fp_px, 0.05f, 0.45f,
                    kDimRgb, 0.40f * c.content_alpha);
@@ -707,6 +713,7 @@ void draw_row_value(const RowCtx& c, const RowMeta& rm, f32 ry, f32 text_y, Font
                  rgb_to_gpu(rm.selected ? kSelectedRgb : kNormalRgb,
                             (rm.selected ? 1.0f : 0.55f) * content_alpha));
   } else if (rm.value[0] != '\0') {
+    const f32 val_right = c.value_right;
     const ValueParts parts = value_parts(rm.value.data());
     const std::string_view val = parts.shown;
     const GpuColor tcol = rgb_to_gpu(text_rgb, content_alpha);
@@ -812,13 +819,14 @@ void draw_menu_content(const TextPanel& panel, const MenuMetrics& m, const MenuL
 
   // Left scrollbar (drawn in every menu with list rows).
   const f32 list_top_y = cur_y;
-  if (!panel.edit_alone && lo.list_rows > 0) {
+  if (panel.is_menu && !panel.edit_alone && lo.list_rows > 0) {  // the menu's, not a tool's panel
     draw_scrollbar(cx0 + 1.0f * fp_px, list_top_y + 1.0f * fp_px, lo.list_h - 2.0f * fp_px,
                    panel.scroll_top, panel.scroll_visible, panel.scroll_total, fp_px, content_alpha);
   }
 
   // Item rows with PaOptionBtnL_00 cursor animations, left checkboxes, and SDF chevrons.
-  RowCtx rc{m, content_alpha, cx0 + m.scroll_gutter, content_right - 4.0f * fp_px, content_right, now,
+  RowCtx rc{m, content_alpha, cx0 + m.scroll_gutter, content_right - 4.0f * fp_px, content_right,
+            lo.value_right > 0.0f ? cx0 + lo.value_right - 4.0f * fp_px : content_right - 4.0f * fp_px, now,
             false};
   if (!panel.edit_alone) {
     for (usize r = 2; r < panel.rows && r < kPanelRows; ++r) {

@@ -109,7 +109,7 @@ void draw_disc(f32 cx, f32 cy, f32 radius, GpuColor col) noexcept {
 
 
 f32 draw_or_measure_glyph(u32 cp, f32 x, f32 y, i32 px_h, GpuColor c, bool draw) noexcept {
-  const i32 gem = static_cast<i32>(static_cast<f32>(px_h) * 1.15f + 0.5f);
+  const i32 gem = static_cast<i32>(static_cast<f32>(px_h) * 1.75f);  // gz's GLYPH_EM: drawn small in their em
   const auto* rg = game_font_glyph(FontFace::Glyphs, cp, gem);
   if (!rg || rg->w <= 0)
     return 0.0f;
@@ -163,18 +163,27 @@ constexpr std::array<ButtonWord, 31> kButtonWords = {{
 }};
 
 // Draws or measures text where Switch button tokens (e.g. "L:", "R + rs-down", "d-left/right")
-// are rendered as External font button glyphs.
+// are rendered as External font button glyphs (a ':' after one is the glyph's to say, so it's left
+// out); two spaces or more between words are a wider gap, as gz's hints part their instructions.
 f32 draw_or_measure_rich_text(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h,
                               GpuColor text_col, GpuColor btn_col, bool draw) noexcept {
   f32 cx = x;
   usize pos = 0;
   const f32 sp_w = measure_text(" ", face, px_h);
+  bool first = true;
   while (pos < text.size()) {
-    if (text[pos] == ' ') {
-      cx += sp_w;
+    usize spaces = 0;
+    while (pos < text.size() && text[pos] == ' ') {
+      ++spaces;
       ++pos;
-      continue;
     }
+    if (pos >= text.size())
+      break;
+    if (!first)
+      cx += spaces >= 2 ? static_cast<f32>(px_h) * 0.9f : sp_w * static_cast<f32>(spaces);
+    else
+      cx += sp_w * static_cast<f32>(spaces);
+    first = false;
     const usize start = pos;
     while (pos < text.size() && text[pos] != ' ')
       ++pos;
@@ -208,12 +217,16 @@ f32 draw_or_measure_rich_text(f32 x, f32 y, std::string_view text, FontFace face
       if (w1 > 0.0f) {
         if (!pre.empty()) {
           if (draw) push_text(cx, y, pre, face, px_h, text_col);
-          cx += measure_text(pre, face, px_h);
+          cx += measure_text(pre, face, px_h) + static_cast<f32>(px_h) * 0.08f;
         }
         cx += draw_or_measure_glyph(g1, cx, y, px_h, btn_col, draw);
         if (g2 != 0) {
+          if (draw) push_text(cx, y, "/", face, px_h, text_col);
+          cx += measure_text("/", face, px_h);
           cx += draw_or_measure_glyph(g2, cx, y, px_h, btn_col, draw);
         }
+        if (!post.empty() && post.front() == ':')
+          post.remove_prefix(1);
         if (!post.empty()) {
           if (draw) push_text(cx, y, post, face, px_h, text_col);
           cx += measure_text(post, face, px_h);
