@@ -39,6 +39,7 @@ constexpr usize kOwnMax = 4;
 constexpr f32 kContactMin = 20.0f;
 constexpr f32 kDiscR = 0.08f;
 constexpr int kDiscSides = 12;
+constexpr f32 kDiscAlpha = 0.85f;  // the discs nearly solid
 constexpr f32 kNormalLen = 0.25f;
 constexpr usize kMaxContacts = 32;
 constexpr f32 kTargetR = 0.25f;
@@ -49,6 +50,7 @@ constexpr u32 kBodySize = 0xC0;
 constexpr u32 kBodiesPerBlock = 42;
 constexpr u32 kMaxBodies = 20000;
 constexpr u32 kBodyPos = 0x30;
+constexpr u32 kBodyMotion = 0x80;
 constexpr u32 kBodyOwner = 0xB8;
 constexpr u32 kOwnerActor = 0x108;
 
@@ -125,6 +127,10 @@ u32 raw_frame() noexcept { return *reinterpret_cast<const volatile u32*>(s.frame
 void copy_body(u32 f) noexcept {
   const uptr c = s.cucco_body.load(std::memory_order_acquire);
   if (f > kTrailFrames || !c)
+    return;
+  // On the physics thread: asks the kernel directly (SafeMem's cache belongs to the game thread).
+  const auto r = platform::region_at(c + kBodyPos);
+  if (!r || !r->perm.has(MemPerm::Read) || c + kBodyPos + 12 > r->end())
     return;
   const auto* p = reinterpret_cast<const volatile f32*>(c + kBodyPos);
   s.cucco_at[f] = {p[0], p[1], p[2]};
@@ -206,8 +212,9 @@ uptr find_cucco_body(const game::GameEnv& env, uptr actor) noexcept {
           continue;
         const auto p = load_le<std::array<f32, 3>>(body + kBodyPos);
         if (shown++ < 8)
-          platform::log_printf("trail: cucco body %#lx world %u at (%.3f, %.3f, %.3f)",
+          platform::log_printf("trail: cucco body %#lx world %u motion %u at (%.3f, %.3f, %.3f)",
                                static_cast<unsigned long>(block + i * kBodySize), w,
+                               static_cast<unsigned>(load_le<u32>(body + kBodyMotion)),
                                static_cast<double>(p[0]), static_cast<double>(p[1]),
                                static_cast<double>(p[2]));
         if (w == 0 && !found)
@@ -319,10 +326,11 @@ void log_capture() noexcept {
   const usize nc = find_contacts(n, contacts);
   for (usize i = 0; i < nc; ++i) {
     const Contact& c = contacts[i];
-    platform::log_printf("trail: F%u bounce n (%.2f, %.2f, %.2f) at (%.3f, %.3f, %.3f): in %.1f/s, out %.1f/s",
+    platform::log_printf("trail: F%u bounce n (%.2f, %.2f, %.2f) at (%.3f, %.3f, %.3f): in %.1f/s, out %.1f/s (%.2f)",
                          s.steps[c.step].frame + 1, static_cast<double>(c.n.x), static_cast<double>(c.n.y),
                          static_cast<double>(c.n.z), static_cast<double>(c.at.x), static_cast<double>(c.at.y),
-                         static_cast<double>(c.at.z), static_cast<double>(-c.in), static_cast<double>(c.out));
+                         static_cast<double>(c.at.z), static_cast<double>(-c.in), static_cast<double>(c.out),
+                         c.in != 0 ? static_cast<double>(c.out / c.in) : 0.0);
   }
 }
 
@@ -459,10 +467,13 @@ void TrailFeature::on_frame(bool /*menu_open*/) noexcept {
                          static_cast<unsigned long>(watched), static_cast<double>(back),
                          static_cast<unsigned long>(s.armed_motion.load()));
   } else if (was == kArmed && st != kArmed && s.state.load() != kCapturing) {
+    const uptr record_now = game::cct_motion_record();
     platform::log_printf("trail: disarmed (no pull while it came back): %u calls, %u Link's, fastest %.1f/s, "
-                         "longest step %.3f m; another motion %#lx",
+                         "longest step %.3f m; his motion %#lx (now %#lx), another %#lx",
                          s.n_calls.load(), s.n_link.load(), static_cast<double>(fast_sqrtf(s.fastest2.load())),
                          static_cast<double>(fast_sqrtf(s.longest2.load())),
+                         static_cast<unsigned long>(s.armed_motion.load()),
+                         static_cast<unsigned long>(record_now ? record_now - 0x10 : 0),
                          static_cast<unsigned long>(s.other_motion.load()));
   }
   set_slot(env, st == kArmed || st == kCapturing ? reinterpret_cast<uptr>(&trail_step) : 0);
@@ -512,7 +523,7 @@ void TrailFeature::on_overlay(render::Overlay3D& ov) noexcept {
   // Each contact: a disc square to its normal, and a line out of it along the normal.
   std::array<Contact, kMaxContacts> contacts{};
   const usize nc = find_contacts(count, contacts);
-  const u32 fill = render::palette::with_alpha(kBounce, render::palette::kHitFaceAlpha);
+  const u32 fill = render::palette::with_alpha(kBounce, kDiscAlpha);
   for (usize i = 0; i < nc; ++i) {
     const Contact& c = contacts[i];
     ov.line(c.at, c.at + c.n * kNormalLen, kBounce);
