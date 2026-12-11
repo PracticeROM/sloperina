@@ -55,6 +55,7 @@ constexpr u32 kBodiesPerBlock = 42;
 constexpr u32 kMaxBodies = 20000;
 
 constexpr u32 kBodyPos = 0x30;
+constexpr u32 kBodyFlags = 0x50;
 constexpr u32 kBodyAabbMax = 0x60;
 constexpr u32 kBodyShape = 0x78;
 constexpr u32 kBodyOwner = 0xB8;
@@ -1111,9 +1112,10 @@ static usize list_bodies(std::string_view name, StringSink& out) noexcept {
   if (!env)
     return 0;
   const bool by_number = name.front() == '#';
-  u32 want = 0;
-  for (const char c : sv_slice(name, 1))
-    want = want * 16 + static_cast<u32>(c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
+  const auto number = by_number ? parse_u64(sv_slice(name, 1), 16) : std::optional<u64>{0};
+  if (!number || *number > 0xFFFFFFFFu)  // not a number: no layer object has it
+    return 0;
+  const u32 want = static_cast<u32>(*number);
   usize n = 0;
   for (u32 w = 0; w < 2; ++w) {
     const uptr world = game::phive_world_ptr(w);
@@ -1188,7 +1190,7 @@ static usize list_found(StringSink& out) noexcept {
     out.cat(state, " layer ");
     alt_hex(out, lo ? rd_ptr(env, lo, 8) : 0);
     out.cat(" flags ");
-    alt_hex(out, env.read_or<u32>(f.body + 0x50));
+    alt_hex(out, env.read_or<u32>(f.body + kBodyFlags));
     out.cat(" owner ");
     alt_hex(out, owner);
     out.cat(' ', Fixed{f.distance, 1}, " m at ", Fixed{p.x, 2}, ' ', Fixed{p.y, 2}, ' ', Fixed{p.z, 2}, '\n');
