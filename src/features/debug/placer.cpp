@@ -799,7 +799,7 @@ bool PlacerFeature::start(PlacerMode m, std::string_view actor_name) noexcept {
   g.target = g.hover = 0;
   g.raised = false;
   g.cycle_made = false;
-  g.cycle_at = g.place_at = g.places_at = -1;
+  g.place_at = -1;
   g.places_made = false;
   g.n_cycle = 0;
   g.focus = g.spot;
