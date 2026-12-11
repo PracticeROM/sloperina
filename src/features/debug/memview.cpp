@@ -431,12 +431,10 @@ void MemViewFeature::on_menu(app::MenuBuilder& root) noexcept {
       auto* pg = app::menu_system().page(page_id_);
       if (!pg)
         return;
-      // main's start the first time; then wherever it was left (0 included).
-      pg->on_enter = [this]() noexcept {
-        if (!shown_)
-          goto_addr(at_main());
-        shown_ = true;
-      };
+      // main's start from the first; then wherever it was left (0 included).
+      if (!shown_)
+        goto_addr(at_main());
+      shown_ = true;
       m.dynamic_value(
            "", [this](StringSink& out) noexcept { format_address(out); }, true,
            [this]() noexcept { start_address_edit(); }, [this](int dir) noexcept { page(dir); })
