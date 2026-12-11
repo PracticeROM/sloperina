@@ -304,7 +304,7 @@ int log_count() noexcept {
 
 int max_top(int count) noexcept { return count > kLogRows ? count - kLogRows : 0; }
 
-constinit u16 g_log_page = 0;
+constinit u16 g_log_page = app::MenuBuilder::kNoPage;  // set when the page is built
 constinit u16 g_log_filter_item = 0;
 constinit std::array<std::string_view, kFilterFirstType + kMaxLogTypes> g_log_type_names{};
 constinit FixedString<160> g_log_hint{};

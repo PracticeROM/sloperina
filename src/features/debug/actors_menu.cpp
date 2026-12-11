@@ -200,7 +200,12 @@ int full_index(usize g, usize row) noexcept {
   return at < g_full[g].n ? g_full[g].match[at] : -1;
 }
 
-constinit std::array<u16, kFullLists.size()> g_full_page{};  // the page each list is on
+// the page each list is on (none until it's built)
+constinit std::array<u16, kFullLists.size()> g_full_page = [] {
+  std::array<u16, kFullLists.size()> pages{};
+  pages.fill(app::MenuBuilder::kNoPage);
+  return pages;
+}();
 
 // Keeps the window in range, and the scroll bar beside it told where it is.
 void full_window(usize g) noexcept {
