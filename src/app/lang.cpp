@@ -1,10 +1,12 @@
 #include "app/lang.hpp"
 
 #include <array>
+#include <cstdarg>
 #include <cstring>
 
 #include "core/hash.hpp"
 #include "core/string.hpp"
+#include "platform/libc_imports.hpp"
 #include "platform/log.hpp"
 
 namespace gz::app {
@@ -296,6 +298,21 @@ std::string_view LangTable::translate(std::string_view en) const noexcept {
 std::string_view LangTable::translate_fmt(std::string_view en) const noexcept {
   const std::string_view t = translate(en);
   return format_specs_compatible(en, t) ? t : en;
+}
+
+void trf(StringSink& out, const char* en_fmt, ...) noexcept {
+  if (!en_fmt)
+    return;
+  const char* fmt = lang_table().translate_fmt(en_fmt).data();
+  std::array<char, 256> buf{};
+  va_list ap;
+  va_start(ap, en_fmt);
+  const int n = vsnprintf(buf.data(), buf.size(), fmt, ap);
+  va_end(ap);
+  if (n > 0) {
+    const usize len = static_cast<usize>(n) < buf.size() - 1 ? static_cast<usize>(n) : buf.size() - 1;
+    out.append({buf.data(), len});
+  }
 }
 
 }  // namespace gz::app
