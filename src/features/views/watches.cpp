@@ -918,7 +918,9 @@ bool WatchesFeature::entry_address(const WatchEntry& e, uptr& addr, WatchType& t
       found = env.build->frame_counter ? env.main_base + env.build->frame_counter : 0;
       type = WatchType::U32;
       break;
-    case W::Map:  // the GameData string's own bytes: not reachable from here yet
+    case W::Map:
+      if (const auto gd = game::active_gamedata())
+        found = gd->str_addr(game::field::kCurrentMap.hash).value_or(0);
       type = WatchType::X8;
       break;
     case W::JsHeight:

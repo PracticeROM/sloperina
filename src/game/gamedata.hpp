@@ -147,6 +147,8 @@ class GameData {
   bool set_enum(u32 hash, u32 value) const noexcept;
 
   std::optional<FixedString<64>> get_str(u32 hash) const noexcept;
+  // Where a String64 field's text is (for a memory watch on it).
+  std::optional<uptr> str_addr(u32 hash) const noexcept;
   bool set_str(u32 hash, std::string_view value) const noexcept;
   // Sets a 16-byte string field through the game's own setter (NUL-terminated `value`).
   bool set_str16(u32 hash, const char* value) const noexcept;
