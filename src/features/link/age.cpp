@@ -3,7 +3,6 @@
 #include <array>
 
 #include "app/binds.hpp"
-#include "app/runtime.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
 #include "core/hash.hpp"
@@ -11,6 +10,7 @@
 #include "features/scene/warp.hpp"
 #include "game/gamedata.hpp"
 #include "game/generated/data.h"
+#include "game/link.hpp"
 #include "platform/log.hpp"
 #include "render/cpu_ui.hpp"
 
@@ -67,28 +67,68 @@ bool resolve_age_version(std::string_view name, int age, FixedString<64>& out) n
   return find_warp_map(out.view()) != nullptr;
 }
 
-bool pick_reload_target(std::string_view map_name, std::string_view last_start,
-                        const warp_map_t*& out_map, const spawn_t*& out_spawn) noexcept {
-  const warp_map_t* wm = find_warp_map(map_name);
-  if (!wm || wm->n <= 0)
+// Where a reload goes: a map and start point from the warp list, or for a map the list doesn't name (houses,
+// shops...) its last start point, arriving as from a warp song (no starter actor needed).
+struct ReloadTarget {
+  std::string_view map;
+  std::string_view spawn;
+  bool has_starter = false;
+  std::string_view event;
+};
+
+ReloadTarget listed_spawn(const spawn_t& sp, std::string_view map) noexcept {
+  return {map, sp.pos, sp.starter != 0, sp.event};
+}
+
+// The spawn to reload map at: the start point Link last arrived at, else an entrance an exit leads to, else the
+// map's first.
+bool find_reload_spawn(const warp_map_t& wm, std::string_view last_start, ReloadTarget& out) noexcept {
+  if (wm.n <= 0)
     return false;
-  out_map = wm;
   if (!last_start.empty()) {
-    for (int k = 0; k < wm->n; ++k) {
-      const auto& sp = data_spawns[wm->first + k];
+    for (int k = 0; k < wm.n; ++k) {
+      const auto& sp = data_spawns[wm.first + k];
       if (last_start == sp.pos) {
-        out_spawn = &sp;
+        out = listed_spawn(sp, wm.name);
         return true;
       }
     }
   }
-  for (int k = 0; k < wm->n; ++k) {
-    if (data_spawns[wm->first + k].starter != 0) {
-      out_spawn = &data_spawns[wm->first + k];
+  for (int k = 0; k < wm.n; ++k) {
+    if (data_spawns[wm.first + k].starter != 0) {
+      out = listed_spawn(data_spawns[wm.first + k], wm.name);
       return true;
     }
   }
-  out_spawn = &data_spawns[wm->first];
+  out = listed_spawn(data_spawns[wm.first], wm.name);
+  return true;
+}
+
+bool pick_reload_target(std::string_view map_name, std::string_view last_start, bool allow_fallback_pos,
+                        ReloadTarget& out) noexcept {
+  if (const warp_map_t* wm = find_warp_map(map_name))
+    return find_reload_spawn(*wm, last_start, out);
+  if (last_start.empty() && !allow_fallback_pos)
+    return false;
+  out = {map_name, last_start.empty() ? std::string_view{"StartPos_00"} : last_start, false, {}};
+  return true;
+}
+
+// The spawn the last warp went to in map `map_name`, as the warp list has it (a map it doesn't name: no starter).
+bool last_warp_target(std::string_view map_name, ReloadTarget& out) noexcept {
+  const std::string_view spawn = warp_feature().last_target_spawn();
+  if (spawn.empty() || warp_feature().last_target_map() != map_name)
+    return false;
+  out = {map_name, spawn, false, {}};
+  if (const warp_map_t* wm = find_warp_map(map_name)) {
+    for (int k = 0; k < wm->n; ++k) {
+      const auto& sp = data_spawns[wm->first + k];
+      if (spawn == sp.pos) {
+        out = listed_spawn(sp, map_name);
+        break;
+      }
+    }
+  }
   return true;
 }
 
@@ -134,7 +174,15 @@ void AgeFeature::apply_age(int age) noexcept {
   if (!gd.has_value())
     return;
   const bool to_child = (age == kAgeChild);
-  (void)gd->set_bool(game::field::kIsChildhood, to_child);
+  {
+    const auto sword = gd->get_str(game::field::kEquipWeapon);
+    const auto shield = gd->get_str(game::field::kEquipShield);
+    const std::string_view sword_name = sword ? sword->view() : std::string_view{"?"};
+    const std::string_view shield_name = shield ? shield->view() : std::string_view{"?"};
+    platform::log_printf("age: %s (sword %.*s, shield %.*s)", to_child ? "child" : "adult",
+                         static_cast<int>(sword_name.size()), sword_name.data(),
+                         static_cast<int>(shield_name.size()), shield_name.data());
+  }
 
   auto swap_str = [&](u32 a, u32 b) {
     auto sa = gd->get_str(a);
@@ -148,9 +196,14 @@ void AgeFeature::apply_age(int age) noexcept {
   swap_str(game::field::kEquipShield, kFieldOtherShield);
 
   if (to_child) {
-    (void)gd->set_str(game::field::kEquipTunic, "");
-    (void)gd->set_str(game::field::kEquipBoots, "");
+    // Adult-only tunics and boots come off; anything else stays on.
+    for (const u32 slot : {game::field::kEquipTunic, game::field::kEquipBoots}) {
+      const auto item = gd->get_str(slot);
+      if (item.has_value() && item->view().starts_with("Armor_Adult_"))
+        (void)gd->set_str(slot, "");
+    }
   }
+  (void)gd->set_bool(game::field::kIsChildhood, to_child);
 }
 
 // Records the age and tunic/boots to restore if the warp that follows is cancelled.
@@ -168,6 +221,7 @@ void AgeFeature::hold_override(bool on) noexcept {
   holding_override_ = on;
   if (auto gd = game::active_gamedata(); gd.has_value())
     (void)gd->set_bool(kFieldSetChildManually, on);
+  platform::log_printf("override age: override %s", on ? "on" : "off");
 }
 
 void AgeFeature::set_override(int age) noexcept {
@@ -187,7 +241,7 @@ void AgeFeature::force_age(int age, int current_age) noexcept {
     apply_age(age);
   }
   wanted_age_ = kAgeNone;
-  hold_started_ = app::runtime_state().frames_run;
+  hold_started_ = game::frame_counter();
   hold_reserved_ = 0;
   holding_override_ = false;
   hold_override(true);
@@ -199,8 +253,10 @@ void AgeFeature::prepare_warp() noexcept {
     return;
   }
   const int cur = current();
-  if (cur < 0)
+  if (cur < 0) {
+    render::post_notice("override age: game data not found");
     return;
+  }
   force_age(override_age_, cur);
 }
 
@@ -225,67 +281,71 @@ void AgeFeature::reload_scene() noexcept {
                        static_cast<int>(cur_map->size()), cur_map->view().data(),
                        static_cast<int>(target_map.size()), target_map.data(),
                        static_cast<int>(last_start.size()), last_start.view().data(), cur_age, target_age);
-  const warp_map_t* wm = nullptr;
-  const spawn_t* sp = nullptr;
-  if (!pick_reload_target(target_map.view(), last_start.view(), wm, sp)) {
+  ReloadTarget target{};
+  if (!pick_reload_target(target_map.view(), last_start.view(), false, target)) {
     render::post_notice("can't reload: no start point known for this map");
     return;
   }
-  const std::string_view spawn_name = sp->pos;
-  const bool has_starter = sp->starter != 0;
 
-  if (cur_age >= 0 && target_age >= 0 && target_age != cur_age) {
+  if (target_age != cur_age) {
     if (undo_age_ < 0)
       remember_age(cur_age);
+    else if (target_age == undo_age_)
+      undo_age_ = kAgeNone;  // a second reload, back to the age the map is loaded at
     apply_age(target_age);
   }
   wanted_age_ = kAgeNone;
-  warp_feature().start_warp(target_map.view(), spawn_name, has_starter, {}, false);
+  warp_feature().start_warp(target.map, target.spawn, target.has_starter, target.event, false);
   app::menu_system().set_open(false);
 }
 
 bool AgeFeature::reload_map_as(int age) noexcept {
   auto gd = game::active_gamedata();
-  if (!gd.has_value())
-    return false;
-  auto cur_map = gd->get_str(game::field::kCurrentMap);
+  const auto cur_map = gd ? gd->get_str(game::field::kCurrentMap) : std::nullopt;
   const int cur_age = current();
-  if (!cur_map.has_value() || cur_map->empty() || cur_age < 0)
+  if (!cur_map.has_value() || cur_map->empty() || cur_age < 0) {
+    render::post_notice("can't reload: game data not found");
     return false;
-  const auto last_start = gd->get_str(game::field::kReservedSpawn).value_or(FixedString<64>{});
-  const warp_map_t* wm = nullptr;
-  const spawn_t* sp = nullptr;
-  if (!pick_reload_target(cur_map->view(), last_start.view(), wm, sp))
-    return false;
-  std::string_view spawn_name = sp->pos;
-  const bool has_starter = sp->starter != 0;
-  if (last_start.empty() && warp_feature().last_target_map() == cur_map->view() &&
-      !warp_feature().last_target_spawn().empty()) {
-    spawn_name = warp_feature().last_target_spawn();
   }
+  const auto last_start = gd->get_str(game::field::kReservedSpawn).value_or(FixedString<64>{});
+  ReloadTarget target{};
+  if (!pick_reload_target(cur_map->view(), last_start.view(), false, target)) {
+    render::post_notice("can't reload: no start point known for this map");
+    return false;
+  }
+  // He came by a warp from the menu: back to that spawn, not the map's first.
+  if (last_start.empty())
+    (void)last_warp_target(cur_map->view(), target);
+  // The spawn may point into the warp's own copy of its name, which the new warp overwrites.
+  FixedString<64> spawn_name{};
+  spawn_name.assign(target.spawn);
+  platform::log_printf("reload: %.*s as %s at %.*s, last start point \"%.*s\", age %d -> %d",
+                       static_cast<int>(cur_map->size()), cur_map->view().data(),
+                       age == kAgeChild ? "child" : "adult", static_cast<int>(spawn_name.size()),
+                       spawn_name.data(), static_cast<int>(last_start.size()), last_start.view().data(),
+                       cur_age, age);
   force_age(age == kAgeChild ? kAgeChild : kAgeAdult, cur_age);
-  warp_feature().start_warp(cur_map->view(), spawn_name, has_starter, {}, false);
+  warp_feature().start_warp(cur_map->view(), spawn_name.view(), target.has_starter, target.event, false);
   return true;
 }
 
 bool AgeFeature::warp_to_silent(std::string_view map_name, std::string_view last_start,
-                                bool /*have_pos*/) noexcept {
-  if (map_name.empty())
+                                bool have_pos) noexcept {
+  ReloadTarget target{};
+  if (map_name.empty() || !pick_reload_target(map_name, last_start, have_pos, target))
     return false;
-  const warp_map_t* wm = nullptr;
-  const spawn_t* sp = nullptr;
-  if (!pick_reload_target(map_name, last_start, wm, sp))
-    return false;
+  platform::log_printf("reload: %.*s, start point \"%.*s\" (memfile load)", static_cast<int>(map_name.size()),
+                       map_name.data(), static_cast<int>(target.spawn.size()), target.spawn.data());
   wanted_age_ = kAgeNone;
   undo_age_ = kAgeNone;
-  warp_feature().start_warp(wm->name, sp->pos, sp->starter != 0, {}, true);
+  warp_feature().start_warp(target.map, target.spawn, target.has_starter, target.event, true);
   return true;
 }
 
 void AgeFeature::override_age_frame() noexcept {
   if (!holding_override_)
     return;
-  const u32 now = app::runtime_state().frames_run;
+  const u32 now = game::frame_counter();
   if (warp_feature().pending())
     hold_started_ = now;
   if (warp_feature().abandoned() || (now - hold_started_) > kOverrideMaxFrames) {
@@ -304,8 +364,8 @@ void AgeFeature::override_age_frame() noexcept {
 
 void AgeFeature::on_frame(bool menu_open) noexcept {
   override_age_frame();
-  if (!menu_open && app::binds().triggered(app::Command::ReloadMap))
-    reload_scene();
+  if (!menu_open && app::binds().triggered(app::Command::ReloadMap))  // unbound unless given buttons
+    act_reload();
   if (undo_age_ < 0 || warp_feature().pending())
     return;
   if (warp_feature().abandoned()) {
@@ -316,7 +376,7 @@ void AgeFeature::on_frame(bool menu_open) noexcept {
         (void)gd->set_str(game::field::kEquipTunic, undo_tunic_.view());
         (void)gd->set_str(game::field::kEquipBoots, undo_boots_.view());
       }
-      platform::log_raw("age: undone after warp cancelled");
+      render::post_notice("age change undone: the map didn't reload");
     }
   }
   undo_age_ = kAgeNone;
