@@ -151,46 +151,8 @@ void emit_guide_gpu(const GuideFrame& in, i32 tex_w, i32 tex_h, f32 fp_px, f32 o
                          : std::max(g_guide_alpha - kGuideFadeStep, 0.0f);
   if (g_guide_alpha <= 0.0f)
     return;
-  GuideFrame guide{};
-  guide.alpha = g_guide_alpha;
-  const std::string_view text(g_guide_shown.data());
-  if (text.empty())
-    return;
-  const i32 px_h = static_cast<i32>(9.0f * fp_px + 0.5f);
-  const f32 row_h = 14.0f * fp_px;
-  const f32 pad_em = 0.9f * static_cast<f32>(px_h);
-  const f32 fade_em = 2.5f * static_cast<f32>(px_h);
-  const GpuColor tc = rgb_to_gpu(kNormalRgb, guide.alpha);
-  const GpuColor bc = rgb_to_gpu(kSelectedRgb, guide.alpha);
-
-  std::string_view lines[3]{};
-  f32 widths[3]{};
-  int n = 0;
-  usize pos = 0;
-  f32 max_w = 0.0f;
-  while (pos < text.size() && n < 3) {
-    const usize nl = text.find('\n', pos);
-    lines[n] = (nl == std::string_view::npos) ? sv_slice(text, pos) : sv_slice(text, pos, nl - pos);
-    widths[n] = draw_or_measure_rich_text(0.0f, 0.0f, lines[n], FontFace::Regular, px_h, tc, bc, false);
-    if (widths[n] > max_w) max_w = widths[n];
-    ++n;
-    if (nl == std::string_view::npos)
-      break;
-    pos = nl + 1;
-  }
-  if (n == 0)
-    return;
-
-  const f32 band_w = max_w + (pad_em + fade_em) * 2.0f;
-  const f32 band_h = static_cast<f32>(n) * row_h + 6.0f * fp_px;
-  const f32 bx = (static_cast<f32>(tex_w) - band_w) * 0.5f;
-  const f32 by = static_cast<f32>(tex_h) - 8.0f * fp_px - 6.0f * fp_px - band_h;  // over the margin
-  draw_band(bx, by, band_w, band_h, fade_em, fade_em, 0.0f, 0.0f, opacity * guide.alpha);
-  for (int i = 0; i < n; ++i) {
-    const f32 lx = (static_cast<f32>(tex_w) - widths[i]) * 0.5f;
-    const f32 ly = by + 3.0f * fp_px + static_cast<f32>(i) * row_h + (row_h - static_cast<f32>(px_h)) * 0.5f;
-    (void)draw_or_measure_rich_text(lx, ly, lines[i], FontFace::Regular, px_h, tc, bc, true);
-  }
+  (void)opacity;  // its band at the guide's own fade, as 0.0.18's
+  emit_guide_band_gpu(std::string_view(g_guide_shown.data()), tex_w, tex_h, fp_px, g_guide_alpha);
 }
 
 // gz's rows of text with no band (the notices, the splash), as 0.0.18 draws them in the game's type: a

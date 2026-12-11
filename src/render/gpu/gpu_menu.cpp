@@ -1618,6 +1618,52 @@ i32 menu_rows_for(i32 area_h, f32 fp) noexcept {
   return fit < 6 ? 6 : fit > 26 ? 26 : fit;
 }
 
+// The control guide (nativeui.c's nativeui_guide): its lines of hint words (button names as glyphs) on
+// the band the watches sit on, fading out at both ends, centred across the picture's foot.
+void emit_guide_band_gpu(std::string_view text, i32 tex_w, i32 tex_h, f32 fp, f32 alpha) noexcept {
+  if (text.empty() || alpha <= 0.0f)
+    return;
+  constexpr f32 kGuideRowFp = 14.0f, kGuidePadEm = 0.9f, kGuideFadeEm = 2.5f, kGuideUpFp = 6.0f;
+  constexpr int kGuideLines = 3;
+  fp_px = fp;
+  g_scale = static_cast<i32>(fp * static_cast<f32>(kScaleOne) + 0.5f);
+  const i32 margin = 8 * g_scale / kScaleOne;
+  static constinit GRow empty{};
+  MRow r{};
+  r.g = &empty;
+  r.kind = kHint;
+  r.cols = kCols;
+  r.switch_from = r.indent_from = kCols;
+  r.opens_at = -1;
+  r.h = kGuideRowFp * fp_px;
+  row_metrics(r);
+  gpu_fade = alpha;  // the band and its words fade in and out together
+  int from[kGuideLines]{}, to[kGuideLines]{}, lines = 0;
+  f32 line_w[kGuideLines]{}, text_w = 0.0f;
+  const int len = static_cast<int>(text.size());
+  for (int i = 0; i <= len && lines < kGuideLines;) {
+    int e = i;
+    while (e < len && text[static_cast<usize>(e)] != '\n')
+      ++e;
+    from[lines] = i, to[lines] = e;
+    line_w[lines] = hint_words(r, text, i, e, 0.0f, false);
+    text_w = line_w[lines] > text_w ? line_w[lines] : text_w;
+    ++lines;
+    i = e + 1;
+  }
+  const f32 fade = static_cast<f32>(r.em) * kGuideFadeEm, pad = static_cast<f32>(r.em) * kGuidePadEm;
+  const f32 bw = text_w + 2.0f * (fade + pad), bh = r.h * static_cast<f32>(lines) + pad;
+  const f32 x = (static_cast<f32>(tex_w) - bw) / 2.0f;
+  const f32 y = static_cast<f32>(tex_h) - static_cast<f32>(margin) - kGuideUpFp * fp_px - bh;
+  draw_band(x, y, bw, bh, fade, fade, 0.0f, 0.0f, alpha);
+  for (int l = 0; l < lines; ++l) {
+    gpu_x = x + fade + pad + (text_w - line_w[l]) / 2.0f;
+    gpu_y = y + pad / 2.0f + r.h * static_cast<f32>(l);
+    hint_words(r, text, from[l], to[l], 0.0f, true);
+  }
+  gpu_fade = 1.0f;
+}
+
 void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept {
   if (!panel.visible || panel.rows == 0)
     return;
