@@ -38,6 +38,9 @@ bool EventSkipFeature::skip_now() noexcept {
     return false;
   }
   const EventSkip result = game::skip_current_event();
+  // (a refused or failed skip still restarts the wait of one before it, with no more repeats)
+  waited_ = 0;
+  repeat_ = result == EventSkip::Timeline;
   switch (result) {
     case EventSkip::Timeline:
       render::post_notice("cutscene skipped");
@@ -53,8 +56,6 @@ bool EventSkipFeature::skip_now() noexcept {
       return false;
   }
   waiting_ = true;
-  repeat_ = result == EventSkip::Timeline;
-  waited_ = 0;
   return true;
 }
 

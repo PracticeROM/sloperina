@@ -29,11 +29,12 @@ enum class EventSkip : u8 {
   Ended,       // stopped the current flow and requested the event end
 };
 // Asks every flow's timeline player to skip (FINDINGS "event skip"); the best result among them.
-EventSkip skip_event_timelines() noexcept;
+// With `log`, a line a flow to the log.
+EventSkip skip_event_timelines(bool log = false) noexcept;
 // Ends the running event as the manager's own cancel does: bit 11 on its current flow, and the
 // event's end requested.
 bool end_current_event() noexcept;
-// Skips the running event's timelines, or ends it when none is playing.
+// Skips the running event's timelines (logging each flow), or ends it when none is playing.
 EventSkip skip_current_event() noexcept;
 
 // Submits Dm_SY_BancChangeGo to EventMgr with the exact exit parameters.
