@@ -15,6 +15,7 @@
 #include "platform/svc.hpp"
 #include "platform/time.hpp"
 #include "render/cpu_ui.hpp"
+#include "render/gpu/ui_text.hpp"
 #include "render/gpu_ui.hpp"
 #include "render/nvn_types.hpp"
 #include "render/overlay3d.hpp"
@@ -65,6 +66,7 @@ struct NvnFns {
   void (*cmd_copy_to_buffer)(NvnCommandBuffer*, const NvnTexture*, const void*, const NvnRegion*,
                              NvnAddr, int) = nullptr;
   void (*pool_finalize)(NvnMemoryPool*) = nullptr;
+  void (*cmd_copy_stride)(NvnCommandBuffer*, isize) = nullptr;
 };
 
 // A slot's command memory, and the CPU panels' pixels, taken the first time they're drawn on the
@@ -243,8 +245,9 @@ bool load_nvn_procs() noexcept {
   auto load_opt = [&]<typename Fn>(Fn& dst, const char* name) {
     dst = reinterpret_cast<Fn>(g_real_getproc(g_device, name));
   };
-  if (!g_fn.pool.load(g_device, g_real_getproc)) {
-    platform::log_raw("NVN has no nvnMemoryPool functions");
+  const char* missing = "nvnMemoryPool";
+  if (!g_fn.pool.load(g_device, g_real_getproc, &missing)) {
+    platform::log_printf("NVN has no %s", missing);
     return false;
   }
   load(g_fn.cmd_init, "nvnCommandBufferInitialize");
@@ -265,6 +268,7 @@ bool load_nvn_procs() noexcept {
   load_opt(g_fn.cmd_scissor, "nvnCommandBufferSetScissor");
   load_opt(g_fn.cmd_copy_to_buffer, "nvnCommandBufferCopyTextureToBuffer");
   load_opt(g_fn.pool_finalize, "nvnMemoryPoolFinalize");
+  load_opt(g_fn.cmd_copy_stride, "nvnCommandBufferSetCopyRowStride");
   return ok;
 }
 
@@ -311,7 +315,10 @@ bool init_render_slots() noexcept {
     s.fenced = false;
   }
   g_ready = true;
-  platform::log_raw("on-screen drawing ready");
+  using OriginFn = int (*)(const NvnDevice*);
+  const auto origin = reinterpret_cast<OriginFn>(g_real_getproc(g_device, "nvnDeviceGetWindowOriginMode"));
+  platform::log_printf("on-screen drawing ready (scale %d, origin %s)", gz_auto_scale(g_fn.tex_height(first)),
+                       origin && origin(g_device) == 0 ? "lower left" : "upper left");
   return true;
 }
 
@@ -326,23 +333,48 @@ bool wait_gpu_idle() noexcept {
   return true;
 }
 
-// The CPU panels' pixels of every slot, the first time a panel is drawn on the CPU.
+// The CPU panels' pixels of every slot, the first time a panel is drawn on the CPU; without the
+// memory, tried again every kPixelsRetryFrames presents (gz's).
+constexpr u32 kPixelsRetryFrames = 300;
+constinit u32 g_pixels_retry_at = 0;
+constinit bool g_pixels_warned = false;
+
 bool pixels_take() noexcept {
   if (g_pixels_held)
     return true;
+  const u32 now = g_presents.load(std::memory_order_relaxed);
+  if (static_cast<i32>(now - g_pixels_retry_at) < 0)
+    return false;
+  bool pooled = true;
   for (auto& s : g_slots) {
-    if (s.pix_mem)
-      continue;
     s.pix_mem = GameBuf::alloc(kPixelBufSize, kPage);
-    const int pool_flags = (NvnPoolFlag::CpuUncached | NvnPoolFlag::GpuCached).raw();
+    // uncached for the GPU too, as gz's: the CPU rewrites them at the same places every other present
+    const int pool_flags = (NvnPoolFlag::CpuUncached | NvnPoolFlag::GpuUncached).raw();
     if (!s.pix_mem ||
         !g_fn.pool.make_pool(g_device, &s.pix_pool, s.pix_mem.data(), kPixelBufSize, pool_flags)) {
+      pooled = s.pix_mem ? false : pooled;
       s.pix_mem = GameBuf{};
+      for (auto& t : g_slots) {  // not half taken: what was had goes back
+        if (&t == &s)
+          break;
+        if (g_fn.pool_finalize)
+          g_fn.pool_finalize(&t.pix_pool);
+        t.pix_mem = GameBuf{};
+        t.pix_gpu_addr = 0;
+      }
+      if (!g_pixels_warned)
+        platform::log_printf("on-screen drawing: %s for the panels (%u KiB) on the CPU; trying again",
+                             pooled ? "no memory" : "no memory pool",
+                             static_cast<unsigned>(kSlots * kPixelBufSize / 1024));
+      g_pixels_warned = true;
+      g_pixels_retry_at = now + kPixelsRetryFrames;
       return false;
     }
     s.pix_gpu_addr = g_fn.pool.address(&s.pix_pool);
   }
   g_pixels_held = true;
+  platform::log_printf("on-screen drawing: %u KiB for the panels on the CPU",
+                       static_cast<unsigned>(kSlots * kPixelBufSize / 1024));
   return true;
 }
 
@@ -384,6 +416,8 @@ NvnRect visible_area(const NvnWindow* window, i32 tw, i32 th) noexcept {
 }
 
 // Equal-size formats share the buffers; another size isn't drawn on.
+void drop_kept_picture() noexcept;
+
 bool accept_format(int format) noexcept {
   if (format == g_swapchain_format)
     return true;
@@ -397,6 +431,7 @@ bool accept_format(int format) noexcept {
   }
   g_warned_format = false;
   g_swapchain_format = format;
+  drop_kept_picture();  // kept in the other format: not copied back raw
   platform::log_printf("swapchain format changed from %d to %d; drawing continues", previous,
                        format);
   return true;
@@ -406,6 +441,7 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
   auto& ch = cpu_ui_channel();
   ch.acquire();
   const auto& frame = ch.read_buf();
+  gpu::use_ui_words(&frame.menu);
 
   auto& ov_ch = overlay3d_channel();
   ov_ch.acquire();
@@ -467,10 +503,10 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
     }
   }
 
-  if (!gpu_ui_ready()) {
-    (void)gpu_ui_init(g_device, g_real_getproc);
-    if (gpu_ui_ready() && !pixels_give_back())  // their memory first: the GPU's drawing needs some
+  if (!gpu_ui_ready() && gpu_ui_can_init()) {
+    if (!pixels_give_back())  // their memory first: the GPU's drawing needs some
       return;
+    (void)gpu_ui_init(g_device, g_real_getproc);
   }
 
   g_fn.cmd_add_command(&slot.cmd, &slot.pool, 0, kCmdMemSize);
@@ -504,11 +540,19 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
       const auto sz = rasterize_panel(panel, fmt, slot.pix_mem.data() + buf_off, kPixelBufSize - buf_off);
       if (sz.w <= 0 || sz.h <= 0)
         return RasterSize{};
-      const PanelPos at = place(sz.w, sz.h);
-      if (at.x < 0 || at.y < 0 || at.x + sz.w > area.w || at.y + sz.h > area.h)
+      PanelPos at = place(sz.w, sz.h);
+      // kept on screen as gz's: not above the margin, cut at the right and bottom margins
+      at.y = at.y < margin ? margin : at.y;
+      const i32 w = sz.w < area.w - at.x - margin ? sz.w : area.w - at.x - margin;
+      const i32 h = sz.h < area.h - at.y - margin ? sz.h : area.h - at.y - margin;
+      if (at.x < 0 || w <= 0 || h <= 0 || (w < sz.w && !g_fn.cmd_copy_stride))
         return RasterSize{};
-      const NvnRegion region{area.x + at.x, area.y + at.y, 0, sz.w, sz.h, 1};
+      if (w < sz.w)
+        g_fn.cmd_copy_stride(&slot.cmd, static_cast<isize>(sz.w) * static_cast<isize>(bpp));
+      const NvnRegion region{area.x + at.x, area.y + at.y, 0, w, h, 1};
       g_fn.cmd_copy_to_texture(&slot.cmd, slot.pix_gpu_addr + buf_off, tex, nullptr, &region, 0);
+      if (w < sz.w)
+        g_fn.cmd_copy_stride(&slot.cmd, 0);
       buf_off += static_cast<usize>(sz.w) * static_cast<usize>(sz.h) * bpp;
       drew_any = true;
       return sz;
@@ -519,6 +563,8 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
     gz_watches_panel(frame.watches, scale, panel);
     emit(panel, [&](i32 w, i32 h) {
       const PanelPos at = gz_place(frame.watches.corner, frame.watches.x, frame.watches.y, w, h, area.w, area.h, margin);
+      if (frame.watches.corner == PanelCorner::Custom && area.w > 0 && area.h > 0)
+        set_panel_drawn_at(MovedPanel::Watches, at.x * 1000 / area.w, at.y * 1000 / area.h);
       if (frame.watches.corner == PanelCorner::BottomRight)
         watches_top_right = at.y;
       if (frame.watches.corner == PanelCorner::BottomLeft)
@@ -529,11 +575,16 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
     emit(panel, [&](i32 w, i32 h) {
       PanelPos at = gz_place(frame.input_display.corner, frame.input_display.x, frame.input_display.y, w, h, area.w,
                              area.h, margin);
+      if (frame.input_display.corner == PanelCorner::Custom && area.w > 0 && area.h > 0)
+        set_panel_drawn_at(MovedPanel::InputDisplay, at.x * 1000 / area.w, at.y * 1000 / area.h);
       if (frame.input_display.corner == PanelCorner::BottomLeft && watches_top_left >= 0 && at.y + h > watches_top_left)
         at.y = watches_top_left - h;
       return at;
     });
-    gz_log_panel(frame.log_notices, scale, panel);
+    if (frame.splash.visible)  // the start-up splash in the log's place while it shows (gz's)
+      gz_splash_panel(frame.splash, scale, panel);
+    else
+      gz_log_panel(frame.log_notices, scale, panel);
     emit(panel, [&](i32 w, i32 h) {
       PanelPos at = gz_place(PanelCorner::BottomRight, 0, 0, w, h, area.w, area.h, margin);
       if (watches_top_right >= 0 && at.y + h > watches_top_right)
@@ -582,6 +633,9 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
 
   const NvnHandle handle = g_fn.cmd_end(&slot.cmd);
   if (drew_any) {
+#if defined(__aarch64__)
+    __asm__ volatile("dsb sy" ::: "memory");  // the panels' pixels reach memory before the GPU copies them
+#endif
     g_fn.queue_submit(queue, 1, &handle);
     g_fn.queue_fence(queue, &slot.sync, kNvnSyncAllGpuComplete, 0);
     slot.fenced = true;
@@ -589,7 +643,11 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
     if (!g_on_screen) {
       g_on_screen = true;
       set_drawn_on_screen();
-      platform::log_printf("drawing on screen: %dx%d of %dx%d", area.w, area.h, tw, th);
+      // gz's menu scale in 16ths: the size chosen, else the screen's, at most what the start-up's allows
+      const i32 most = gz_auto_scale(g_fn.tex_height(g_swapchain[0])) * 16;
+      i32 menu_scale = frame.scale_units >= 16 ? frame.scale_units : gz_auto_scale(area.h) * 16;
+      menu_scale = menu_scale > most ? most : menu_scale;
+      platform::log_printf("drawing on screen: scale %d/16 on %dx%d", menu_scale, tw, th);
     }
   }
 }
@@ -628,11 +686,6 @@ constinit bool g_frozen = false;
 constinit NvnQueue* g_present_queue = nullptr;
 constinit NvnWindow* g_present_window = nullptr;
 constinit u32 g_held_presents = 0;
-// "Is the picture still presented, by the game or by us?" over the first second of a pause.
-constinit u32 g_stats_presents = 0;
-constinit u32 g_stats_held = 0;
-constinit u64 g_stats_since = 0;
-constinit bool g_stats_logged = true;
 constinit std::atomic<bool> g_present_lock{false};
 
 // The game's presents (its render thread) and ours while frame advance holds it (the game's
@@ -642,6 +695,11 @@ void lock_present() noexcept {
     platform::svc::sleep_ns(0);
 }
 void unlock_present() noexcept { g_present_lock.store(false, std::memory_order_release); }
+
+void drop_kept_picture() noexcept {
+  g_clean_valid = false;
+  g_clean_wanted = false;
+}
 
 bool clean_target_matches(int width, int height, int format) noexcept {
   return nvn_same_target(width, height, format, g_clean_w, g_clean_h, g_swapchain_format);
@@ -687,7 +745,7 @@ bool clean_ready() noexcept {
   const i32 h = g_fn.tex_height(first);
   const usize bpp = nvn_format_bpp(g_swapchain_format);
   const usize size = (static_cast<usize>(w) * static_cast<usize>(h) * bpp + kPage - 1) & ~(kPage - 1);
-  if (bpp == 0 || bpp > 4 || size > kCleanMaxBytes) {
+  if (bpp == 0 || size > kCleanMaxBytes) {  // (gz's own test: the bytes, whatever the format)
     static constinit bool warned = false;
     if (!warned)
       platform::log_printf(
@@ -860,13 +918,22 @@ struct ProcHook {
   void* (*install)(void*) noexcept;
 };
 
-constexpr std::array<ProcHook, 9> kProcHooks = {{
+constexpr std::array<ProcHook, 6> kProcHooks = {{
     {"nvnDeviceGetProcAddress", &install_proc<g_real_getproc, &hook_getproc>},
     {"nvnQueuePresentTexture", &install_proc<g_real_present, &hook_present>},
     {"nvnWindowBuilderSetTextures", &install_proc<g_real_set_textures, &hook_set_textures>},
     {"nvnDeviceInitialize", &install_proc<g_real_device_init, &hook_device_init>},
     {"nvnCommandBufferSetTexturePool", &install_proc<g_real_set_texture_pool, &hook_set_texture_pool>},
     {"nvnCommandBufferSetSamplerPool", &install_proc<g_real_set_sampler_pool, &hook_set_sampler_pool>},
+}};
+
+// Debugging only (the frame trace's calls, the HUD test, rtbinds): the game's render target binds,
+// recordings and submits wrapped. Off, as in 0.0.18's release build, which wraps none of them.
+#ifndef FRAMETRACE_HOOKS
+#define FRAMETRACE_HOOKS 0
+#endif
+constexpr bool kWrapGameCalls = FRAMETRACE_HOOKS != 0;
+constexpr std::array<ProcHook, 3> kTraceProcHooks = {{
     {"nvnCommandBufferSetRenderTargets", &install_proc<g_real_set_rt, &hook_set_rt>},
     {"nvnCommandBufferEndRecording", &install_proc<g_real_end_rec, &hook_end_rec>},
     {"nvnQueueSubmitCommands", &install_proc<g_real_submit, &hook_submit>},
@@ -882,6 +949,12 @@ void* wrap_proc(const char* name, void* proc) noexcept {
   for (const auto& [proc_name, install] : kProcHooks) {
     if (sv == proc_name)
       return install(proc);
+  }
+  if constexpr (kWrapGameCalls) {
+    for (const auto& [proc_name, install] : kTraceProcHooks) {
+      if (sv == proc_name)
+        return install(proc);
+    }
   }
   return proc;
 }
@@ -949,12 +1022,6 @@ void nvn_freeze(bool paused) noexcept {
   if (paused == g_frozen)
     return;
   g_frozen = paused;  // a pause whose memory couldn't be had isn't asked again
-  if (paused) {
-    g_stats_presents = g_presents.load(std::memory_order_relaxed);
-    g_stats_held = g_held_presents;
-    g_stats_since = 0;
-    g_stats_logged = false;
-  }
   if (g_held_state == HeldState::Failed)
     return;
   lock_present();
@@ -964,17 +1031,6 @@ void nvn_freeze(bool paused) noexcept {
 }
 
 bool nvn_present_held() noexcept {
-  if (g_frozen && !g_stats_logged) {
-    const u64 now = platform::monotonic_ticks();
-    if (!g_stats_since) {
-      g_stats_since = now ? now : 1;
-    } else if (now - g_stats_since > platform::tick_frequency()) {
-      g_stats_logged = true;
-      platform::log_printf("frame advance: %u presents by the game, %u of ours in the first second paused",
-                           g_presents.load(std::memory_order_relaxed) - g_stats_presents,
-                           g_held_presents - g_stats_held);
-    }
-  }
   if (!g_clean_valid)
     return false;
   lock_present();

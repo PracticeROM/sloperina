@@ -1229,8 +1229,9 @@ usize PlacerFeature::fill_panel(render::CpuUiFrame& ui, const PanelText& t, uptr
       line.push_back(' ');
     line.cat(num.view());
     p.put_text(0, row, line.view(), 0xFFFFFFu);
-    p.set_row_meta(row, render::RowKind::Line, 2, false, line.view());
+    p.set_row_meta(row, render::RowKind::Line, 1, false, line.view());
     p.row_meta[row].plain = true;
+    p.row_meta[row].shifted = true;  // under its heading, as the menu's items are
     ++row;
   }
   p.rows = row;

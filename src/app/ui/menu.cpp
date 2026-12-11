@@ -4,6 +4,7 @@
 #include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
+#include "app/ui/osk.hpp"
 #include "core/state_machine.hpp"
 #include "core/string.hpp"
 #include "platform/log.hpp"
@@ -126,6 +127,57 @@ render::GamePic effective_icon(const MenuItem& it) noexcept {
   return it.icon;
 }
 
+// In a run of items (between two lines of text, at one indent) the labels line up round the game's
+// pictures of items: each item starts as far in as the run's pictures push the labels after them, less
+// its own. A checkbox doesn't push the others in. Not "return", nor rows laid out by their own text (an
+// icon first, gz's grid, no label).
+bool selectable(const MenuItem& it) noexcept {
+  if (std::holds_alternative<LabelData>(it.data) || std::holds_alternative<HeadingData>(it.data))
+    return false;
+  const auto* dv = std::get_if<DynamicValueData>(&it.data);
+  return !dv || dv->selectable;
+}
+
+bool lines_up(const MenuItem& it) noexcept {
+  return selectable(it) && !std::holds_alternative<BackData>(it.data) && it.gfx_icon == 0 &&
+         !it.grid && !it.label.empty();
+}
+
+usize picture_lead(const MenuItem& it) noexcept { return picture_shown(it) ? kPictureCells : 0; }
+
+usize label_pad(const MenuPage& p, usize index) noexcept {
+  const MenuItem& it = p.items[index];
+  if (!lines_up(it))
+    return 0;
+  usize most = picture_lead(it);
+  for (int dir = -1; dir <= 1; dir += 2) {
+    for (isize i = static_cast<isize>(index) + dir; i >= 0 && i < static_cast<isize>(p.items.size()); i += dir) {
+      const MenuItem& o = p.items[static_cast<usize>(i)];
+      if (!selectable(o) || o.indent != it.indent)
+        break;
+      if (lines_up(o) && picture_lead(o) > most)
+        most = picture_lead(o);
+    }
+  }
+  return most - picture_lead(it);
+}
+
+// The characters more a number's value can take than it does now (its maximum's).
+usize number_reserve(const MenuItem& it) noexcept {
+  FixedString<24> now, most;
+  if (const auto* ir = std::get_if<IntRangeData>(&it.data); ir && ir->ptr && !ir->format) {
+    now.cat(*ir->ptr);
+    most.cat(ir->max_val);
+  } else if (const auto* nd = std::get_if<NumberData>(&it.data); nd && nd->max && !nd->format && nd->get) {
+    const i32 v = nd->get(), max = nd->max();
+    if (v == kNumUnknown || max == kNumUnknown)
+      return 0;
+    now.cat(v);
+    most.cat(max);
+  }
+  return most.size() > now.size() ? most.size() - now.size() : 0;
+}
+
 // Translates `raw` and expands its "{key}" placeholders.
 template <usize N>
 FixedString<N> expand_tr(std::string_view raw) noexcept {
@@ -135,9 +187,9 @@ FixedString<N> expand_tr(std::string_view raw) noexcept {
   return out;
 }
 
-// Item count excluding footer rows.
+// Item count excluding footer rows (a footer as big as the page is none, as gz's).
 usize list_end_of(const MenuPage& p) noexcept {
-  return p.items.size() > p.footer ? p.items.size() - p.footer : 0;
+  return p.footer > 0 && p.footer < p.items.size() ? p.items.size() - p.footer : p.items.size();
 }
 
 bool is_heading(const MenuItem& it) noexcept { return std::holds_alternative<HeadingData>(it.data); }
@@ -381,15 +433,8 @@ const MenuItem& MenuItems::operator[](usize i) const noexcept {
 }
 
 bool MenuItems::push_back(const MenuItem& it) noexcept {
-  if (full()) {
-    static constinit bool warned = false;
-    if (!warned)
-      platform::log_printf(count_ >= kMaxItemsPerPage ? "menu: more than %u items in a menu"
-                                                      : "menu pool full (%u items in this menu)",
-                           static_cast<unsigned>(count_));
-    warned = true;
+  if (full())
     return false;
-  }
   if (count_ % kMenuChunkItems == 0) {
     const u16 chunk = g_items.n_given_back > 0 ? g_items.given_back[--g_items.n_given_back]
                                                : static_cast<u16>(g_items.n_used++);
@@ -418,6 +463,7 @@ void MenuSystem::reset() noexcept {
   pages_.clear();
   MenuItems::reset_pool();
   stack_.clear();
+  current_ = 0;
   open_ = false;
   nav_dir_ = 0;
   select_held_ = false;
@@ -449,22 +495,25 @@ MenuPage* MenuSystem::page(u16 id) noexcept {
 }
 
 usize MenuSystem::effective_visible_rows() const noexcept {
-  if (visible_rows_ != 0)
-    return visible_rows_;
   const usize fit = static_cast<usize>(render::menu_rows_fit());
   return fit < kMinVisibleRows ? kMinVisibleRows : fit > kMaxVisibleRows ? kMaxVisibleRows : fit;
 }
 
 void MenuSystem::item_line(const MenuItem& it, StringSink& out) noexcept {
-  const auto label = expand_tr<128>(it.label);
-  if (it.gfx_icon != 0)
-    out.append("# ");
+  // as long as gz's line on its grid: an icon (two cells for a folder or a floppy) and a space before the
+  // whole line, a checkbox's two cells, the game's picture (two cells) and a space before the label
+  FixedString<128> label;
   if (picture_shown(it))
-    out.append("## ");
+    label.append("## ");
+  label.append(expand_tr<128>(it.label).view());
+  if (const u8 k = it.gfx_icon; k != 0)
+    out.append(k == render::gfx_icon::kFolder || (k >= render::gfx_icon::kFolderAdd && k <= render::gfx_icon::kSaveAdd)
+                   ? "#. "
+                   : "# ");
   std::visit(Overloaded{
                  [&](const SubmenuData&) noexcept { out.cat(label.view(), " >"); },
                  [&](const ToggleData& t) noexcept {
-                   out.append(t.has_binding() && t.read() ? "[x]" : "[ ]");
+                   out.append(t.has_binding() && t.read() ? "[x" : "[ ");
                    if (t.text) {
                      FixedString<64> v;
                      auto vs = v.sink();
@@ -510,7 +559,7 @@ void MenuSystem::item_line(const MenuItem& it, StringSink& out) noexcept {
                      out.cat(" / ", max);
                  },
                  [&](const DynamicValueData& dv) noexcept {
-                   FixedString<64> v;
+                   FixedString<128> v;
                    if (dv.format) {
                      auto vs = v.sink();
                      dv.format(vs);
@@ -527,7 +576,7 @@ void MenuSystem::item_line(const MenuItem& it, StringSink& out) noexcept {
                      out.append(label.view());
                      return;
                    }
-                   FixedString<64> v;
+                   FixedString<96> v;
                    auto vs = v.sink();
                    a.text(vs);
                    out.cat(label.view(), "  ", v.view());
@@ -553,11 +602,13 @@ MenuSystem::Measured MenuSystem::measure(const MenuPage& p) const noexcept {
   me.title_rows = 1;
   me.hint_rows = 1;
   // The widest item line (from column 0), and a list inside's longest line.
-  for (const MenuItem& it : p.items) {
+  for (usize i = 0; i < p.items.size(); ++i) {
+    const MenuItem& it = p.items[i];
     FixedString<kGfxCols * 2> line;
     auto sink = line.sink();
     item_line(it, sink);
-    usize w = kItemCol + static_cast<usize>(it.indent) * kMenuIndent + line.size();
+    usize w = kItemCol + static_cast<usize>(it.indent) * kMenuIndent + label_pad(p, i) + line.size() +
+              number_reserve(it);
     if (const auto* ch = std::get_if<ChoiceData>(&it.data)) {  // room for its longest choice
       usize longest = 0;
       for (const auto opt : ch->options)
@@ -608,12 +659,37 @@ MenuSystem::Measured MenuSystem::measure(const MenuPage& p) const noexcept {
   return me;
 }
 
-void MenuSystem::set_visible_rows(usize rows) noexcept {
-  if (rows < kMinVisibleRows)
-    rows = kMinVisibleRows;
-  if (rows > kMaxVisibleRows)
-    rows = kMaxVisibleRows;
-  visible_rows_ = rows;
+MenuSystem::OverLayout MenuSystem::over_layout(std::string_view title, usize items_w,
+                                               std::span<const std::string_view> hints) const noexcept {
+  OverLayout l{};
+  usize wrap_w = items_w < kItemCol + kHintMinW ? kHintMinW : items_w - kItemCol;
+  wrap_w = wrap_w > kGfxCols - kItemCol ? kGfxCols - kItemCol : wrap_w;
+  usize hint_w = 0;
+  for (const std::string_view h : hints)
+    measure_hint(expand_tr<256>(h).view(), wrap_w, l.hint_rows, hint_w);
+  usize title_w = items_w > kItemCol + hint_w ? items_w : kItemCol + hint_w;
+  if (title_w < kItemCol + kHintMinW)
+    title_w = kItemCol + kHintMinW;
+  else if (title_w > kGfxCols)
+    title_w = kGfxCols;
+  std::array<std::string_view, kMaxMenuDepth> path{};
+  usize depth = 0;
+  if (open_)
+    for (const u16 id : stack_)
+      if (id < pages_.size() && depth + 1 < path.size())
+        path[depth++] = tr(pages_[id].title);
+  path[depth++] = tr(title);
+  std::array<FixedString<kGfxCols + 1>, kTitleMaxRows> lines{};
+  l.title_rows = crumb_lines({path.data(), depth}, title_w, lines);
+  usize width = items_w > kItemCol + hint_w ? items_w : kItemCol + hint_w;
+  for (usize k = 0; k < l.title_rows; ++k) {
+    if (k > 0)
+      l.crumb.push_back('\n');
+    l.crumb.append(lines[k].view());
+    width = lines[k].size() > width ? lines[k].size() : width;
+  }
+  l.cols = width < kGfxCols ? width : kGfxCols;
+  return l;
 }
 
 void MenuSystem::ensure_valid_cursor(MenuPage& p) noexcept {
@@ -642,17 +718,30 @@ void MenuSystem::ensure_valid_cursor(MenuPage& p) noexcept {
       if ((found = is_selectable(p.items[i])))
         p.cursor = i;
     }
+    // a row of buttons reached from a line that isn't one: on its first button, as gz's move does
+    if (auto* b = found ? std::get_if<ButtonsData>(&p.items[p.cursor].data) : nullptr; b && b->n_parts > 1)
+      b->part = 0;
   }
   update_scroll(p);
 }
 
+// Measured again for another page, when its items change, with a button held, every 30 frames
+// (render counts them), and when the breadcrumb's pages or the edit's hint change.
 const MenuSystem::Measured& MenuSystem::measured(const MenuPage& p) const noexcept {
-  const bool same = measured_n_ != 0 && measured_for_ == &p && measured_n_ == p.items.size() + 1;
-  if (same && !input_held_ && ++measured_age_ < 30)
+  u32 key = 2166136261u;
+  for (const u16 id : stack_)
+    key = (key ^ id) * 16777619u;
+  key = (key ^ (edit_fn_ ? 1u : 0u)) * 16777619u;
+  key = (key ^ static_cast<u32>(reinterpret_cast<uptr>(edit_hint_.data()))) * 16777619u;
+  key = (key ^ static_cast<u32>(edit_hint_.size())) * 16777619u;
+  const bool same = measured_n_ != 0 && measured_for_ == &p && measured_n_ == p.items.size() + 1 &&
+                    measured_key_ == key;
+  if (same && !input_held_ && measured_age_ < 30)
     return measured_;
   measured_ = measure(p);
   measured_for_ = &p;
   measured_n_ = p.items.size() + 1;
+  measured_key_ = key;
   measured_age_ = 0;
   return measured_;
 }
@@ -690,8 +779,8 @@ MenuSystem::ScrollLayout MenuSystem::compute_scroll_layout(const MenuPage& p) co
 
 // Keeps the selection in view in the scrolling rows. p.scroll counts from the first of them.
 void MenuSystem::update_scroll(MenuPage& p) noexcept {
-  const auto [list_end, pinned, end, scroll_count, visible] = compute_scroll_layout(p);
-  (void)scroll_count;
+  const ScrollLayout l = compute_scroll_layout(p);
+  const usize pinned = l.scroll_start, end = l.scroll_end, visible = l.avail;
   usize scroll = pinned + p.scroll;
   if (p.cursor >= end) {  // on an item pinned at the end: only kept in range
     if (scroll + visible > end)
@@ -702,12 +791,12 @@ void MenuSystem::update_scroll(MenuPage& p) noexcept {
     return;
   }
   // Headings and text just above the cursor come into view with it, and the read-only lines
-  // under it (under a menu's return).
+  // under it (under a menu's return), up to the rows pinned at the end.
   usize top = p.cursor;
   while (top > pinned && !is_selectable(p.items[top - 1]) && p.cursor - (top - 1) < visible)
     --top;
   usize bottom = p.cursor;
-  while (bottom + 1 < list_end && !is_selectable(p.items[bottom + 1]) && bottom + 1 - top < visible)
+  while (bottom + 1 < end && !is_selectable(p.items[bottom + 1]) && bottom + 1 - top < visible)
     ++bottom;
   if (p.scroll_text) {
     // scrolled by the d-pad: only kept in range
@@ -716,8 +805,8 @@ void MenuSystem::update_scroll(MenuPage& p) noexcept {
   } else if (bottom >= scroll + visible) {
     scroll = bottom - visible + 1;
   }
-  if (scroll + visible > list_end)
-    scroll = list_end > visible ? list_end - visible : 0;
+  if (scroll + visible > end)
+    scroll = end > visible ? end - visible : 0;
   if (scroll < pinned)
     scroll = pinned;
   p.scroll = scroll - pinned;
@@ -743,6 +832,22 @@ void MenuSystem::finalize_pages() noexcept {
   }
 }
 
+void MenuSystem::rebuild_chain() noexcept {
+  std::array<u16, kMaxMenuDepth> up{};
+  usize n = 0;
+  for (u16 id = current_; id < pages_.size() && n < up.size(); id = pages_[id].parent()) {
+    bool seen = false;
+    for (usize k = 0; k < n && !seen; ++k)
+      seen = up[k] == id;
+    if (seen)
+      break;
+    up[n++] = id;
+  }
+  stack_.clear();
+  while (n > 0)
+    stack_.push_back(up[--n]);
+}
+
 void MenuSystem::set_open(bool o) noexcept {
   open_ = o;
   nav_dir_ = 0;
@@ -750,29 +855,58 @@ void MenuSystem::set_open(bool o) noexcept {
   select_used_as_mod_ = false;
   if (!open_) {
     stop_edit();
-    if (stack_.size() == 1 && stack_.back() != 0)
-      stack_.clear();
+    // the keyboard is one of the menu's pages to gz: it goes with the menu, and comes back with it
+    if (ui::osk().active())
+      ui::osk().suspend(true);
+    // it reopens on the same page, unless that has no parent: then at the top
+    if (const MenuPage* p = page(current_); !p || p->parent() == kNoMenuPage)
+      current_ = 0;
+    rebuild_chain();
     return;
   }
-  if (stack_.empty() && !pages_.empty())
-    stack_.push_back(0);
-  if (auto* p = page(current_page())) {
+  ui::osk().suspend(false);
+  if (current_ >= pages_.size())
+    current_ = 0;
+  rebuild_chain();
+  if (auto* p = page(current_)) {
     if (p->on_enter)
       p->on_enter();
     ensure_valid_cursor(*p);
   }
 }
 
+void MenuSystem::link_page(u16 page_id, u16 parent) noexcept {
+  if (MenuPage* p = page(page_id)) {
+    p->set_parent(parent);
+    p->linked = true;
+  }
+}
+
 void MenuSystem::goto_page(u16 page_id) noexcept {
   if (page_id >= pages_.size())
     return;
-  if (!stack_.full())
-    stack_.push_back(page_id);
+  stop_edit();
+  ui::osk().close();
+  MenuPage& target = pages_[page_id];
+  // a page no row opens takes the one it's opened from as its parent (not the top, nor a page it
+  // is already above)
+  bool above = false;
+  for (const u16 id : stack_)
+    above = above || id == page_id;
+  if (!target.linked && page_id != root_page() && !above)
+    target.set_parent(current_);
+  current_ = page_id;
+  rebuild_chain();
   nav_dir_ = 1;
-  if (auto* sub = page(page_id)) {
-    if (sub->on_enter)
-      sub->on_enter();
-    ensure_valid_cursor(*sub);
+  if (target.on_enter)
+    target.on_enter();
+  ensure_valid_cursor(target);
+}
+
+void MenuSystem::show_item(usize index) noexcept {
+  if (MenuPage* p = page(current_); p && index < p->items.size()) {
+    p->cursor = index;
+    update_scroll(*p);
   }
 }
 
@@ -783,6 +917,9 @@ void MenuSystem::refresh_page(u16 page_id) noexcept {
 
 void MenuSystem::start_edit(MenuEditFn fn, std::string_view hint, bool alone) noexcept {
   edit_fn_ = fn;
+  edit_page_ = current_;
+  const MenuPage* p = page(current_);
+  edit_row_ = p ? p->cursor : 0;
   edit_hint_ = hint;
   edit_alone_ = alone;
 }
@@ -845,10 +982,9 @@ void MenuSystem::adjust_item(int delta, bool big) noexcept {
   MenuItem& it = p->items[p->cursor];
   std::visit(Overloaded{
                  [delta](ToggleData& t) noexcept {
-                   // d-left sets false, d-right sets true.
-                   const bool next = (delta > 0);
-                   if (t.has_binding() && t.read() != next) {
-                     t.write(next);
+                   // d-left sets false, d-right sets true, whatever the box shows (gz's setter runs)
+                   if (t.has_binding()) {
+                     t.write(delta > 0);
                      t.on_change();
                    }
                  },
@@ -886,10 +1022,8 @@ void MenuSystem::adjust_item(int delta, bool big) noexcept {
                    const i32 n = static_cast<i32>(ch.options.size());
                    // unknown: start at the first
                    const i32 next = cur < 0 ? 0 : ((cur + delta) % n + n) % n;
-                   if (next != cur) {
-                     ch.write_index(next);
-                     ch.on_change();
-                   }
+                   ch.write_index(next);
+                   ch.on_change();
                  },
                  [delta](ActionData& a) noexcept {
                    if (a.on_change)
@@ -910,10 +1044,7 @@ void MenuSystem::activate_item() noexcept {
     return;
   MenuItem& it = p->items[p->cursor];
   std::visit(Overloaded{
-                 [this](const SubmenuData& sm) noexcept {
-                   if (!stack_.full())
-                     goto_page(sm.target_page);
-                 },
+                 [this](const SubmenuData& sm) noexcept { goto_page(sm.target_page); },
                  [](ToggleData& t) noexcept {
                    if (t.has_binding()) {
                      t.write(!t.read());
@@ -1007,11 +1138,12 @@ void MenuSystem::go_back() noexcept {
     stop_edit();
     return;
   }
-  if (stack_.size() > 1) {
-    stack_.pop_back();
+  const MenuPage* p = page(current_);
+  if (p && p->parent() < pages_.size()) {
+    current_ = p->parent();
+    rebuild_chain();
     nav_dir_ = -1;
-    if (auto* p = page(current_page()))
-      ensure_valid_cursor(*p);
+    ensure_valid_cursor(pages_[current_]);
   } else {
     set_open(false);
   }
@@ -1020,59 +1152,27 @@ void MenuSystem::go_back() noexcept {
 void MenuSystem::open_alone(u16 page_id) noexcept {
   if (page_id >= pages_.size())
     return;
-  stack_.clear();
-  stack_.push_back(page_id);
+  stop_edit();
+  ui::osk().close();
+  pages_[page_id].set_parent(kNoMenuPage);  // B or return closes the menu
+  pages_[page_id].linked = true;
+  current_ = page_id;
   set_open(true);
 }
 
 void MenuSystem::open_chain(std::span<const u16> chain) noexcept {
-  if (chain.empty())
+  if (chain.empty() || chain.back() >= pages_.size())
     return;
-  stack_.clear();
-  for (const u16 id : chain) {
-    if (id < pages_.size() && !stack_.full())
-      stack_.push_back(id);
+  if (!open_) {  // where it was (as the open command opens it), then the page
+    open_ = true;
+    nav_dir_ = 0;
+    select_held_ = false;
+    select_used_as_mod_ = false;
+    ui::osk().suspend(false);
+    if (current_ >= pages_.size())
+      current_ = 0;
   }
-  open_ = false;
-  set_open(true);
-}
-
-void MenuSystem::handle_input(u32 fired, bool select_pressed, bool back_pressed) noexcept {
-  if (!open_)
-    return;
-  if (edit_fn_) {
-    if (back_pressed || !edit_fn_(fired, select_pressed ? btn::L : 0u, fired))
-      stop_edit();
-    return;
-  }
-  if (back_pressed) {
-    go_back();
-    return;
-  }
-  MenuPage* p = page(current_page());
-  if (!p || p->items.empty())
-    return;
-  MenuItem* it = p->cursor < p->items.size() ? &p->items[p->cursor] : nullptr;
-  auto* parts = it ? std::get_if<ButtonsData>(&it->data) : nullptr;
-  const bool has_parts = parts && parts->n_parts > 1;
-  if (fired & btn::DUp) {
-    if (!it || !it->on_move || !it->on_move(-1))
-      move_cursor(-1);
-  } else if (fired & btn::DDown) {
-    if (!it || !it->on_move || !it->on_move(1))
-      move_cursor(1);
-  } else if (has_parts && (fired & btn::DLeft)) {
-    parts->part = parts->part > 0 ? static_cast<u8>(parts->part - 1) : u8{0};
-  } else if (has_parts && (fired & btn::DRight)) {
-    parts->part = parts->part + 1 < parts->n_parts ? static_cast<u8>(parts->part + 1)
-                                                   : static_cast<u8>(parts->n_parts - 1);
-  } else if (fired & btn::DLeft) {
-    change(-1, false);
-  } else if (fired & btn::DRight) {
-    change(1, false);
-  } else if (select_pressed) {
-    activate();
-  }
+  goto_page(chain.back());
 }
 
 void MenuSystem::handle_binds(BindManager& bm, u32 held, u32 pressed) noexcept {
@@ -1084,8 +1184,10 @@ void MenuSystem::handle_binds(BindManager& bm, u32 held, u32 pressed) noexcept {
     return;
   }
   if (edit_fn_) {
-    if (bm.triggered(Command::MenuReturn) || bm.triggered(Command::MenuBack) ||
-        !edit_fn_(held, pressed, pressed)) {
+    // gz's menu_editing: the cursor gone from the row (the page changed under it) ends it
+    const MenuPage* ep = page(current_);
+    if (current_ != edit_page_ || !ep || ep->cursor != edit_row_ || bm.triggered(Command::MenuReturn) ||
+        bm.triggered(Command::MenuBack) || !edit_fn_(held, pressed, pressed)) {
       stop_edit();
     }
     return;
@@ -1170,11 +1272,19 @@ void MenuSystem::handle_binds(BindManager& bm, u32 held, u32 pressed) noexcept {
   }
 }
 
-void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
+void MenuSystem::render(render::TextPanel& out, i32 scale) noexcept {
   // the render thread's notices, shown from the game's thread (each frame, the menu open or not)
   if (const char* later = render::scene_depth_take_notice())
     render::post_notice(later);
+  // gz's menu_draw: measured every 30 frames, and the window kept round the cursor each frame (the
+  // rows that fit change with the size, the breadcrumb or the hint)
+  if (MenuPage* p = open_ ? page(current_) : nullptr) {
+    ++measured_age_;
+    update_scroll(*p);
+  }
   render_rows(out, scale);
+  render::gpu::translate_ui_words(out);
+  out.translated = lang_table().count() > 0;
   log_menu(out.visible ? &out : nullptr);
 }
 
@@ -1307,6 +1417,8 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
   out.hint_rows = static_cast<u8>(out.has_any_hint ? me.hint_rows : 0);
   out.has_any_check = any_check;
   out.set_widest(widest_lbl.view(), widest_val.view(), widest_hint.view());
+  copy_to_array(out.inner_widest, p.inner_widest);
+  out.inner_indent = p.inner_indent;
 
   usize row = 2;
   auto emit_item = [&](usize i) {
@@ -1352,7 +1464,7 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                 return;
               }
               const bool on = t.read();
-              FixedString<40> val;
+              FixedString<96> val;
               if (t.text) {
                 auto vs = val.sink();
                 t.text(vs);
@@ -1374,6 +1486,11 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                 append_max(num, ir.max_val);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), num.view());
               out.row_meta[row].is_choice = true;
+              if (!ir.format) {  // the value column keeps room for its maximum
+                FixedString<24> w;
+                w.cat(ir.max_val);
+                copy_to_array(out.row_meta[row].widest, w.view());
+              }
             },
             [&](const NumberData& nd) noexcept {
               FixedString<40> num;
@@ -1393,6 +1510,11 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                 append_max(num, max);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), num.view());
               out.row_meta[row].is_choice = true;
+              if (const i32 max = nd.max ? nd.max() : kNumUnknown; max != kNumUnknown && v != kNumUnknown && !nd.format) {
+                FixedString<24> w;
+                w.cat(max);
+                copy_to_array(out.row_meta[row].widest, w.view());
+              }
             },
             [&](const BindData& bd) noexcept {
               if (bd.cmd >= Command::Count) {
@@ -1403,6 +1525,7 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                   bm.is_recording(bd.cmd) ? bm.record_text() : format_bind(bm.bind(bd.cmd));
               out.put_text(28, row, btxt.view(), fg);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), btxt.view());
+              out.row_meta[row].is_choice = true;  // "< bind >"
             },
             [&](const ChoiceData& ch) noexcept {
               std::string_view val = "-";  // unknown
@@ -1414,9 +1537,13 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
               out.put_text(28, row, val, fg);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), val);
               out.row_meta[row].is_choice = true;
+              std::string_view longest;
+              for (const auto opt : ch.options)
+                longest = tr(opt).size() > longest.size() ? tr(opt) : longest;
+              copy_to_array(out.row_meta[row].widest, longest);
             },
             [&](const DynamicValueData& dv) noexcept {
-              FixedString<64> val;
+              FixedString<128> val;
               if (dv.format) {
                 auto sink = val.sink();
                 dv.format(sink);
@@ -1435,7 +1562,7 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
               out.row_meta[row].plain = dv.plain;
             },
             [&](const ButtonsData& b) noexcept {
-              FixedString<64> line;
+              FixedString<128> line;
               if (b.text) {
                 auto sink = line.sink();
                 b.text(sink);
@@ -1449,7 +1576,7 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
               out.set_row_meta(row, render::RowKind::Back, it.indent, sel, lbl.view());
             },
             [&](const ActionData& a) noexcept {
-              FixedString<40> val;
+              FixedString<96> val;
               if (a.text) {
                 auto sink = val.sink();
                 a.text(sink);

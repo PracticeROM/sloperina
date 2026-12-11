@@ -5,6 +5,7 @@
 #include "app/binds.hpp"
 #include "app/lang.hpp"
 #include "app/settings.hpp"
+#include "render/gpu/ui_text.hpp"
 #include "platform/swkbd.hpp"
 
 namespace gz::app::ui {
@@ -58,6 +59,7 @@ void OskState::open(std::string_view title, std::string_view initial, usize max_
   shift_ = false;
   on_commit_ = on_commit;
   active_ = true;
+  suspended_ = false;
 }
 
 void OskState::replace_range(usize pos, usize len, std::string_view repl) noexcept {
@@ -124,42 +126,6 @@ OskResult OskState::confirm() noexcept {
   return OskResult::Confirmed;
 }
 
-OskResult OskState::update(u32 fired) noexcept {
-  if (!active_)
-    return OskResult::Cancelled;
-
-  if ((fired & btn::DUp) != 0)
-    move_row(-1);
-  if ((fired & btn::DDown) != 0)
-    move_row(1);
-  if ((fired & btn::DLeft) != 0)
-    move_col(-1);
-  if ((fired & btn::DRight) != 0)
-    move_col(1);
-
-  if ((fired & btn::L) != 0)
-    move_cursor(-1);
-  if ((fired & btn::R) != 0)
-    move_cursor(1);
-  if ((fired & btn::Y) != 0)
-    shift_ = !shift_;
-  if ((fired & btn::X) != 0)
-    erase_before_cursor();
-
-  if ((fired & btn::A) != 0 && nav_row_ >= 1 && nav_row_ <= kKeyRows)
-    type_selected_key();
-
-  if ((fired & btn::Plus) != 0)
-    return confirm();
-
-  if ((fired & btn::B) != 0) {
-    active_ = false;
-    return OskResult::Cancelled;
-  }
-
-  return OskResult::Active;
-}
-
 OskResult OskState::update_binds(BindManager& bm) noexcept {
   if (!active_)
     return OskResult::Cancelled;
@@ -209,10 +175,30 @@ OskResult OskState::update_binds(BindManager& bm) noexcept {
   return OskResult::Active;
 }
 
+void OskState::row_line(StringSink& out) const noexcept {
+  if (nav_row_ == 0) {
+    out.cat(text_.view(), '_');
+  } else if (nav_row_ <= kKeyRows) {
+    const auto row = (shift_ ? kRowsUpper : kRowsLower)[static_cast<usize>(nav_row_ - 1)];
+    for (usize c = 0; c < row.size(); ++c) {
+      if (c > 0)
+        out.push_back(' ');
+      out.push_back(row[c]);
+    }
+  } else if (nav_row_ == 5) {
+    for (i32 i = 0; i < kCmdCount; ++i)
+      out.cat(i ? " " : "", i == 0 && shift_ ? std::string_view("SHIFT") : kCmds[static_cast<usize>(i)]);
+  } else {
+    out.append(tr("return"));
+  }
+}
+
 void OskState::render(render::TextPanel& panel) const noexcept {
   if (!active_)
     return;
   panel.clear(0x14161Eu);
+  render::gpu::translate_ui_words(panel);
+  panel.translated = lang_table().count() > 0;
   panel.visible = true;
   panel.is_menu = true;
   panel.show_controls = true;
@@ -221,7 +207,6 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.menu_opacity = core_settings().menu_opacity;
   panel.page_id = 0xFFFEu;
   panel.selected_item_id = nav_row_ * 16 + (nav_row_ >= 1 && nav_row_ <= 5 ? column() : 0);
-  panel.cols = 38;  // gz's width: its longest hint wrapped at 36, after the 2 cells of the scroll marks
   panel.rows = 9;
 
   const auto& bm = binds();
@@ -229,23 +214,24 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.bind_return = bm.bind(Command::MenuReturn);
   panel.bind_menu = bm.bind(Command::MenuOpen);
 
-  // The breadcrumb: the menus it was opened from, then its own title.
-  FixedString<192> crumb;
-  auto& ms = menu_system();
-  if (ms.is_open()) {
-    for (const u16 id : ms.page_stack()) {
-      if (const MenuPage* p = ms.page(id)) {
-        crumb.append(tr(p->title));
-        crumb.append(" > ");
-      }
-    }
-  }
-  crumb.append(tr(title_.view()));
-  panel.set_crumb(crumb.view());
-  panel.title_rows = 1;
-  panel.put_text(0, 0, crumb.view(), 0xF5D685u);
-  panel.set_row_meta(0, render::RowKind::Title, 0, false, crumb.view());
+  // As gz's menu lays it out: the breadcrumb (the menus it was opened from, then its own title) wrapped to
+  // the width of its widest line (the commands') and its hints, the rows its longest hint takes.
+  constexpr std::string_view kHints[3] = {kTextHint, kKeyHint, kCmdHint};
+  const usize cmds_w = 2 + std::string_view("shift space back del ok").size();
+  const usize items_w = 2 + text_.size() + 1 > cmds_w ? 2 + text_.size() + 1 : cmds_w;  // the text and its _
+  const MenuSystem::OverLayout lay = menu_system().over_layout(title_.view(), items_w, kHints);
+  panel.set_crumb(lay.crumb.view());
+  panel.title_rows = static_cast<u8>(lay.title_rows);
+  panel.hint_rows = static_cast<u8>(lay.hint_rows);
+  const usize nl = lay.crumb.view().find('\n');
+  panel.put_text(0, 0, sv_slice(lay.crumb.view(), 0, nl == std::string_view::npos ? lay.crumb.size() : nl), 0xF5D685u);
+  panel.set_row_meta(0, render::RowKind::Title, 0, false, lay.crumb.view());
   panel.set_row_meta(1, render::RowKind::Gap, 0, false, {});
+  // its scroll bar over all its rows, the thumb filling it
+  panel.scroll_first = 2;
+  panel.scroll_visible = 7;
+  panel.scroll_total = 7;
+  panel.scroll_top = 0;
 
   // A selectable grid row; the selected one carries the cursor span.
   auto grid_row = [&](usize prow, std::string_view text, bool selected, i32 item_id,
@@ -302,6 +288,7 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.row_meta[8].item_id = 6;
 
   panel.set_widest(cmd_line.view(), {}, kCmdHint);
+  panel.cols = lay.cols;  // gz's width (the lines put above widen it as they go)
   panel.has_any_hint = true;
   const std::string_view hint = nav_row_ == 0 ? kTextHint : nav_row_ <= kKeyRows ? kKeyHint
                                 : nav_row_ == 5 ? kCmdHint : std::string_view{};

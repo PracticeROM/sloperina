@@ -426,7 +426,7 @@ void MemfileFeature::add_browser_actions(app::MenuBuilder& b, bool top) noexcept
          }
        })
       .part_hints(std::span<const std::string_view>(g_mf_hints.data(), g_n_mf_buttons))
-      .start_part(1)  // on export here
+      .start_part(0)  // on new folder, as 0.0.18 opens it in the game
       .item_cursor([](const app::MenuItem& it, i16& start, i16& len) noexcept {
         const auto* bd = std::get_if<app::ButtonsData>(&it.data);
         start = static_cast<i16>(3 * (bd ? bd->part : 0));  // each two cells and a space

@@ -22,14 +22,20 @@ class OskState {
 
   void open(std::string_view title, std::string_view initial, usize max_len = 63,
             SmallAction<24> on_commit = {}) noexcept;
-  void close() noexcept { active_ = false; }
-  constexpr bool active() const noexcept { return active_; }
+  void close() noexcept { active_ = suspended_ = false; }
+  // Open but put away with the menu (gz's keyboard is a menu page): not active until it reopens.
+  void suspend(bool s) noexcept { suspended_ = active_ && s; }
+  constexpr bool active() const noexcept { return active_ && !suspended_; }
 
-  OskResult update(u32 fired_buttons) noexcept;
   OskResult update_binds(BindManager& bm) noexcept;
   void render(render::TextPanel& panel) const noexcept;
 
   constexpr std::string_view text() const noexcept { return text_.view(); }
+  constexpr std::string_view title() const noexcept { return title_.view(); }
+  // The keyboard as gz's menu page: the row the cursor is on (0 the text line ... 6 return) and that
+  // row's line.
+  constexpr i32 row() const noexcept { return nav_row_; }
+  void row_line(StringSink& out) const noexcept;
   constexpr usize cursor() const noexcept { return cursor_; }
 
  private:
@@ -49,6 +55,7 @@ class OskState {
   OskResult confirm() noexcept;
 
   bool active_ = false;
+  bool suspended_ = false;
   bool shift_ = false;
   i32 nav_row_ = 0;  // 0=text, 1..4=key rows, 5=cmd row, 6=return
   i32 key_col_ = 0;  // the picked column, kept between rows

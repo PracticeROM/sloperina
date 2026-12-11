@@ -52,11 +52,14 @@ struct NvnPoolProcs {
   bool (*init)(NvnMemoryPool*, const NvnMemoryPoolBuilder*) = nullptr;
   NvnAddr (*address)(const NvnMemoryPool*) = nullptr;
 
-  bool load(NvnDevice* dev, NvnGetProcFn getproc) noexcept {
+  // `missing`: the first function NVN doesn't have.
+  bool load(NvnDevice* dev, NvnGetProcFn getproc, const char** missing = nullptr) noexcept {
     if (!dev || !getproc)
       return false;
     auto fetch = [&]<typename Fn>(Fn& dst, const char* name) -> bool {
       dst = reinterpret_cast<Fn>(getproc(dev, name));
+      if (!dst && missing)
+        *missing = name;
       return dst != nullptr;
     };
     return fetch(builder_defaults, "nvnMemoryPoolBuilderSetDefaults") &&

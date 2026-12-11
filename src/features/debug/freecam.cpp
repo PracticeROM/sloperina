@@ -316,7 +316,8 @@ void FreecamFeature::on_ui_frame(render::CpuUiFrame& ui) noexcept {
     for (usize w = num.size(); w < 9; ++w)  // one width: the panel doesn't jump
       line.push_back(' ');
     line.cat(num.view());
-    panel_line(p, row++, render::RowKind::Line, line.view(), 2, true);
+    panel_line(p, row++, render::RowKind::Line, line.view(), 1, true);
+    p.row_meta[row - 1].shifted = true;  // under its heading, as the menu's items are
   }
   p.rows = row;
 }

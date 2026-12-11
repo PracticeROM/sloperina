@@ -12,7 +12,6 @@ namespace gz::render {
 inline constexpr usize kPanelCols = 64;
 inline constexpr usize kPanelRows = 28;
 inline constexpr i32 kGlyphPx = 8;
-inline constexpr i32 kPanelPad = 8;
 inline constexpr i32 kScaleOne = 16;  // 1.0x scale in 1/16th steps
 
 // Inline menu/HUD icon codes.
@@ -64,14 +63,16 @@ struct RowMeta {
   bool plain = false;       // For Line/Normal: normal white vs dim
   bool is_choice = false;   // Draws < value > chevrons around value
   bool grid = false;        // Monospace grid alignment (memory viewer, OSK, watches)
+  bool shifted = false;     // a line under a heading set as the items are (gz's GFX_ROW_INDENT on a line)
   u8 squeeze_from = 0;      // Narrower columns from this col onward in grid mode
   i16 cursor_start = 0;     // Sub-range cursor start char (-1 = whole row; set in TextPanel::clear)
   i16 cursor_len = 0;       // Sub-range cursor length
   i32 item_id = 0;          // Stable item index on page for cursor animation (-1 when unset)
   GamePic icon = GamePic::None;
   u8 gfx_icon = 0;
-  std::array<char, 64> label{};
-  std::array<char, 40> value{};
+  std::array<char, 129> label{};  // gz's line: up to 128 characters
+  std::array<char, 97> value{};   // a value: up to 96
+  std::array<char, 24> widest{};  // the widest the value can be (a number's maximum, the longest choice)
 };
 
 struct TextPanel {
@@ -110,6 +111,12 @@ struct TextPanel {
   std::array<char, 64> widest_label{};
   std::array<char, 40> widest_value{};
   std::array<char, 256> widest_hint{};
+  std::array<char, 64> inner_widest{};  // a list inside: its longest line (on screen or not) ...
+  u8 inner_indent = 0;                  // ... at this indent
+  u8 yoff = 0;                          // gz's CPU drawing: font pixels more above its text (the HUD's 1)
+  // The menu panel: the GPU UI's own words (render/gpu/ui_text.hpp kUiWords) in the menu's language.
+  std::array<std::array<char, 48>, 5> ui_words{};
+  bool translated = false;  // a language other than English is in use
   std::array<RowMeta, kPanelRows> row_meta{};
   std::array<TextCell, kPanelCols * kPanelRows> cells{};
 
@@ -296,11 +303,14 @@ inline constexpr i32 kGzMarginFontPx = 8;  // panels keep this far (font pixels,
 inline constexpr i32 kGzMenuXPermille = 35;
 inline constexpr i32 kGzMenuYPermille = 345;
 inline constexpr i32 kGzWatchLabelW = 12;
+inline constexpr i32 kGzCellH = 10;  // a row of gz's grid: the 8-pixel glyph and 2 of spacing
 
 // The watches as gz's panel: a caption row, then each watch's label in 12 cells, a space, its value.
 void gz_watches_panel(const WatchFrame& watches, i32 scale, TextPanel& out) noexcept;
 // The notices: newest at the bottom, each line right-aligned.
 void gz_log_panel(const LogFrame& log, i32 scale, TextPanel& out) noexcept;
+// gz's start-up splash, in the log's place while it shows: its lines left-aligned in their colours.
+void gz_splash_panel(const SplashState& splash, i32 scale, TextPanel& out) noexcept;
 // The input display as gz's row: the sticks (-100..100), then every button in a slot of its own,
 // shown while it's held.
 void gz_input_panel(const InputDisplayFrame& input, i32 scale, TextPanel& out) noexcept;

@@ -20,6 +20,16 @@ using namespace gz::render;
 
 namespace {
 
+// A menu command given for one frame, as the menu reads it.
+void press(gz::app::Command c) {
+  auto& bm = gz::app::binds();
+  bm.update(0);
+  bm.fire(c);
+  gz::app::menu_system().handle_binds(bm, 0, 0);
+  bm.cancel(c);
+  bm.update(0);
+}
+
 class CountingCanvas final : public IUiCanvas {
  public:
   void fill_rect(i32, i32, i32, i32, u32) noexcept override { ++rects; }
@@ -151,6 +161,29 @@ int main() {
     std::vector<u8> buf(0x180000);
     const RasterSize sz = rasterize_panel(big, kNvnFmtRgba8, buf.data(), buf.size());
     assert(sz.w > 0 && sz.h > 0 && static_cast<usize>(sz.w) * static_cast<usize>(sz.h) * 4 <= buf.size());
+    // gz's panel: a cell of margin each side, rows 10 font pixels apart with half a cell above and below,
+    // at least 16 cells wide (nvn.c's PANEL_W / PANEL_H); the HUD's text a font pixel lower
+    TextPanel small{};
+    small.clear();
+    small.visible = true;
+    small.cols = 5;
+    small.rows = 2;
+    small.scale = 2;
+    small.yoff = 1;
+    small.put_text(0, 1, "x", 0xFFFFFFu);
+    const RasterSize ss = rasterize_panel(small, kNvnFmtRgba8, buf.data(), buf.size());
+    assert(ss.w == (16 + 2) * 8 * 2 && ss.h == (2 * 10 + 8) * 2);
+    // 'x' (8x8 font) in row 1 starts at font pixel (8, 4 + 1 + 10): nothing of it above that row
+    bool lit_above = false, lit_in = false;
+    for (i32 y = 0; y < ss.h; ++y)
+      for (i32 x = 0; x < ss.w; ++x) {
+        const u8* p = buf.data() + (static_cast<usize>(y) * static_cast<usize>(ss.w) + static_cast<usize>(x)) * 4;
+        if (p[0] == 0xFF && p[1] == 0xFF) {
+          lit_above |= y < (4 + 1 + 10) * 2 || x < 8 * 2;
+          lit_in = true;
+        }
+      }
+    assert(lit_in && !lit_above);
   }
 
   // 8. The menu: default hints, notices for changes, numbers, the rows that fit on screen.
@@ -178,24 +211,24 @@ int main() {
                          : u16{1};
     ms.goto_page(page);
     TextPanel out{};
-    ms.set_visible_rows(16);
+    set_menu_rows_fit(16);
     ms.render(out, 0);
     assert(out.visible && out.hint[0] == '\0');  // a checkbox has no default hint
     const u32 before = notice_count();
-    ms.handle_input(btn::DRight, false, false);  // air walls on
+    press(Command::MenuRight);  // air walls on
     assert(check && notice_count() == before + 1);
-    ms.handle_input(btn::DDown, false, false);
+    press(Command::MenuDown);
     ms.render(out, 0);
     assert(std::string_view(out.hint.data()) == "d-left/right or L: change");
-    ms.handle_input(btn::DRight, false, false);  // position: two
+    press(Command::MenuRight);  // position: two
     assert(choice == 1 && notice_count() == before + 2);
-    ms.handle_input(btn::DDown, false, false);
+    press(Command::MenuDown);
     ms.render(out, 0);
     assert(std::string_view(out.hint.data()) == "d-left/right: change (L held: by 10)");
-    ms.handle_input(btn::DLeft, false, false);  // numbers aren't in the notices
+    press(Command::MenuLeft);  // numbers aren't in the notices
     assert(number == 4 && notice_count() == before + 2);
     number = 1;
-    ms.handle_input(btn::DLeft, false, false);  // a single step wraps round with a maximum
+    press(Command::MenuLeft);  // a single step wraps round with a maximum
     assert(number == 20);
     // 16 rows less the title and a gap, a gap and the hint: 12 rows of the list on screen.
     assert(out.scroll_visible == 12 && out.title_rows == 1);
@@ -207,6 +240,7 @@ int main() {
     assert(count_row < kPanelRows);
     const std::string_view value(out.row_meta[count_row].value.data());
     assert(value == std::string_view("20\x1F/ 20") && value[2] == render::gpu::kValueAfter);
+    set_menu_rows_fit(0);
   }
 
   // 9. An option whose value isn't one of its choices shows "-"; either direction goes to the first.
@@ -223,12 +257,76 @@ int main() {
     TextPanel out{};
     ms.render(out, 0);
     assert(std::string_view(out.row_meta[2].value.data()) == "-");
-    ms.handle_input(btn::DLeft, false, false);
+    press(Command::MenuLeft);
     assert(unknown == 0);
     ms.set_open(false);
   }
 
-  // 10. The keyboard opens on its text line ("name_"), where L is done.
+  // 9b. gz's menu model: a page goes back to its parent however it was reached; an edit ends when
+  // the page or the row changes; d-left/right always run a checkbox's setter; return keeps the group.
+  {
+    using namespace gz::app;
+    auto& ms = menu_system();
+    ms.reset();
+    static int sets = 0;
+    static bool box = false;
+    MenuBuilder root(ms, ms.root_page());
+    MenuBuilder debug = root.submenu("debug");
+    MenuBuilder memory = debug.submenu("memory");
+    memory.action("x", [] {});
+    MenuBuilder watches = root.submenu("watches");
+    watches.check("box", []() noexcept { return box; }, [](bool on) noexcept { box = on; ++sets; })
+        .heading("group")
+        .label("a")
+        .back("return")
+        .label("b");
+    ms.finalize_pages();
+    const MenuPage* wp = ms.page(watches.page_id());
+    assert(wp->items[2].indent == 1 && wp->items[3].indent == 0 && wp->items[4].indent == 1);
+    ms.set_open(true);
+    ms.goto_page(watches.page_id());
+    ms.goto_page(memory.page_id());  // a watch's wrench to debug > memory
+    ms.goto_page(watches.page_id());  // memory's "watch it" back to the watches
+    ms.goto_page(memory.page_id());
+    assert(ms.page_stack().size() == 3);  // sloperinaGZ > debug > memory, not deeper
+    ms.go_back();
+    assert(ms.current_page() == debug.page_id());
+    ms.goto_page(watches.page_id());
+    // an edit started on the box's row ends when a remote "open" goes elsewhere
+    ms.start_edit([](u32, u32, u32) noexcept { return true; }, "editing");
+    assert(ms.editing());
+    const u16 chain[2] = {ms.root_page(), debug.page_id()};
+    ms.open_chain(chain);
+    assert(!ms.editing() && ms.current_page() == debug.page_id());
+    // ... and when the cursor leaves its row
+    ms.goto_page(watches.page_id());
+    ms.start_edit([](u32, u32, u32) noexcept { return true; }, "editing");
+    ms.page(watches.page_id())->cursor = 4;
+    press(Command::MenuDown);
+    assert(!ms.editing());
+    // d-left on an unticked box still runs its setter (bomb t-pose: unticking clears a real one)
+    ms.show_item(0);
+    box = false;
+    sets = 0;
+    press(Command::MenuLeft);
+    assert(sets == 1 && !box);
+    // a footer as long as the page is none: its rows can still be chosen
+    MenuPage* p = ms.page(watches.page_id());
+    p->footer = p->items.size();
+    ms.refresh_page(watches.page_id());
+    press(Command::MenuDown);
+    assert(p->cursor != 0);
+    p->footer = 0;
+    // the render thread's words come from the frame, translated on the game thread
+    TextPanel words{};
+    ms.render(words, 0);
+    render::gpu::use_ui_words(&words);
+    assert(render::gpu::ui_tr("watches") == "watches" && render::gpu::ui_tr("other") == "other");
+    render::gpu::use_ui_words(nullptr);
+    ms.set_open(false);
+  }
+
+  // 10. The keyboard opens on its text line ("name_"), where L is done; over the menu, laid out as gz's.
   {
     using namespace gz::app;
     auto& k = ui::osk();
@@ -236,6 +334,26 @@ int main() {
     TextPanel out{};
     k.render(out);
     assert(std::string_view(out.row_meta[2].label.data()) == "ab_" && out.row_meta[2].selected);
+    {
+      auto& ms = menu_system();
+      ms.reset();
+      MenuBuilder root(ms, ms.root_page());
+      MenuBuilder a = root.submenu("save / memfile management");
+      MenuBuilder b = a.submenu("memfiles");
+      MenuBuilder c = b.submenu("import/export");
+      c.action("x", [] {});
+      ms.finalize_pages();
+      const u16 chain[4] = {ms.root_page(), a.page_id(), b.page_id(), c.page_id()};
+      ms.open_chain(chain);
+      k.open("name", "ab", 12, {});  // (going to a page closes the keyboard: opened from it again)
+      TextPanel o2{};
+      k.render(o2);
+      // as gz's menu lays out its page: the crumb wrapped at 38 cells ("..." for the start), the widest of
+      // its lines, its hints wrapped at 36 and its crumb's (here the crumb's: 33)
+      assert(o2.title_rows == 2 && o2.cols == 33);
+      assert(std::string_view(o2.crumb.data()) == "... > save / memfile management >\n  memfiles > import/export > name");
+      ms.set_open(false);
+    }
     assert(std::string_view(out.row_meta[3].label.data()) == "1 2 3 4 5 6 7 8 9 0");
     assert(std::string_view(out.row_meta[7].label.data()) == "shift space back del ok");
     assert(std::string_view(out.hint.data()).find("done") != std::string_view::npos);

@@ -331,10 +331,18 @@ int main() {
   root.toggle("test toggle", flag).int_range("scale", num, 1, 3, 1);
 
   ms.set_open(true);
-  ms.handle_input(0, true, false);  // toggle item 0
+  const auto press = [&ms](Command c) {
+    auto& bm = binds();
+    bm.update(0);
+    bm.fire(c);
+    ms.handle_binds(bm, 0, 0);
+    bm.cancel(c);
+    bm.update(0);
+  };
+  press(Command::MenuSelect);  // toggle item 0
   assert(flag == true);
-  ms.handle_input(btn::DDown, false, false);
-  ms.handle_input(btn::DRight, false, false);
+  press(Command::MenuDown);
+  press(Command::MenuRight);
   assert(num == 3);
 
   render::TextPanel panel{};
@@ -437,10 +445,36 @@ int main() {
   ui::OskState osk;
   osk.open("name", "ab", 16);
   assert(osk.cursor() == 2);
-  (void)osk.update(btn::L);  // cursor -> 1
+  const auto osk_press = [&osk](Command c) {
+    auto& bm = binds();
+    bm.update(0);
+    bm.fire(c);
+    (void)osk.update_binds(bm);
+    bm.cancel(c);
+    bm.update(0);
+  };
+  osk_press(Command::MenuLeft);  // on the text line: cursor -> 1
   assert(osk.cursor() == 1);
-  (void)osk.update(btn::X);  // erase 'a' -> "b", cursor -> 0
+  for (int i = 0; i < 5; ++i)  // down to the commands
+    osk_press(Command::MenuDown);
+  osk_press(Command::MenuRight);
+  osk_press(Command::MenuRight);  // "back"
+  osk_press(Command::MenuSelect);  // erase 'a' -> "b", cursor -> 0
   assert(osk.text() == "b" && osk.cursor() == 0);
+  // gz's keyboard is a page of the menu: it goes away with the menu and comes back with it
+  {
+    auto& k = ui::osk();
+    auto& m = menu_system();
+    m.set_open(true);
+    k.open("name", "x", 8, {});
+    m.set_open(false);
+    assert(!k.active());
+    m.set_open(true);
+    assert(k.active() && k.text() == "x");
+    m.goto_page(m.root_page());  // somewhere else: it's gone
+    assert(!k.active());
+    m.set_open(false);
+  }
 
   std::printf("test_settings: all checks passed\n");
   return 0;

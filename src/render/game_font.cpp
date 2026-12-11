@@ -231,6 +231,34 @@ i32 game_font_kern(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcep
   return static_cast<i32>(static_cast<f32>(k) * scale);
 }
 
+i32 game_font_kern64(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept {
+  if (!game_font_ready() || prev_cp == 0 || cp == 0 || pixel_height <= 0)
+    return 0;
+  const int fi = loaded_face(face);
+  if (fi < 0)
+    return 0;
+  const f32 scale = stbtt_ScaleForPixelHeight(&g_faces[fi], static_cast<f32>(pixel_height));
+  const int k = stbtt_GetCodepointKernAdvance(&g_faces[fi], static_cast<int>(prev_cp),
+                                              static_cast<int>(cp));
+  return k ? static_cast<i32>(static_cast<f32>(k) * scale * 64.0f) : 0;
+}
+
+i32 game_font_em_for_height(FontFace face, i32 height) noexcept {
+  if (!game_font_ready() || height <= 0)
+    return height;
+  const int fi = loaded_face(face);
+  if (fi < 0)
+    return height;
+  // ScaleForPixelHeight maps ascent - descent to height; ScaleForMappingEmToPixels(1) is 1 / units per em
+  const f32 by_height = stbtt_ScaleForPixelHeight(&g_faces[fi], static_cast<f32>(height));
+  const f32 per_unit = stbtt_ScaleForMappingEmToPixels(&g_faces[fi], 1.0f);
+  const f32 em = by_height / per_unit;
+  // the size the glyphs are asked for in: the faces' ascent plus descent is their em
+  const f32 to_px = stbtt_ScaleForMappingEmToPixels(&g_faces[fi], 1.0f) /
+                    stbtt_ScaleForPixelHeight(&g_faces[fi], 1.0f);
+  return static_cast<i32>(static_cast<f32>(static_cast<i32>(em)) * to_px + 0.5f);
+}
+
 const RasterGlyph* game_font_glyph(FontFace face, u32 codepoint, i32 pixel_height) noexcept {
   if (!game_font_ready() || pixel_height <= 0 || pixel_height > 255)
     return nullptr;
@@ -298,6 +326,7 @@ const RasterGlyph* game_font_glyph(FontFace face, u32 codepoint, i32 pixel_heigh
                         .xoff = x0,
                         .yoff = y0,
                         .advance = static_cast<i32>(static_cast<f32>(adv) * scale + 0.5f),
+                        .advance64 = static_cast<i32>(static_cast<f32>(adv) * scale * 64.0f + 0.5f),
                         .key = (static_cast<u32>(fi) << 28) | (static_cast<u32>(pixel_height) << 20) |
                                (codepoint & 0xFFFFFu)};
   s.state = 1;
