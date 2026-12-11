@@ -31,9 +31,25 @@ struct Target {
   }
 };
 
-// A value row that steps (with on_change) is a number to a script: the whole number its text
-// starts with, set by stepping it there.
-bool is_number_row(const DynamicValueData& dv) noexcept { return bool(dv.on_change) && bool(dv.format); }
+// A named value row that steps (with on_change) and starts with a whole number ("-" while unknown) is a
+// number to a script, set by stepping it there. Rows that step through parts or lines (a watch, a
+// memory row, a filter) aren't.
+bool is_number_row(const MenuItem& it, const DynamicValueData& dv) noexcept {
+  if (!dv.on_change || !dv.format || it.label.empty())
+    return false;
+  FixedString<80> shown;
+  auto s = shown.sink();
+  dv.format(s);
+  std::string_view text = shown.view();
+  if (text == "-")
+    return true;
+  if (text.starts_with('-'))
+    text.remove_prefix(1);
+  usize n = 0;
+  while (n < text.size() && text[n] >= '0' && text[n] <= '9')
+    ++n;
+  return n > 0 && (n == text.size() || text[n] == ' ');  // "12", "5 / 9"
+}
 
 std::optional<i32> number_row_value(const DynamicValueData& dv) noexcept {
   FixedString<80> shown;
@@ -57,8 +73,8 @@ std::string_view kind_name(const MenuItem& it) noexcept {
                         [](const BindData&) -> std::string_view { return "action"; },
                         [](const NumberData&) -> std::string_view { return "number"; },
                         [](const ButtonsData&) -> std::string_view { return "action"; },
-                        [](const DynamicValueData& dv) -> std::string_view {
-                          return is_number_row(dv) ? "number" : dv.selectable ? "action" : "text";
+                        [&it](const DynamicValueData& dv) -> std::string_view {
+                          return is_number_row(it, dv) ? "number" : dv.selectable ? "action" : "text";
                         },
                         [](const auto&) -> std::string_view { return "text"; },
                     },
@@ -263,7 +279,7 @@ void item_value(const MenuItem& it, StringSink& out) noexcept {
                  [&](const DynamicValueData& dv) noexcept {
                    if (!dv.format)
                      return;
-                   if (is_number_row(dv)) {
+                   if (is_number_row(it, dv)) {
                      if (const auto v = number_row_value(dv); v.has_value())
                        out.cat(*v);
                      else
@@ -402,7 +418,7 @@ std::string_view assign(MenuItem& it, std::string_view value) noexcept {
             return {};
           },
           [&](DynamicValueData& dv) noexcept -> std::string_view {
-            if (!is_number_row(dv))
+            if (!is_number_row(it, dv))
               return "not something with a value: do chooses it";
             if (!number)
               return "a number";
@@ -487,7 +503,7 @@ void item_line(const MenuItem& it, StringSink& out) noexcept {
                    auto s = shown.sink();
                    if (dv.format)
                      dv.format(s);
-                   if (is_number_row(dv))
+                   if (is_number_row(it, dv))
                      out.cat(label.view(), "  < ", shown.empty() ? std::string_view("-") : shown.view(), " >");
                    else if (label.empty())
                      out.cat(shown.view());
