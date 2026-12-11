@@ -1088,9 +1088,11 @@ void HitViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
 namespace {
 
 // What a remote reply line may take, at most: no line is started with less room than this left.
-constexpr usize kListLineRoom = 300;
+// A line is started while this much of the reply is left: a body's line, a drawn one's.
+constexpr usize kBodyLineRoom = 300;
+constexpr usize kFoundLineRoom = 200;
 
-bool list_room(const StringSink& out) noexcept { return out.size() + kListLineRoom <= out.capacity(); }
+bool list_room(const StringSink& out, usize room) noexcept { return out.size() + room <= out.capacity(); }
 
 // printf's %#x: 0, or 0x and lowercase hex digits.
 void alt_hex(StringSink& out, u64 v) noexcept {
@@ -1126,7 +1128,7 @@ static usize list_bodies(std::string_view name, StringSink& out) noexcept {
       const uptr block = env.read_ptr(blocks + bi * 8u);
       if (!game::plausible_heap_ptr(block) || !env.mem->read_bytes(block, g.block).has_value())
         continue;
-      for (u32 i = 0; i < kBodiesPerBlock && bi * kBodiesPerBlock + i < *capacity && list_room(out); ++i) {
+      for (u32 i = 0; i < kBodiesPerBlock && bi * kBodiesPerBlock + i < *capacity && list_room(out, kBodyLineRoom); ++i) {
         const u8* b = g.block.data() + i * kBodySize;
         const uptr owner = load_le<uptr>(b + kBodyOwner);
         if (!game::plausible_heap_ptr(owner))
@@ -1173,7 +1175,7 @@ static usize list_found(StringSink& out) noexcept {
   if (!env)
     return 0;
   usize n = 0;
-  for (usize i = 0; i < g.found.size() && list_room(out); ++i) {
+  for (usize i = 0; i < g.found.size() && list_room(out, kFoundLineRoom); ++i) {
     const Found& f = g.found[i];
     const uptr owner = rd_ptr(env, f.body, kBodyOwner);
     const uptr lo = rd_ptr(env, owner, kOwnerLayer), al = rd_ptr(env, owner, kOwnerActor);
