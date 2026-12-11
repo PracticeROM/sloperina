@@ -144,7 +144,8 @@ void set_item(const TextPanel& panel, usize row, GRow& g) noexcept {
   g.grid = rm.grid;
   const bool text_kind = rm.kind == RowKind::Heading || rm.kind == RowKind::Line || rm.kind == RowKind::Normal ||
                          rm.kind == RowKind::Gap;
-  g.levels = text_kind || rm.indent == 0 ? 0 : rm.indent > 1 ? 2 : 1;  // lines of text stay on gz's cells
+  // lines of text stay on gz's cells, unless set as the items under a heading are
+  g.levels = (text_kind && !rm.shifted) || rm.indent == 0 ? 0 : rm.indent > 1 ? 2 : 1;
   const int col = kItemCol + rm.indent * 2 + label_pad(panel, row);
   if (rm.squeeze_from)
     g.squeeze_from = static_cast<u8>(col + rm.squeeze_from);
@@ -155,18 +156,18 @@ void set_item(const TextPanel& panel, usize row, GRow& g) noexcept {
       if (n < line.size())
         line[n++] = c;
   };
-  usize prefix = 0;
   if (rm.gfx_icon != 0) {  // gz's icon before the whole line, two cells for a folder or a floppy
     const char icon[3] = {static_cast<char>(rm.gfx_icon), static_cast<char>(kWideRest), ' '};
     const char narrow[2] = {static_cast<char>(rm.gfx_icon), ' '};
     add(wide_icon(rm.gfx_icon) ? std::string_view(icon, 3) : std::string_view(narrow, 2));
-    prefix = n;
   }
   const bool toggle = rm.kind == RowKind::ToggleOn || rm.kind == RowKind::ToggleOff;
+  // a tool's panel (the placer's) shows a switch as a line: its box, a space and its label
+  const bool box_line = toggle && !panel.is_menu;
   if (toggle) {
-    const char box[2] = {static_cast<char>(rm.kind == RowKind::ToggleOn ? kCheckOn : kCheckOff),
-                         static_cast<char>(kWideRest)};
-    add({box, 2});
+    const char box[3] = {static_cast<char>(rm.kind == RowKind::ToggleOn ? kCheckOn : kCheckOff),
+                         static_cast<char>(kWideRest), ' '};
+    add({box, box_line ? 3u : 2u});
   }
   const usize label_at = n;
   if (rm.icon != GamePic::None) {  // the game's picture of the item before its label
@@ -202,7 +203,7 @@ void set_item(const TextPanel& panel, usize row, GRow& g) noexcept {
   const std::string_view text(line.data(), n);
   const bool text_row = rm.kind == RowKind::Heading || rm.kind == RowKind::Line || rm.kind == RowKind::Normal;
   u8 style = rm.selected ? kSelected : text_row && !rm.plain ? kDim : kNormal;
-  const int start = rm.cursor_start >= 0 ? rm.cursor_start + static_cast<int>(prefix) : -1;
+  const int start = rm.cursor_start;  // in the whole line, its icon's cells included (as gz's item cursor)
   const bool part = rm.selected && start >= 0 && rm.cursor_len > 0 && start < static_cast<int>(n);
   put(g, col, text, part ? static_cast<u8>(kNormal) : style);
   if (part) {  // only part of the line shows the cursor
@@ -210,10 +211,10 @@ void set_item(const TextPanel& panel, usize row, GRow& g) noexcept {
                                                                                       : n - static_cast<usize>(start);
     put(g, col + start, sv_slice(text, static_cast<usize>(start), len), kSelected);
   }
-  g.kind = rm.kind == RowKind::Heading                                ? kHeading
-           : rm.kind == RowKind::Gap                                   ? kGap
-           : rm.kind == RowKind::Line || rm.kind == RowKind::Normal   ? kLine
-                                                                       : kItem;
+  g.kind = rm.kind == RowKind::Heading                                           ? kHeading
+           : rm.kind == RowKind::Gap                                              ? kGap
+           : rm.kind == RowKind::Line || rm.kind == RowKind::Normal || box_line ? kLine
+                                                                                  : kItem;
   if (g.kind == kGap && n > 0)
     g.kind = kLine;
 }
@@ -316,7 +317,14 @@ void build_grid(const TextPanel& panel, Grid& g) noexcept {
   const int hint_rows = panel.hint_rows > 0 ? panel.hint_rows : 1;
   for (int k = 0; k < hint_rows && g.n < kGridRows; ++k)
     g.rows[static_cast<usize>(g.n++)].kind = hints ? kHint : kSkip;
-  g.cols = static_cast<int>(panel.cols < static_cast<usize>(kCols) ? panel.cols : static_cast<usize>(kCols));
+  // gz's width: the menu's own (its widest line and hint), and what's on the grid (a tool's panel)
+  g.cols = panel.is_menu ? static_cast<int>(panel.cols < static_cast<usize>(kCols) ? panel.cols : static_cast<usize>(kCols)) : 0;
+  for (int row = 0; row < g.n; ++row)
+    for (int c = kCols - 1; c >= g.cols; --c)
+      if (g.rows[static_cast<usize>(row)].ch[static_cast<usize>(c)] && g.rows[static_cast<usize>(row)].ch[static_cast<usize>(c)] != ' ') {
+        g.cols = c + 1;
+        break;
+      }
   if (panel.scroll_visible > 0) {
     g.scroll_row = first_item + panel.scroll_first - 2;
     g.scroll_rows = panel.scroll_visible;

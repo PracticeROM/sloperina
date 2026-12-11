@@ -12,7 +12,6 @@ namespace gz::render {
 inline constexpr usize kPanelCols = 64;
 inline constexpr usize kPanelRows = 28;
 inline constexpr i32 kGlyphPx = 8;
-inline constexpr i32 kPanelPad = 8;
 inline constexpr i32 kScaleOne = 16;  // 1.0x scale in 1/16th steps
 
 // Inline menu/HUD icon codes.
@@ -64,6 +63,7 @@ struct RowMeta {
   bool plain = false;       // For Line/Normal: normal white vs dim
   bool is_choice = false;   // Draws < value > chevrons around value
   bool grid = false;        // Monospace grid alignment (memory viewer, OSK, watches)
+  bool shifted = false;     // a line under a heading set as the items are (gz's GFX_ROW_INDENT on a line)
   u8 squeeze_from = 0;      // Narrower columns from this col onward in grid mode
   i16 cursor_start = 0;     // Sub-range cursor start char (-1 = whole row; set in TextPanel::clear)
   i16 cursor_len = 0;       // Sub-range cursor length
@@ -113,6 +113,7 @@ struct TextPanel {
   std::array<char, 256> widest_hint{};
   std::array<char, 64> inner_widest{};  // a list inside: its longest line (on screen or not) ...
   u8 inner_indent = 0;                  // ... at this indent
+  u8 yoff = 0;                          // gz's CPU drawing: font pixels more above its text (the HUD's 1)
   std::array<RowMeta, kPanelRows> row_meta{};
   std::array<TextCell, kPanelCols * kPanelRows> cells{};
 
@@ -287,6 +288,7 @@ inline constexpr i32 kGzMarginFontPx = 8;  // panels keep this far (font pixels,
 inline constexpr i32 kGzMenuXPermille = 35;
 inline constexpr i32 kGzMenuYPermille = 345;
 inline constexpr i32 kGzWatchLabelW = 12;
+inline constexpr i32 kGzCellH = 10;  // a row of gz's grid: the 8-pixel glyph and 2 of spacing
 
 // The watches as gz's panel: a caption row, then each watch's label in 12 cells, a space, its value.
 void gz_watches_panel(const WatchFrame& watches, i32 scale, TextPanel& out) noexcept;
