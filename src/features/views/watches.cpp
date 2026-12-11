@@ -1254,7 +1254,7 @@ bool WatchesFeature::cursor(i16& start, i16& len) noexcept {
       len = 1;
       return true;
     case Row::Tools:
-      if (custom_editing_) {
+      if (typing_custom()) {
         start = static_cast<i16>(custom_digit_ == kCustomCancel ? 0 : kColToolDigits + custom_digit_);
         len = 1;
       } else if (part_ == kToolKnown) {
@@ -1483,8 +1483,15 @@ void WatchesFeature::start_scroll(int dir) noexcept {
       dir < 0 ? "L: scroll the list up (held: keeps going)" : "L: scroll the list down (held: keeps going)");
 }
 
+bool WatchesFeature::typing_custom() const noexcept {
+  auto& ms = app::menu_system();
+  const auto* p = ms.page(page_id_);
+  return custom_editing_ && ms.editing() && p && ms.current_page() == page_id_ &&
+         p->cursor == tools_item_;
+}
+
 void WatchesFeature::tools_text(StringSink& out) const noexcept {
-  if (custom_editing_)
+  if (typing_custom())
     putf(out, "%c  %c  %0*lx  %.*s", kIconRemove, kIconAdd, kCustomDigits,
          static_cast<unsigned long>(custom_addr_),
          static_cast<int>(kMemoryTypeNames[static_cast<usize>(custom_type_)].size()),

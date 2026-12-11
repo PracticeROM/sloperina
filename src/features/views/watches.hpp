@@ -224,6 +224,8 @@ class WatchesFeature final : public app::Feature {
   void watch_move_row(usize index, int dir) noexcept;
   void set_part(int dir) noexcept;
   void tools_text(StringSink& out) const noexcept;
+  // An address is being typed on the tools row (its edit still the menu's: B or closing ends it).
+  bool typing_custom() const noexcept;
   void start_custom_watch() noexcept;
   bool custom_watch_edit() noexcept;
   void scroll(int dir) noexcept;
