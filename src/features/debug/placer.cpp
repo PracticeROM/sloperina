@@ -342,6 +342,9 @@ void make_places() noexcept {
       g.places[at] = g.places[at - 1];
     g.places[at] = index;
   }
+  platform::log_printf("placer: %d %s in %s", static_cast<int>(g.n_places),
+                       kExploreNames[static_cast<usize>(g.explore_kind)].data(),
+                       static_cast<const char*>(g.places_map->map));
 }
 
 void wake_room() noexcept {
@@ -364,8 +367,10 @@ void place_step(int dir) noexcept {
   g.raised = false;
   const place_t& p = data_places[g.place_at];
   settle(p.pos[0], p.pos[1], p.pos[2]);
-  if (p.kind == PLACE_ROOM && g_placer.take_link)
+  if (p.kind == PLACE_ROOM && g_placer.take_link) {
     wake_room();
+    platform::log_printf("placer: Link into %s, to wake it", static_cast<const char*>(p.label));
+  }
   if (p.kind == PLACE_INTERIOR || p.kind == PLACE_GROTTO) {
     g.dist = kInsideDist;
     g.tilt = kInsideTilt;
@@ -373,6 +378,9 @@ void place_step(int dir) noexcept {
     g.dist = kRoomDist;
     g.tilt = kInsideTilt;
   }
+  platform::log_printf("placer: on %s at %.2f %.2f %.2f", static_cast<const char*>(p.label),
+                       static_cast<double>(p.pos[0]),
+                       static_cast<double>(p.pos[1]), static_cast<double>(p.pos[2]));
 }
 
 // A dungeon wakes its rooms only for where Link is: he's moved into the room once no load is under
@@ -388,12 +396,14 @@ void wake_frame() noexcept {
   }
   if (g.wake_tries >= kWakeTries) {
     g.wake_wanted = false;
+    platform::log_printf("placer: Link couldn't be moved into the room after %d tries", g.wake_tries);
     render::post_notice("couldn't take Link into the room to wake it");
     return;
   }
   ++g.wake_tries;
   if (g.wake_tries % 2 == 0 && g.home_known && link &&
       !(std::abs(link->x - g.home.x) < kWakeNear && std::abs(link->z - g.home.z) < kWakeNear)) {
+    platform::log_printf("placer: by way of home into the room");
     (void)pos.goto_pos_quiet(g.home.x, g.home.y, g.home.z);
     return;
   }
@@ -835,13 +845,15 @@ bool PlacerFeature::press_frame(u32 pressed) noexcept {
     g.wake_wanted = false;
     stop();
     auto& pos = position_feature();
-    if (give_back && !pos.busy())
-      (void)pos.goto_pos(g.home.x, g.home.y, g.home.z);
+    if (give_back && !pos.busy() && pos.goto_pos(g.home.x, g.home.y, g.home.z))
+      platform::log_printf("placer: Link back to %.3f %.3f %.3f", static_cast<double>(g.home.x),
+                           static_cast<double>(g.home.y), static_cast<double>(g.home.z));
     return false;
   }
 
   if (mode == PlacerMode::Explore && (pressed & btn::Y)) {
     take_link = !take_link;
+    platform::log_printf("placer: take Link into rooms %s", take_link ? "on" : "off");
     app::core_settings().dirty = true;
     if (take_link && g.place_at >= 0 && data_places[g.place_at].kind == PLACE_ROOM) {
       wake_room();
@@ -982,14 +994,19 @@ void PlacerFeature::aim_frame(u32 pressed, bool moved) noexcept {
       g.raised = false;
       g.target_name = g.hover_name;
       g.hover = 0;
+      platform::log_printf("placer: locked on to %s %#lx under the beam", g.target_name.c_str(),
+                           static_cast<unsigned long>(g.target));
     }
   }
 
   if (mode != PlacerMode::Place && (pressed & btn::A)) {
     const uptr there = g.target ? g.target : g.hover;
     game::ActorInfo a{};
-    const Vec3 to = there && game::actor_read(there, a) ? a.pos : g.spot;
+    const bool on_actor = there && game::actor_read(there, a);
+    const Vec3 to = on_actor ? a.pos : g.spot;
     if (position_feature().goto_pos(to.x, to.y, to.z)) {
+      platform::log_printf("placer: go to %s at %.3f %.3f %.3f", on_actor ? a.name.c_str() : "the beam",
+                           static_cast<double>(to.x), static_cast<double>(to.y), static_cast<double>(to.z));
       g.home = to;
       g.home_known = true;
       g.away = false;
@@ -1027,10 +1044,12 @@ void PlacerFeature::on_frame(bool menu_open) noexcept {
 
   if (g.target) {
     game::ActorInfo a{};
-    if (game::actor_read(g.target, a) && game::actor_alive(a))
+    if (game::actor_read(g.target, a) && game::actor_alive(a)) {
       g.spot = a.pos;
-    else
+    } else {
+      platform::log_printf("placer: %s has gone", g.target_name.c_str());
       g.target = 0;
+    }
   }
   if (mode == PlacerMode::Explore)
     wake_frame();
@@ -1085,7 +1104,8 @@ struct PlacerFeature::PanelText {
   FixedString<96> title, under, stats, list, holds, instead, count;
 };
 
-// What is under the beam into t.under, t.stats, t.holds and t.instead; the actor shown, or 0.
+// What is under the beam into t.under, t.stats, t.holds and t.instead; the actor locked on to or
+// under the beam (0 exploring).
 uptr PlacerFeature::describe_under(PanelText& t) noexcept {
   uptr at = g.target ? g.target : g.hover;
   game::ActorInfo a{};
@@ -1125,8 +1145,7 @@ uptr PlacerFeature::describe_under(PanelText& t) noexcept {
       else
         app::trf(is, "or %s", drop.c_str());
     }
-  } else {
-    at = 0;
+  } else {  // (an actor that can't be read this frame stays the one shown)
     t.under.assign(app::tr(g.grounded ? "nothing under the beam" : "no ground under the beam"));
   }
   return at;
