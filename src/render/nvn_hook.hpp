@@ -26,6 +26,18 @@ void nvn_set_trace_hooks(const NvnTraceHooks* hooks) noexcept;
 // Requests a one-shot swapchain texture dump on the next present.
 void nvn_request_texdump() noexcept;
 
+// Frame advance: paused, the game's picture is kept at each of its presents (from the frame let
+// through before the hold), for nvn_present_held; running, it's dropped.
+void nvn_freeze(bool paused) noexcept;
+
+// While frame advance holds the game's thread (the game presents nothing then): presents the kept
+// picture with the menu, notices and overlays drawn over it afresh. False if nothing was presented.
+bool nvn_present_held() noexcept;
+
+// Presents made by the game, and by nvn_present_held.
+u32 nvn_presents() noexcept;
+u32 nvn_held_presents() noexcept;
+
 // The HUD test: in each presented frame, the top left quarter of `target` is cleared to magenta
 // at its `bind`th bind on a command buffer (`cmd`, or any with 0). A `target` or `bind` of 0 stops it.
 void nvn_set_hud_test(uptr target, uptr cmd, int bind) noexcept;
