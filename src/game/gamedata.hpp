@@ -183,6 +183,7 @@ class GameData {
   // Writes `value` and the shadow copy the game keeps right after it (at + sizeof(T)).
   template <typename T>
   bool write_shadowed(GdKind kind, u32 hash, const T& value) const noexcept;
+  std::optional<uptr> string_text(uptr field) const noexcept;
   std::optional<FixedString<64>> read_string_at(uptr field) const noexcept;
 
   platform::IMemory& mem_;
