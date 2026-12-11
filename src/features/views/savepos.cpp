@@ -169,8 +169,8 @@ bool search_moves_link(const Search& s) noexcept {
   return s.done && s.found && dist(s.from, s.to) > kMovedMin;
 }
 
-void run_search(const game::GameEnv& env, Search& s, uptr actor, Vec3 from,
-                bool on_point) noexcept {
+void run_search(const game::GameEnv& env, Search& s, uptr actor, Vec3 from, bool on_point,
+                Vec3 link) noexcept {
   if (!g.search_logged)
     platform::log_printf("save position: first search from (%.2f, %.2f, %.2f)",
                          static_cast<double>(from.x), static_cast<double>(from.y),
@@ -183,11 +183,13 @@ void run_search(const game::GameEnv& env, Search& s, uptr actor, Vec3 from,
   const bool moved = found && dist(from, out) > kMovedMin;
   if (!g.search_logged || moved != search_moves_link(s) || on_point != s.exact)
     platform::log_printf(
-        "save position: %s %s (%.2f, %.2f, %.2f)%s; from (%.2f, %.2f, %.2f), link %s",
+        "save position: %s %s (%.2f, %.2f, %.2f)%s; from (%.2f, %.2f, %.2f), link %s (%.2f, %.2f, "
+        "%.2f)",
         s.name, moved ? "moves link to" : "keeps link at", static_cast<double>(out.x),
         static_cast<double>(out.y), static_cast<double>(out.z), found ? "" : ", nothing found",
         static_cast<double>(from.x), static_cast<double>(from.y), static_cast<double>(from.z),
-        on_point ? "on it" : "away");
+        on_point ? "on it" : "away", static_cast<double>(link.x), static_cast<double>(link.y),
+        static_cast<double>(link.z));
   g.search_logged = true;
   s.done = true;
   s.found = found;
@@ -212,7 +214,7 @@ void update_search(const game::GameEnv& env, Search& s, Vec3 from) noexcept {
   const bool same = s.done && s.from.x == from.x && s.from.y == from.y && s.from.z == from.z;
   if (!s.done || (!same && since >= kSearchGap) ||
       (same && on_point && (!s.exact || since >= kSearchRefresh)))
-    run_search(env, s, actor, from, on_point);
+    run_search(env, s, actor, from, on_point, *link);
 }
 
 void load_marker(render::Overlay3D& ov, const Search& s, u32 rgb) noexcept {
@@ -374,11 +376,8 @@ void SavePosFeature::on_overlay(render::Overlay3D& ov) noexcept {
   ++g.frames;
   const auto& env = game::active_env();
   std::array<SlotPos, kSlots> slots{};
-  if (!shown || !env || !read_slots(env, slots)) {
-    g.load.done = false;
-    g.ocarina_load.done = false;
+  if (!shown || !env || !read_slots(env, slots))
     return;
-  }
   static constexpr std::array<u32, kSlots> kColour = {render::palette::kSlotA,
                                                       render::palette::kSlotB};
   const usize taken = slots[kSlotA].valid ? kSlotA : kSlotB;
