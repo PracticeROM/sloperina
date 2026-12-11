@@ -33,6 +33,8 @@ constexpr u32 kCompAs = 0x40;
 constexpr u32 kAsSlotSize = 0x48;
 constexpr u32 kHoldGuard = 0x10;
 constexpr u32 kOwnerState = 0x70;
+constexpr u32 kActorPre = 0x3D8;
+constexpr u32 kPreInstance = 0x88;
 
 constinit std::array<uptr, kMaxNamed> g_named{};
 constinit std::array<u8, kCompBytes> g_comp{};
@@ -54,10 +56,13 @@ uptr rd_ptr(platform::IMemory& mem, uptr addr) noexcept {
 bool run_actor(std::string_view args, StringSink& out) noexcept {
   const std::string_view name = next_token(args);
   const usize n = name.empty() ? 0 : game::actors_named(name, g_named);
+  platform::IMemory* mem = memory();
   for (usize i = 0; i < n; ++i) {
+    // The instance id as stored ([[actor+0x3D8]+0x88]), not-set values included.
+    const uptr pre = mem ? game::read_ptr(mem, g_named[i] + kActorPre) : 0;
+    const u64 instance = pre && !(pre & 7) ? game::read_or<u64>(mem, pre + kPreInstance) : 0;
     reply_printf(out, true, "actor: %.*s %#lx instance %llu rails %d", pf_len(name), name.data(),
-                 static_cast<unsigned long>(g_named[i]),
-                 static_cast<unsigned long long>(game::actor_instance_id(g_named[i]).value_or(0)),
+                 static_cast<unsigned long>(g_named[i]), static_cast<unsigned long long>(instance),
                  static_cast<int>(features::guardview_feature().rails_of(g_named[i])));
   }
   return reply_printf(out, n > 0, "actor: %d named %.*s", static_cast<int>(n), pf_len(name),

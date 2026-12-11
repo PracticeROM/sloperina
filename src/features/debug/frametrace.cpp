@@ -78,8 +78,10 @@ bool FrameTraceFeature::remote_frametrace(std::string_view /*args*/, StringSink&
   return true;
 }
 
+// "rtlist": the colour targets a frametrace saw bound. The trace here counts binds and keeps no
+// targets, so there are none to list.
 bool FrameTraceFeature::remote_rtlist(std::string_view /*args*/, StringSink& out) noexcept {
-  out.cat("rt=", static_cast<i64>(rt_count_));
+  out.cat("rtlist: 0 targets\n");
   return true;
 }
 
