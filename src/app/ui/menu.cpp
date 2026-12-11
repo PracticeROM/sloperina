@@ -7,6 +7,7 @@
 #include "core/state_machine.hpp"
 #include "core/string.hpp"
 #include "platform/log.hpp"
+#include "render/game_image.hpp"
 #include "render/gpu/ui_text.hpp"
 #include "render/scene_depth.hpp"
 
@@ -97,7 +98,24 @@ void append_max(FixedString<40>& value, i32 max) noexcept {
   value.append(after.view());
 }
 
+// The game's pictures of the item are drawn before its label, with room for them unless none of
+// them can come (its own, or an option's choices').
+bool picture_shown(const MenuItem& it) noexcept {
+  if (it.icon == render::GamePic::None)
+    return false;
+  if (!render::game_image_lost(it.icon))
+    return true;
+  if (const auto* ch = std::get_if<ChoiceData>(&it.data)) {
+    for (const render::GamePic pic : ch->choice_icons)
+      if (pic != render::GamePic::None && !render::game_image_lost(pic))
+        return true;
+  }
+  return false;
+}
+
 render::GamePic effective_icon(const MenuItem& it) noexcept {
+  if (!picture_shown(it))
+    return render::GamePic::None;
   if (const auto* ch = std::get_if<ChoiceData>(&it.data)) {
     if (ch->has_binding() && !ch->choice_icons.empty()) {
       const i32 idx = ch->read_index();
@@ -441,7 +459,7 @@ void MenuSystem::item_line(const MenuItem& it, StringSink& out) noexcept {
   const auto label = expand_tr<128>(it.label);
   if (it.gfx_icon != 0)
     out.append("# ");
-  if (it.icon != render::GamePic::None)
+  if (picture_shown(it))
     out.append("## ");
   std::visit(Overloaded{
                  [&](const SubmenuData&) noexcept { out.cat(label.view(), " >"); },
