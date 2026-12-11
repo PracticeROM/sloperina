@@ -3,7 +3,10 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numbers>
+#include <optional>
+#include <variant>
 
 #include "app/binds.hpp"
 #include "app/remote_args.hpp"
@@ -28,15 +31,79 @@ constexpr i32 kMaxWrites = 4;
 constexpr i32 kRetryEvery = 3;
 constexpr f64 kNear = 1.0;
 
-void nudge_link_axis(int axis, f64 delta) noexcept {
-  auto p = game::link_drawn_pos();
+// link > position's x / y / z: number rows whose number is Link's position in steps (the value shown,
+// metres); d-left/right move him by the step (L held: ten steps) from where he is, so he isn't put on
+// a grid.
+constexpr std::array<f64, 4> kStepSizes = {0.01, 0.1, 1.0, 10.0};
+constinit i32 g_step_idx = 2;  // 1 m
+
+struct AxisRow {
+  i32 value = 0;
+  bool known = false;
+  u16 page = 0;
+  u16 index = 0;
+  bool added = false;
+};
+constinit std::array<AxisRow, 3> g_axes{};
+
+std::optional<f64> link_axis(int axis) noexcept {
+  const auto p = game::link_drawn_pos();
   if (!p.has_value())
+    return std::nullopt;
+  return axis == 0 ? p->x : axis == 1 ? p->y : p->z;
+}
+
+std::optional<i32> axis_steps(int axis) noexcept {
+  const auto value = link_axis(axis);
+  if (!value.has_value())
+    return std::nullopt;
+  const f64 steps = *value / kStepSizes[static_cast<usize>(g_step_idx)];
+  if (steps > 1e9 || steps < -1e9)
+    return std::nullopt;
+  return static_cast<i32>(steps < 0 ? steps - 0.5 : steps + 0.5);
+}
+
+void set_axis_steps(int axis, i32 steps) noexcept {
+  const auto now = axis_steps(axis);
+  const auto p = game::link_drawn_pos();
+  if (!now.has_value() || !p.has_value())
     return;
-  f64 c[3] = {p->x, p->y, p->z};
-  c[axis] += delta;
-  if (!g_position.goto_pos_quiet(c[0], c[1], c[2]))  // one still settling: this press is dropped
+  const f64 delta = static_cast<f64>(steps - *now) * kStepSizes[static_cast<usize>(g_step_idx)];
+  f64 to[3] = {p->x, p->y, p->z};
+  to[axis] += delta;
+  if (!g_position.goto_pos_quiet(to[0], to[1], to[2]))  // one still settling: this press is dropped
     return;
-  platform::log_printf("link: %c %+.2f to %.2f", "xyz"[axis], delta, c[axis]);
+  platform::log_printf("link: %c %+.2f to %.2f", "xyz"[axis], delta, to[axis]);
+}
+
+template <int Axis>
+void axis_text(i32 /*steps*/, StringSink& out) noexcept {
+  if (const auto v = link_axis(Axis))
+    out.append_fixed(*v, 2);
+  else
+    out.cat("-");
+}
+constexpr std::array<void (*)(i32, StringSink&) noexcept, 3> kAxisText = {axis_text<0>, axis_text<1>, axis_text<2>};
+
+void unknown_text(i32, StringSink& out) noexcept { out.cat("-"); }
+
+void refresh_axis(int axis) noexcept {
+  AxisRow& r = g_axes[static_cast<usize>(axis)];
+  const auto steps = axis_steps(axis);
+  r.known = steps.has_value();
+  r.value = steps.value_or(0);
+  if (!r.added)
+    return;
+  app::MenuPage* page = app::menu_system().page(r.page);
+  if (!page || r.index >= page->items.size())
+    return;
+  if (auto* ir = std::get_if<app::IntRangeData>(&page->items[r.index].data); ir && ir->ptr == &r.value)
+    ir->format = r.known ? kAxisText[static_cast<usize>(axis)] : unknown_text;
+}
+
+void refresh_axes() noexcept {
+  for (int axis = 0; axis < 3; ++axis)
+    refresh_axis(axis);
 }
 
 }  // namespace
@@ -198,6 +265,7 @@ void PositionFeature::settle_step() noexcept {
 }
 
 void PositionFeature::on_frame(bool menu_open) noexcept {
+  refresh_axes();
   // The actor placer and the free camera have the controller as the menu does.
   if (!menu_open && placer_feature().mode == PlacerMode::Off && !freecam_feature().enabled) {
     if (app::binds().triggered(app::Command::SavePos))
@@ -223,26 +291,27 @@ void PositionFeature::on_frame(bool menu_open) noexcept {
 }
 
 void PositionFeature::on_menu(app::MenuBuilder& root) noexcept {
-  static constinit i32 step_idx = 2;  // default 1m
   static constexpr std::array<std::string_view, 4> kStepLabels = {"0.01", "0.1", "1", "10"};
-  static constexpr std::array<double, 4> kStepVals = {0.01, 0.1, 1.0, 10.0};
 
   auto add_axis = [](app::MenuBuilder& sub, std::string_view lbl, int axis, std::string_view hint) {
-    sub.dynamic_value(
-           lbl,
-           [axis](StringSink& out) noexcept {
-             if (auto p = game::link_drawn_pos(); p.has_value()) {
-               out.append_fixed(axis == 0 ? p->x : (axis == 1 ? p->y : p->z), 2);
-             } else {
-               out.cat("-");
-             }
-           },
-           true, {},
-           [axis](int delta) noexcept {
-             nudge_link_axis(axis,
-                             static_cast<double>(delta) * kStepVals[static_cast<usize>(step_idx)]);
-           })
+    AxisRow& r = g_axes[static_cast<usize>(axis)];
+    const app::MenuPage* page = app::menu_system().page(sub.page_id());
+    if (!page)
+      return;
+    r.page = sub.page_id();
+    r.index = static_cast<u16>(page->items.size());
+    r.added = true;
+    sub.int_range(lbl, r.value, std::numeric_limits<i32>::min() + 1, std::numeric_limits<i32>::max(), 1,
+                  [axis]() noexcept {
+                    const AxisRow& row = g_axes[static_cast<usize>(axis)];
+                    if (row.known)
+                      set_axis_steps(axis, row.value);
+                    refresh_axis(axis);
+                  })
         .hint(hint);
+    if (auto* ir = std::get_if<app::IntRangeData>(&app::menu_system().page(r.page)->items[r.index].data))
+      ir->wrap = false;
+    refresh_axis(axis);
   };
 
   root.submenu("link", [&](app::MenuBuilder& link) {
@@ -250,7 +319,7 @@ void PositionFeature::on_menu(app::MenuBuilder& root) noexcept {
       add_axis(sub, "x", 0, "d-left/right: move link along x by the step (L held: ten steps)");
       add_axis(sub, "y", 1, "d-left/right: move link up or down by the step (L held: ten steps)");
       add_axis(sub, "z", 2, "d-left/right: move link along z by the step (L held: ten steps)");
-      sub.choice("step (m)", step_idx, kStepLabels)
+      sub.choice("step (m)", g_step_idx, kStepLabels, refresh_axes)
           .hint("how far each press of x, y or z moves link")
           .setting_toggle("lock X", lock_feature().lock_x)
           .hint("Hold Link's X (map North/South) where he is; off after a map change")
