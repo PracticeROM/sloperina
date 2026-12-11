@@ -1,6 +1,7 @@
 #include "features/views/enemyhp.hpp"
 
 #include <array>
+#include <cmath>
 
 #include "app/remote.hpp"
 #include "app/settings.hpp"
@@ -30,6 +31,7 @@ struct NearEnemy {
 };
 
 constinit std::array<NearEnemy, kMaxEnemies> g_near{};
+constinit usize g_n_near = 0;  // this frame's, in g_near
 
 // Last frame's enemies and their life, for the log of hits.
 struct Seen {
@@ -52,6 +54,67 @@ void log_hits(usize n) noexcept {
   g_n_seen = 0;
   for (usize i = 0; i < n; ++i)
     g_seen[g_n_seen++] = {g_near[i].info.ptr, g_near[i].info.hp};
+}
+
+// What a walk found, for the summary in the log, and the enemies it left out (the first few).
+enum class Skip : u8 { Life, State, Max, Far, Unfightable };
+constexpr std::array<const char*, 5> kSkipNames = {
+    {"no life", "not running", "no max life", "too far", "can't be killed"}};
+constexpr std::array<const char*, 5> kLifeNames = {
+    {"ok", "no components", "no life component", "life unreadable", "no life values"}};
+
+struct Skipped {
+  uptr actor = 0;
+  FixedString<64> name{};
+  Skip why = Skip::Life;
+  game::LifeRead life_read = game::LifeRead::Ok;
+  i32 life = 0, max = 0;
+  u32 state = 0;
+  f32 distance = 0.0f;
+};
+
+struct WalkCounts {
+  int entries = 0, actors = 0, with_life = 0, enemies = 0;
+  std::array<Skipped, 8> skipped{};
+  usize n_skipped = 0;
+};
+
+void note_skipped(WalkCounts& c, const game::ActorInfo& a, Skip why, f32 dist_sq) noexcept {
+  if (c.n_skipped >= c.skipped.size())
+    return;
+  c.skipped[c.n_skipped++] = {a.ptr, a.name, why, a.life_read, a.has_life ? a.hp : 0, a.has_life ? a.max_hp : 0,
+                              a.state, std::sqrt(dist_sq)};
+}
+
+constexpr int kReportFrames = 300;  // a summary in the log this often while enemy health is on
+constinit int g_report_wait = 0;
+
+void report(const WalkCounts& c, usize n, uptr link) noexcept {
+  if (g_report_wait-- > 0)
+    return;
+  g_report_wait = kReportFrames;
+  platform::log_printf("actors: %d entries, %d actors, %d with life, %d enemies within %.0f m (%d kept)", c.entries,
+                       c.actors, c.with_life, c.enemies, 30.0, static_cast<int>(n));
+  for (usize i = 0; i < n && i < 8; ++i) {
+    const game::ActorInfo& e = g_near[i].info;
+    platform::log_printf("actors: %s life %d/%d at %.2f, %.2f, %.2f (state %u)", e.name.c_str(),
+                         static_cast<int>(e.hp), static_cast<int>(e.max_hp), static_cast<double>(e.pos.x),
+                         static_cast<double>(e.pos.y), static_cast<double>(e.pos.z), static_cast<unsigned>(e.state));
+  }
+  // the enemies left out, and why: a boss without a bar shows here
+  for (usize i = 0; i < c.n_skipped; ++i) {
+    const Skipped& k = c.skipped[i];
+    platform::log_printf("actors: skipped %s: %s (life %s %d/%d, state %u, %.1f m from Link)", k.name.c_str(),
+                         kSkipNames[static_cast<usize>(k.why)], kLifeNames[static_cast<usize>(k.life_read)],
+                         static_cast<int>(k.life), static_cast<int>(k.max), static_cast<unsigned>(k.state),
+                         static_cast<double>(k.distance));
+  }
+  game::ActorInfo l{};
+  if (link && game::actor_read(link, l) && l.has_life)
+    if (const auto h = game::link_health())
+      platform::log_printf("actors: Link's life %d/%d (link.c: %d/%d)", static_cast<int>(l.hp),
+                           static_cast<int>(l.max_hp), static_cast<int>(h->cur.read().value_or(0)),
+                           static_cast<int>(h->max.read().value_or(0)));
 }
 
 }  // namespace
@@ -114,33 +177,52 @@ f32 EnemyHpFeature::drained(uptr actor, i32 life, i32 max_life, f32 share, u64 n
   return eased(slot->shown, share);
 }
 
-void EnemyHpFeature::on_overlay(render::Overlay3D& ov) noexcept {
+// Each frame, the game paused too (as the C build's): this frame's enemies near Link, their hits
+// in the log, and now and then a summary.
+void EnemyHpFeature::on_frame(bool /*menu_open*/) noexcept {
+  g_n_near = 0;
   if (!shown) {
     g_n_seen = 0;
-    return;
-  }
-  if (auto gd = game::active_gamedata();
-      gd.has_value() && (gd->game_paused() || gd->game_menu_screen())) {
     return;
   }
 
   const uptr link = game::link_actor();
   const auto link_pos = game::link_drawn_pos();
-  if (!link_pos)
+  if (!link_pos) {
+    log_hits(0);
     return;
+  }
   constexpr f32 kRangeSq = 30.0f * 30.0f;
-  constexpr f32 kBarHeight = 1.8f;
 
   usize n_near = 0;
-  game::for_each_actor([&](const game::ActorInfo& a) noexcept {
-    if (a.ptr == link || !a.has_life || a.max_hp <= 0 || a.hp <= 0 || !game::actor_alive(a) ||
-        !a.killable)
+  WalkCounts counts{};
+  counts.entries = static_cast<int>(game::for_each_actor([&](const game::ActorInfo& a) noexcept {
+    ++counts.actors;
+    if (a.ptr == link)
       return;
-    if (!is_enemy_actor(a.name.view()))
-      return;
+    const bool enemy = is_enemy_actor(a.name.view());
     const f32 dist_sq = (a.pos - *link_pos).len_sq();
-    if (dist_sq > kRangeSq)
+    if (!a.has_life) {
+      if (enemy)
+        note_skipped(counts, a, Skip::Life, dist_sq);
       return;
+    }
+    ++counts.with_life;
+    if (!enemy)
+      return;
+    if (!game::actor_alive(a) || a.max_hp <= 0) {
+      note_skipped(counts, a, a.max_hp <= 0 ? Skip::Max : Skip::State, dist_sq);
+      return;
+    }
+    if (dist_sq > kRangeSq) {
+      note_skipped(counts, a, Skip::Far, dist_sq);
+      return;
+    }
+    if (!a.killable) {  // its life is the default 100 and means nothing
+      note_skipped(counts, a, Skip::Unfightable, dist_sq);
+      return;
+    }
+    ++counts.enemies;
     usize slot = n_near;
     if (n_near < kMaxEnemies) {
       ++n_near;
@@ -155,12 +237,22 @@ void EnemyHpFeature::on_overlay(render::Overlay3D& ov) noexcept {
     }
     g_near[slot].info = a;
     g_near[slot].dist_sq = dist_sq;
-  });
-
+  }));
+  report(counts, n_near, link);
+  g_n_near = n_near;
   log_hits(n_near);
+}
+
+void EnemyHpFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  if (!shown)
+    return;
+  constexpr f32 kBarHeight = 1.8f;
+  const usize n_near = g_n_near;
   const u64 now = platform::monotonic_ticks();
   for (usize n = 0; n < n_near; ++n) {
     const game::ActorInfo& a = g_near[n].info;
+    if (a.hp <= 0)
+      continue;
     const f32 frac = a.hp >= a.max_hp ? 1.0f : static_cast<f32>(a.hp) / static_cast<f32>(a.max_hp);
 
     const f32 trail_frac = drained(a.ptr, a.hp, a.max_hp, frac, now);

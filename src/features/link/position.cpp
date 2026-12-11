@@ -162,12 +162,10 @@ bool PositionFeature::load_now() noexcept {
   }
   active_ = slot_;
   if (!in_saved_map()) {
-    platform::log_raw("position load: saved position is in another map");
     render::post_notice("the saved position is in another map");
     return false;
   }
   if (levitate_feature().record_status() != LinkRecordStatus::Ready) {
-    platform::log_raw("position load: Link not found");
     render::post_notice("load position: Link not found");
     return false;
   }
@@ -211,25 +209,24 @@ void PositionFeature::settle_done() noexcept {
 
 void PositionFeature::settle_step() noexcept {
   if (!in_saved_map() || levitate_feature().record_status() != LinkRecordStatus::Ready) {
-    settle_done();
+    settle_done();  // another map now (the record is gone): leave it alone
+    platform::log_raw("position load abandoned (map changed)");
     return;
   }
   if (link_there()) {
     face_saved();
-    if (!quiet_) {
-      platform::log_raw("position loaded");
+    platform::log_printf("position loaded (%d write%s)", writes_, writes_ == 1 ? "" : "s");
+    if (!quiet_)
       render::post_notice("position loaded");
-    }
     settle_done();
     return;
   }
   if (--settle_ == 0) {
     lock_feature().hold_set(false);
     levitate_feature().record_resync();
-    if (!quiet_) {
-      platform::log_raw("position load failed after retries");
+    platform::log_printf("position load didn't take after %d writes", writes_);
+    if (!quiet_)
       render::post_notice("load position didn't work, try again");
-    }
     return;
   }
   if (writes_ < kMaxWrites && ((kSettleFrames - settle_) % kRetryEvery) == 0)

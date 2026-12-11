@@ -336,14 +336,14 @@ void here_text(StringSink& out) noexcept {
 
 constinit SavePosFeature g_savepos{};
 
-bool savepos_link_state(FixedString<32>& out) noexcept {
+bool savepos_link_state(FixedString<48>& out) noexcept {
   constexpr u32 kLinkState = 0x1DC;
   out.clear();
   const auto& env = game::active_env();
   const uptr mgr = env ? autosave_mgr(env) : 0;
   if (!mgr)
     return false;
-  FixedString<32> text{};
+  FixedString<48> text{};
   for (usize i = 0; i < 32; ++i) {
     const auto c = env.mem->read<char>(mgr + kLinkState + i);
     if (!c || *c < 0x21 || *c > 0x7E) {

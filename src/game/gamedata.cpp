@@ -209,6 +209,15 @@ std::optional<FixedString<64>> GameData::get_str(u32 hash) const noexcept {
   });
 }
 
+std::optional<uptr> GameData::str_addr(u32 hash) const noexcept {
+  return value_addr(GdKind::String64, hash).and_then([this](uptr field) -> std::optional<uptr> {
+    const auto str_ptr = mem_.read_ptr(field);
+    if (!str_ptr.has_value() || *str_ptr < 0x1000u)
+      return std::nullopt;
+    return *str_ptr;
+  });
+}
+
 bool GameData::set_str16(u32 hash, const char* value) const noexcept {
   const uptr mgr = manager();
   if (!mgr || !build_.gd_set_string16)

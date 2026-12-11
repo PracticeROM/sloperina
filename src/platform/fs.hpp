@@ -143,6 +143,8 @@ class IFileSystem {
   virtual void close_dir(FsDirHandle h) noexcept = 0;
   [[nodiscard]] virtual Result<void, FsError> delete_tree(std::string_view path) noexcept = 0;
   virtual bool can_delete_tree() const noexcept = 0;
+  // The system's result code of the last call (0 when it worked or isn't known), for logs.
+  virtual u32 last_result() const noexcept { return 0; }
 
   [[nodiscard]] Result<ScopedFile, FsError> open_scoped_file(std::string_view path, OpenModes mode) noexcept;
   [[nodiscard]] Result<ScopedDir, FsError> open_scoped_dir(std::string_view path,
@@ -354,6 +356,7 @@ class SdFs final : public IFileSystem {
   void close_dir(FsDirHandle h) noexcept override;
   [[nodiscard]] Result<void, FsError> delete_tree(std::string_view path) noexcept override;
   bool can_delete_tree() const noexcept override;
+  u32 last_result() const noexcept override { return last_rc_.load(std::memory_order_relaxed); }
 
   // Initializes dynamic nn::fs directory symbols from sdk_module() (called lazily).
   bool init_directory_api() noexcept;
@@ -383,12 +386,19 @@ class SdFs final : public IFileSystem {
   void* private_open(u32 command, const char (&wire)[0x301], int mode, u8 kind) noexcept;
   // An IPC call on the tagged handle `token` (kSdIpcBad when it's stale), under the lock.
   u32 private_handle_call(void* token, u8 kind, SdIpcRequest req) noexcept;
+  u32 note_call(void* token, u8 kind, SdIpcRequest req) noexcept { return note(private_handle_call(token, kind, req)); }
+  // Keeps `rc` for last_result().
+  u32 note(u32 rc) noexcept {
+    last_rc_.store(rc, std::memory_order_relaxed);
+    return rc;
+  }
   bool is_tagged(void* p) const noexcept;
   void* alloc_slot(u32 ipc_handle, u8 kind) noexcept;
   HandleSlot* lookup_slot(void* token, u8 kind) noexcept;
   void close_private(void* token, u8 kind) noexcept;
 
   bool mounted_ = false;
+  std::atomic<u32> last_rc_{0};
   bool mount_tried_ = false;  // a failed mount isn't tried again
   std::atomic<u32> kaihen_session_{0};
   std::atomic_flag lock_flag_{};

@@ -39,7 +39,7 @@ constexpr std::array<std::string_view, 5> kViewNames = {
     {"byte", "halfword", "word", "float", "pointer"}};
 constexpr std::array<i32, 5> kViewSize = {{1, 2, 4, 4, 8}};
 constexpr std::array<WatchType, 5> kViewWatch = {
-    {WatchType::U8, WatchType::U16, WatchType::Hex32, WatchType::F32, WatchType::Hex64}};
+    {WatchType::X8, WatchType::X16, WatchType::X32, WatchType::F32, WatchType::X64}};
 
 constexpr std::array<std::string_view, 2> kArrowHints = {
     {"L: scroll up a row (held: keeps going)", "L: scroll down a row (held: keeps going)"}};

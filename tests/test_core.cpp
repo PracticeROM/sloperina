@@ -109,6 +109,28 @@ static void test_allocators() {
   pool.free(a);
   pool.free(c);
   assert(pool.free_bytes() == initial_free);
+
+  // The C build's pool: 16-byte headers, best fit, a freed block merged with both neighbours.
+  assert(initial_free == 1024 - 16);
+  u8* m1 = static_cast<u8*>(pool.alloc(64));
+  u8* m2 = static_cast<u8*>(pool.alloc(256));
+  u8* m3 = static_cast<u8*>(pool.alloc(64));
+  u8* m4 = static_cast<u8*>(pool.alloc(128));
+  u8* m5 = static_cast<u8*>(pool.alloc(16));
+  assert(m2 == m1 + 64 + 16 && m3 == m2 + 256 + 16 && m4 == m3 + 64 + 16);
+  pool.free(m2);
+  pool.free(m4);
+  u8* q = static_cast<u8*>(pool.alloc(100));  // the 128 hole fits best (first fit would take the 256 one)
+  assert(q == m4);
+  pool.shrink(q, 32);  // the tail goes back
+  assert(pool.would_fit(256, [](const void*) noexcept { return false; }));
+  assert(!pool.would_fit(600, [](const void*) noexcept { return false; }));
+  assert(pool.would_fit(600, [&](const void* blk) noexcept { return blk == m3 || blk == q || blk == m5; }));
+  pool.free(m1);
+  pool.free(m3);
+  pool.free(q);
+  pool.free(m5);
+  assert(pool.free_bytes() == initial_free);
 }
 
 static void test_binary() {

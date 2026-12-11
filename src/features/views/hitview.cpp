@@ -290,10 +290,9 @@ void combat_of(uptr actor, uptr link, bool& invincible, bool& fightable) noexcep
       fightable = g.seen[i].fightable;
       return;
     }
-  game::ActorInfo info{};
-  const bool ok = game::actor_read(actor, info);
-  invincible = ok && info.invincible;
-  fightable = actor == link || (ok && info.killable);
+  bool killable = false;
+  game::actor_combat(actor, invincible, killable);
+  fightable = actor == link || killable;
   if (!g.seen.full())
     (void)g.seen.push_back(Seen{actor, invincible, fightable});
 }
@@ -943,8 +942,9 @@ u8 HitViewFeature::parts_of(uptr actor) noexcept {
   }
   // Invincibility: where it's hit while invincible, for one with hurtboxes that can be fought.
   if (g.parts & (1u << kHitHurt)) {
-    game::ActorInfo a{};
-    if (is_link || (game::actor_read(actor, a) && a.killable))
+    bool invincible = false, killable = false;
+    game::actor_combat(actor, invincible, killable);
+    if (is_link || killable)
       g.parts |= 1u << kHitInvincible;
   }
   return g.parts;

@@ -10,6 +10,7 @@
 #include "app/remote.hpp"
 #include "app/runtime.hpp"
 #include "app/settings.hpp"
+#include "core/alloc.hpp"
 #include "app/ui/builder.hpp"
 #include "features/views/savepos.hpp"
 #include "game/env.hpp"
@@ -361,7 +362,7 @@ bool add_row(Sink& out, bool by_module, std::string_view type, u32 hash, std::st
     s.cat(",,");
   }
   s.cat(",");
-  FixedString<32> state{};
+  FixedString<48> state{};
   (void)savepos_link_state(state);
   csv_text(clean, state.view());
   s.cat(clean.view(), ",", type, ",");
@@ -455,7 +456,7 @@ std::string_view npc_of_event(std::string_view event) noexcept {
 
 // A quest stage the game changed, to StoryEvents.csv, with what most likely caused it.
 void add_story_row(u32 hash, std::string_view old_text, std::string_view new_text) noexcept {
-  FixedString<32> state{};
+  FixedString<48> state{};
   (void)savepos_link_state(state);
   const bool in_event = state.view().starts_with("Evt");
   const int event_ago = g.recent_event.empty() ? -1 : seconds_since(g.recent_event_tick);
@@ -579,14 +580,23 @@ bool take_copy() noexcept {
       g.fields.clear();
       return false;
     }
-    g.n_by_kind[kind_index(kind)] = 0;
+    // In the objects' order, as the game keeps them: each object's hash from the lookup table.
+    auto scratch = game_scratch();
+    const std::span<u32> hash_of = scratch.array<u32>(type->count);
+    if (hash_of.size() != type->count) {
+      g.fields.clear();
+      return false;
+    }
     for (u32 slot = 0; slot < type->table_size; ++slot) {
       const auto pair = env.mem->read<std::array<u32, 2>>(type->table + static_cast<usize>(slot) * 8u);
-      if (!pair)
-        continue;
-      const u32 hash = (*pair)[0], index = (*pair)[1];
+      if (pair && (*pair)[0] && (*pair)[1] < type->count)
+        hash_of[(*pair)[1]] = (*pair)[0];
+    }
+    g.n_by_kind[kind_index(kind)] = 0;
+    for (u32 index = 0; index < type->count; ++index) {
+      const u32 hash = hash_of[index];
       bool status = false;
-      if (!hash || index >= type->count || g.fields.full() || !watched(hash, status))
+      if (!hash || g.fields.full() || !watched(hash, status))
         continue;
       const uptr object = type->objects + static_cast<usize>(index) * lay.stride;
       const u32 reset_bits = env.mem->read<u32>(object + kFieldResetBits).value_or(1);
