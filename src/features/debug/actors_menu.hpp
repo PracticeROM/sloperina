@@ -64,7 +64,6 @@ class ActorsMenuFeature final : public app::Feature {
   uptr calming_ = 0;
   i32 own_left_ = 0;
   i32 calm_left_ = 0;
-  u32 scroll_frames_ = 0;
 };
 
 extern constinit ActorsMenuFeature g_actors_menu;

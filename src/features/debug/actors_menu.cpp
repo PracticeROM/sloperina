@@ -12,6 +12,7 @@
 #include "app/ui/menu.hpp"
 #include "app/ui/osk.hpp"
 #include "core/containers.hpp"
+#include "features/debug/menu_keys.hpp"
 #include "features/debug/placer.hpp"
 #include "features/link/age.hpp"
 #include "game/actors.hpp"
@@ -36,8 +37,6 @@ constexpr i32 kCalmFrames = 60;
 constexpr usize kFilterMax = 31;
 constexpr usize kAllRows = 5;
 constexpr usize kMatchMax = 1024;
-constexpr u32 kRepeatDelay = 12;  // held: repeats on the 13th frame, then every 3rd (binds)
-constexpr u32 kRepeatRate = 3;
 
 constexpr std::array<std::string_view, 2> kSpawnWhereNames = {
     {"placed with the sticks", "in front of Link"}};
@@ -445,16 +444,14 @@ void ActorsMenuFeature::on_frame(bool /*menu_open*/) noexcept {
 
 // --- the full lists -----------------------------------------------------------------------------
 
-// Scrolls a row at once, then on while L is held.
+// Scrolls a row at once, then on with menu select's repeat while it is held.
 void ActorsMenuFeature::start_scroll(usize g, int dir) noexcept {
   full_scroll(g, dir);
-  scroll_frames_ = 0;
   app::menu_system().start_edit(
       [this, g, dir](u32 held, u32, u32) noexcept {
-        if (!(held & app::btn::L))
+        if (!menu_select_held(held))
           return false;
-        ++scroll_frames_;
-        if (scroll_frames_ >= kRepeatDelay && (scroll_frames_ - kRepeatDelay) % kRepeatRate == 0)
+        if (menu_select_repeated())
           full_scroll(g, dir);
         return true;
       },
