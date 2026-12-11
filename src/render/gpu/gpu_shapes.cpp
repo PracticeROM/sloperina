@@ -78,26 +78,6 @@ void paint_disc(u8* base, i32 ax, i32 ay, i32 w, i32 h) noexcept {
   });
 }
 
-void draw_checkbox(f32 x, f32 y, f32 sz, bool on, u32 rgb, f32 alpha) noexcept {
-  const i32 s = static_cast<i32>(sz + 0.5f);
-  if (s < 6)
-    return;
-  const u32 key = (on ? 0xF1010000u : 0xF1020000u) | static_cast<u32>(s);
-  const auto* ae = get_or_paint_shape(key, s, s, on ? paint_check_on : paint_check_off);
-  const GpuColor col = on ? rgb_to_gpu(kCheckOnRgb, 0.96f * alpha) : rgb_to_gpu(rgb, 0.72f * alpha);
-  push_atlas_entry(ae, x, y, sz, sz, col);
-}
-
-void draw_chevron(f32 x, f32 y, f32 h, bool right, GpuColor col) noexcept {
-  const i32 ih = static_cast<i32>(h + 0.5f);
-  const i32 iw = static_cast<i32>(h * 0.65f + 0.5f);
-  if (ih < 6 || iw < 4)
-    return;
-  const u32 key = (right ? 0xF1030000u : 0xF1040000u) | static_cast<u32>(ih);
-  const auto* ae = get_or_paint_shape(key, iw, ih, right ? paint_chevron_r : paint_chevron_l);
-  push_atlas_entry(ae, x, y, static_cast<f32>(iw), h, col);
-}
-
 void draw_disc(f32 cx, f32 cy, f32 radius, GpuColor col) noexcept {
   const i32 d = static_cast<i32>(radius * 2.0f + 2.0f);
   if (d < 4)
@@ -272,31 +252,6 @@ f32 draw_or_measure_bind_glyphs(f32 x, f32 y, u32 bind, i32 px_h, GpuColor dim_c
         push_text(cx, y, bname, FontFace::Regular, px_h, bright_col);
       cx += measure_text(bname, FontFace::Regular, px_h);
     }
-  }
-  return cx - x;
-}
-
-f32 draw_or_measure_controls(f32 x, f32 y, i32 px_h, const TextPanel& panel, bool draw) noexcept {
-  struct Ctrl {
-    std::string_view what;
-    u32 bind;
-  };
-  const Ctrl ctrls[3] = {
-      {"select", panel.bind_select},
-      {"return", panel.bind_return},
-      {"close", panel.bind_menu},
-  };
-  const GpuColor dim_col = rgb_to_gpu(kDimRgb, 1.0f);
-  const GpuColor bright_col = rgb_to_gpu(kNormalRgb, 1.0f);
-  const f32 gap = static_cast<f32>(px_h) * 0.30f;
-  f32 cx = x;
-  for (int i = 0; i < 3; ++i) {
-    if (i > 0)
-      cx += static_cast<f32>(px_h) * 1.25f;
-    if (draw)
-      push_text(cx, y, ctrls[i].what, FontFace::Regular, px_h, dim_col);
-    cx += measure_text(ctrls[i].what, FontFace::Regular, px_h) + gap;
-    cx += draw_or_measure_bind_glyphs(cx, y, ctrls[i].bind, px_h, dim_col, bright_col, draw);
   }
   return cx - x;
 }

@@ -145,8 +145,6 @@ void push_rect(f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept;
 Quad make_quad(f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept;
 void push_rect_outline(f32 x, f32 y, f32 w, f32 h, f32 t, GpuColor c) noexcept;
 void draw_band(f32 x, f32 y, f32 w, f32 h, f32 fl, f32 fr, f32 ft, f32 fb, f32 alpha) noexcept;
-void draw_faded_strip(f32 x0, f32 x1, f32 y, f32 h, f32 fl_frac, f32 fr_frac, u32 rgb,
-                      f32 alpha) noexcept;
 
 const AtlasEntry* get_or_paint_shape(u32 key, i32 w, i32 h,
                                      void (*paint)(u8* base, i32 ax, i32 ay, i32 w,
@@ -208,13 +206,10 @@ void push_world_face(Vec3 corner, Vec3 u, Vec3 v, bool triangle, GpuColor col,
                      bool scene) noexcept;
 
 // --- Shapes & rich text (gpu_shapes.cpp) -------------------------------------------------------
-void draw_checkbox(f32 x, f32 y, f32 sz, bool on, u32 rgb, f32 alpha) noexcept;
-void draw_chevron(f32 x, f32 y, f32 h, bool right, GpuColor col) noexcept;
 void draw_disc(f32 cx, f32 cy, f32 radius, GpuColor col) noexcept;
 f32 draw_or_measure_glyph(u32 cp, f32 x, f32 y, i32 px_h, GpuColor c, bool draw) noexcept;
 f32 draw_or_measure_rich_text(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h,
                               GpuColor text_col, GpuColor dim_col, bool draw) noexcept;
-f32 draw_or_measure_controls(f32 x, f32 y, i32 px_h, const TextPanel& panel, bool draw) noexcept;
 void draw_centred_glyph(u32 cp, i32 em, f32 cx, f32 cy, GpuColor col, bool shadow = false) noexcept;
 // gz's shapes as its game style draws them: a chevron of height h pointing dir (0 right,
 // 1 left, 2 up, 3 down) with its middle at (cx, cy); a thin cross or plus; the folder, floppy and padlock

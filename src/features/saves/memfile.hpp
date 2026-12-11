@@ -31,13 +31,6 @@ inline uptr aptr(platform::IMemory& mem, uptr addr) noexcept {
   return (p && (*p & 7u) == 0) ? *p : 0;
 }
 
-// The aligned pointer at `addr`, or 0 unless `len` bytes there are mapped with `perm`.
-inline uptr mapped_ptr(platform::IMemory& mem, uptr addr, usize len,
-                       platform::MemPerm perm) noexcept {
-  const uptr p = aptr(mem, addr);
-  return (p && mem.is_mapped(p, len, perm)) ? p : 0;
-}
-
 // Raw byte copy of a trivially-copyable value (e.g. a std::array) from/to guest memory.
 template <typename T>
 bool read_pod(platform::IMemory& mem, uptr addr, T& out) noexcept {

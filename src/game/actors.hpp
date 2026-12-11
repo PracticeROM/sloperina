@@ -18,10 +18,6 @@ class IMemory;
 
 namespace gz::game {
 
-// The component at `comp_off` in `actor`'s component table ([[actor+0x270]+comp_off], offsets in
-// game/offsets.hpp); 0 unless the actor, table and component pointers are 8-aligned and readable.
-uptr actor_component(platform::IMemory& mem, uptr actor, u32 comp_off) noexcept;
-
 // ActorInfo::state values: an actor between kActorStateRunning and kActorStateRunningLast is
 // spawned and updating.
 inline constexpr u32 kActorStateRunning = 4;

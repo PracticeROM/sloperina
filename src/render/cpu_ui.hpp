@@ -260,7 +260,6 @@ void set_notice_translator(NoticeTranslator t) noexcept;
 void post_notice(std::string_view msg, u32 rgb = 0xCDC8BEu) noexcept;
 void post_noticef(const char* fmt, ...) noexcept;
 void tick_notices(LogFrame& out) noexcept;
-bool has_active_notices() noexcept;
 // Notices posted so far (the menu's own notice for a change is left out when the change posted
 // one).
 u32 notice_count() noexcept;

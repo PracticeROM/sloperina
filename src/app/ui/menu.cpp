@@ -1025,10 +1025,6 @@ void MenuSystem::adjust_item(int delta, bool big) noexcept {
                    ch.write_index(next);
                    ch.on_change();
                  },
-                 [delta](ActionData& a) noexcept {
-                   if (a.on_change)
-                     a.on_change(delta);
-                 },
                  [delta, big](DynamicValueData& dv) noexcept {
                    if (dv.on_change)
                      dv.on_change(big ? delta * kNumberBigStep : delta);

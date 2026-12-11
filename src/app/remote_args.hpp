@@ -22,16 +22,6 @@ class ArgReader {
   constexpr std::optional<u64> hex() noexcept { return parse_u64(word(), 16); }
   constexpr std::optional<f64> real() noexcept { return parse_f64(word()); }
 
-  // As dec() and hex(), but `fallback` when the word is missing.
-  constexpr std::optional<i64> dec_or(i64 fallback) noexcept {
-    const std::string_view w = word();
-    return w.empty() ? std::optional<i64>(fallback) : parse_i64(w);
-  }
-  constexpr std::optional<u64> hex_or(u64 fallback) noexcept {
-    const std::string_view w = word();
-    return w.empty() ? std::optional<u64>(fallback) : parse_u64(w, 16);
-  }
-
   // What is left after the words read so far.
   constexpr std::string_view rest() const noexcept { return rest_; }
 

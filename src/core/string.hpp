@@ -505,10 +505,6 @@ constexpr std::optional<f64> parse_f64(std::string_view s) noexcept {
   return neg ? -val : val;
 }
 
-constexpr std::optional<f32> parse_f32(std::string_view s) noexcept {
-  return parse_f64(s).transform([](f64 v) { return static_cast<f32>(v); });
-}
-
 // Pops the next whitespace-separated token off the front of `rest` (empty when none remain).
 constexpr std::string_view next_token(std::string_view& rest) noexcept {
   rest = trim_ascii(rest);

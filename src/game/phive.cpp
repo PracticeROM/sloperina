@@ -214,11 +214,6 @@ void cct_reset_state_for_test() noexcept {
   g_restore_wait_logged = false;
 }
 
-std::optional<CctHandles> link_cct() noexcept {
-  CctHandles out{};
-  return resolve_cct(out) ? std::optional{out} : std::nullopt;
-}
-
 bool cct_set_position(const CctHandles& cct, Vec3 pos) noexcept {
   const auto& env = active_env();
   if (!cct.property || !env || !pos.bounded(kMaxWorldCoord))

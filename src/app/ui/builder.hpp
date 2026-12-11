@@ -165,11 +165,10 @@ class MenuBuilder {
     return *this;
   }
 
-  // An action row with a value shown after its label; `on_change` takes d-left/right.
+  // An action row with a value shown after its label.
   MenuBuilder& action_value(std::string_view text, SmallAction<> fn,
-                            SmallFn<void(StringSink&), 16> value,
-                            SmallFn<void(int), 16> on_change = {}) noexcept {
-    push(item(text, ActionData{.fn = fn, .text = value, .on_change = on_change}));
+                            SmallFn<void(StringSink&), 16> value) noexcept {
+    push(item(text, ActionData{.fn = fn, .text = value}));
     return *this;
   }
 
@@ -206,8 +205,6 @@ class MenuBuilder {
     return *this;
   }
 
-  MenuBuilder& no_log() noexcept { return log_label(""); }
-
   // The hint while the row is being edited (MenuSystem::start_edit without a hint); `alone`: the
   // menu then shows only it.
   MenuBuilder& edit_hint(std::string_view text, bool alone = false) noexcept {
@@ -224,13 +221,6 @@ class MenuBuilder {
       t->text = fn;
     else if (auto* a = last_as<ActionData>())
       a->text = fn;
-    return *this;
-  }
-
-  // d-left/right on an action row.
-  MenuBuilder& on_adjust(SmallFn<void(int), 16> fn) noexcept {
-    if (auto* a = last_as<ActionData>())
-      a->on_change = fn;
     return *this;
   }
 

@@ -93,14 +93,4 @@ void for_each_feature(Fn&& fn) noexcept {
   }
 }
 
-template <typename Pred>
-  requires std::is_invocable_r_v<bool, Pred&, const Feature&>
-bool any_feature(Pred&& pred) noexcept {
-  for (const Feature* f : feature_registry()) {
-    if (f && pred(*f))
-      return true;
-  }
-  return false;
-}
-
 }  // namespace gz::app

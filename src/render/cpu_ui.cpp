@@ -362,7 +362,6 @@ constexpr u16 kNoticeTotalFrames = 120;  // 60 solid + 60 fade
 constexpr usize kNoticeCols = 48;        // gz's log line
 
 constinit std::array<LogNoticeEntry, kMaxLogNotices> g_notices{};
-constinit bool g_any_notice_posted = false;
 constinit NoticeTranslator g_notice_tr{};
 constinit u32 g_notice_count = 0;
 constinit std::atomic<i32> g_menu_rows_fit{0};
@@ -384,7 +383,6 @@ void post_notice(std::string_view msg, u32 rgb) noexcept {
     g_notices[i] = g_notices[i - 1];
   g_notices[0] = LogNoticeEntry{.rgb = rgb, .max_frames = kNoticeTotalFrames};
   copy_to_array(g_notices[0].text, sv_slice(msg, 0, kNoticeCols));
-  g_any_notice_posted = true;
   ++g_notice_count;
   platform::log_printf("notice: %.*s", static_cast<int>(english.size()), english.data());
 }
@@ -418,8 +416,6 @@ void tick_notices(LogFrame& out) noexcept {
       out.entries[out.count++] = e;
   }
 }
-
-bool has_active_notices() noexcept { return g_any_notice_posted; }
 
 u32 notice_count() noexcept { return g_notice_count; }
 

@@ -750,15 +750,4 @@ bool actor_calm_horse(uptr horse) noexcept {
   return env.mem->write<u32>(*quad + kQuadrupedBits, *bits & ~kQuadrupedCanRodeo).has_value();
 }
 
-uptr actor_component(platform::IMemory& mem, uptr actor, u32 comp_off) noexcept {
-  const auto aligned = [&](uptr addr) noexcept -> uptr {
-    const auto p = mem.read_ptr(addr);
-    return (p && *p >= 0x1000u && (*p & 7u) == 0) ? *p : 0;
-  };
-  if (actor < 0x1000u || (actor & 7u) != 0)
-    return 0;
-  const uptr comps = aligned(actor + off::kActorComponents);
-  return comps ? aligned(comps + comp_off) : 0;
-}
-
 }  // namespace gz::game

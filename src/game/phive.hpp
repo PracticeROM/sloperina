@@ -30,9 +30,6 @@ struct CctTestHooks {
 void cct_set_test_hooks(const CctTestHooks* hooks) noexcept;
 void cct_reset_state_for_test() noexcept;
 
-// Resolves Link's active character controller property & body pointers via actor components.
-std::optional<CctHandles> link_cct() noexcept;
-
 // Direct low-level setters on a resolved CctHandles.
 bool cct_set_position(const CctHandles& cct, Vec3 pos) noexcept;
 bool cct_set_velocity(const CctHandles& cct, Vec3 vel) noexcept;

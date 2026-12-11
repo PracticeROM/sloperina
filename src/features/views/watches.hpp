@@ -174,7 +174,6 @@ class WatchesFeature final : public app::Feature {
   void toggle_timer() noexcept;
   void reset_timer() noexcept;
   void reset_lag() noexcept { lag_started_ = false; }
-  bool timer_running() const noexcept { return timer_running_; }
 
   // --- settings -------------------------------------------------------------------------------
   // Places: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right, 4 top-centre,

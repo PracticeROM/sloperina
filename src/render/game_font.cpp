@@ -106,7 +106,6 @@ struct GlyphSlot {
 constinit std::array<GlyphSlot, kCacheSlots> g_cache{};
 constinit usize g_cached = 0;
 constinit bool g_flush_next = false;  // full: start afresh at the next draw
-constinit bool g_draw_short = false;  // this draw asked for a glyph the cache had no room for
 
 void flush_cache() noexcept {
   for (auto& slot : g_cache)
@@ -219,18 +218,6 @@ i32 game_font_ascent(FontFace face, i32 pixel_height) noexcept {
   return static_cast<i32>(static_cast<f32>(asc) * scale + 0.5f);
 }
 
-i32 game_font_kern(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept {
-  if (!game_font_ready() || prev_cp == 0 || cp == 0 || pixel_height <= 0)
-    return 0;
-  const int fi = loaded_face(face);
-  if (fi < 0)
-    return 0;
-  const f32 scale = stbtt_ScaleForPixelHeight(&g_faces[fi], static_cast<f32>(pixel_height));
-  const int k = stbtt_GetCodepointKernAdvance(&g_faces[fi], static_cast<int>(prev_cp),
-                                              static_cast<int>(cp));
-  return static_cast<i32>(static_cast<f32>(k) * scale);
-}
-
 i32 game_font_kern64(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept {
   if (!game_font_ready() || prev_cp == 0 || cp == 0 || pixel_height <= 0)
     return 0;
@@ -275,7 +262,6 @@ const RasterGlyph* game_font_glyph(FontFace face, u32 codepoint, i32 pixel_heigh
   }
   if (g_flush_next || g_cached >= kCacheFull) {  // full: start again with the next draw
     g_flush_next = true;
-    g_draw_short = true;
     return nullptr;
   }
   GlyphSlot& s = g_cache[i];
@@ -298,7 +284,6 @@ const RasterGlyph* game_font_glyph(FontFace face, u32 codepoint, i32 pixel_heigh
                       ~usize{15u};
   if (g_arena_used + bytes > kArenaSize) {
     g_flush_next = true;
-    g_draw_short = true;
     s.state = 0;
     --g_cached;
     return nullptr;
@@ -336,9 +321,6 @@ const RasterGlyph* game_font_glyph(FontFace face, u32 codepoint, i32 pixel_heigh
 void game_font_begin_draw() noexcept {
   if (g_flush_next || g_cached >= kCacheFull || g_arena_used > kArenaSize * 3 / 4)
     flush_cache();
-  g_draw_short = false;
 }
-
-bool game_font_draw_complete() noexcept { return !g_draw_short; }
 
 }  // namespace gz::render

@@ -119,8 +119,6 @@ struct ActionData {
   SmallAction<> fn{};
   // A value shown after the label ("label  value"), or none.
   SmallFn<void(StringSink&), 16> text{};
-  // d-left/right on the row (-1 / +1), or nothing.
-  SmallFn<void(int), 16> on_change{};
 };
 // A number read and written through the game: unknown (kNumUnknown) shows "-" and doesn't move;
 // with a maximum, single steps wrap round and it's shown "< v > / max"; L runs `fill` if there is

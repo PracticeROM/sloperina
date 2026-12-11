@@ -97,8 +97,6 @@ Result<void, platform::FsError> save_settings(platform::IFileSystem& fs) noexcep
 // Every frame: every 2 s at most, saves what changed, with the menu closed (a changed bind also with
 // the menu open: the game may be quit with it open).
 void settings_frame(platform::IFileSystem& fs, bool menu_open) noexcept;
-// load_settings mounted the SD card: files on it can be used.
-bool settings_sd() noexcept;
 
 // Every frame: about once a second, appends what was logged to log.txt.
 void settings_log_frame(platform::IFileSystem& fs) noexcept;

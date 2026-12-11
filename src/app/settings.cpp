@@ -377,8 +377,6 @@ void SettingsVisitor::visit_bind(std::string_view key, u32& bind_value) noexcept
 
 CoreSettings& core_settings() noexcept { return g_core_settings; }
 
-bool settings_sd() noexcept { return g_mounted; }
-
 Result<void, platform::FsError> load_settings(platform::IFileSystem& fs) noexcept {
   if (!fs.mount()) {
     platform::log_printf("settings: no SD card access; settings won't be kept");

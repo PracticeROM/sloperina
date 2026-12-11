@@ -72,12 +72,9 @@ bool game_font_ready() noexcept;
 // such character, or the cache is full (it starts again at the next game_font_begin_draw); a glyph
 // stays valid until then.
 const RasterGlyph* game_font_glyph(FontFace face, u32 codepoint, i32 pixel_height) noexcept;
-// Render thread: before a frame's drawing (the cache may start afresh here), and after it: false
-// when a glyph was left out for want of room.
+// Render thread: before a frame's drawing (the cache may start afresh here).
 void game_font_begin_draw() noexcept;
-bool game_font_draw_complete() noexcept;
 i32 game_font_ascent(FontFace face, i32 pixel_height) noexcept;
-i32 game_font_kern(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept;
 // The kerning between two characters in 1/64 pixel.
 i32 game_font_kern64(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept;
 // The size to draw text `height` pixels high (ascent plus descent) in, as gz picks it: a whole em, then

@@ -121,8 +121,6 @@ class IInput {
   virtual ControllerKind controller() const noexcept = 0;
   virtual InputArbitrator& arbitrator() noexcept = 0;
   virtual const InputArbitrator& arbitrator() const noexcept = 0;
-
-  void set_block_game(bool block) noexcept { arbitrator().block_game = block; }
 };
 
 // The sticks, with the ones a remote script drives in its values.

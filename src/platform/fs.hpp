@@ -252,24 +252,6 @@ inline Result<ScopedDir, FsError> IFileSystem::open_scoped_dir(std::string_view 
   return file->write_at(size, data);
 }
 
-// Reads a whole file into a fresh heap buffer followed by `pad` zero bytes (e.g. 1 for a NUL
-// terminator); files larger than `max_size` fail with BufferTooSmall. The returned size excludes
-// the padding.
-[[nodiscard]] inline Result<GameBuf, FsError> read_file_alloc(IFileSystem& fs, std::string_view path,
-                                                usize max_size, usize pad = 0) noexcept {
-  GZ_TRY(file, fs.open_scoped_file(path, OpenMode::Read));
-  GZ_TRY(size, file.size());
-  if (size <= 0 || static_cast<u64>(size) > max_size)
-    return Err(FsError::BufferTooSmall);
-  const auto n = static_cast<usize>(size);
-  GameBuf buf = GameBuf::alloc(n + pad);
-  if (!buf)
-    return Err(FsError::IoError);
-  GZ_TRY(got, file.read_at(0, buf.span().first(n)));
-  std::memset(buf.data() + got, 0, n + pad - got);
-  return GameBuf(buf.release(), got);
-}
-
 enum class PathRoute : i8 {
   Sdk = 0,
   PrivateSd = 1,

@@ -134,25 +134,6 @@ void draw_band(f32 x, f32 y, f32 w, f32 h, f32 fl, f32 fr, f32 ft, f32 fb, f32 a
   }
 }
 
-// Horizontal strip that fades smoothly to 0 at its left (`fl_frac`) and right (`fr_frac`) ends.
-void draw_faded_strip(f32 x0, f32 x1, f32 y, f32 h, f32 fl_frac, f32 fr_frac, u32 rgb,
-                      f32 alpha) noexcept {
-  const f32 w = x1 - x0;
-  if (w <= 0.0f || h <= 0.0f)
-    return;
-  const f32 fl = w * fl_frac;
-  const f32 fr = w * fr_frac;
-  constexpr int kN = kFadeRampStops;
-  f32 xs[kN]{}, ax[kN]{};
-  fade_ramp(xs, ax, x0, x1, fl, fr);
-  for (int i = 0; i + 1 < kN; ++i) {
-    if (xs[i + 1] <= xs[i])
-      continue;
-    const f32 a0 = alpha * ax[i], a1 = alpha * ax[i + 1];
-    push_rect_alphas(xs[i], y, xs[i + 1] - xs[i], h, rgb, {a0, a1, a0, a1});
-  }
-}
-
 bool scene_depth_active() noexcept { return g_frame_depth != nullptr; }
 
 bool link_depth_active() noexcept { return g_frame_depth != nullptr && g_frame_link.has_value(); }
