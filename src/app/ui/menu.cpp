@@ -7,6 +7,8 @@
 #include "core/state_machine.hpp"
 #include "core/string.hpp"
 #include "platform/log.hpp"
+#include "render/gpu/ui_text.hpp"
+#include "render/scene_depth.hpp"
 
 namespace gz::app {
 
@@ -85,6 +87,14 @@ void format_int_value(const IntRangeData& ir, i32 val, StringSink& out) noexcept
     ir.format(val, out);
   else
     out.cat(val);
+}
+
+// A number's "/ max", drawn after its value's chevrons.
+void append_max(FixedString<40>& value, i32 max) noexcept {
+  FixedString<16> after;
+  after.cat("/ ", max);
+  value.push_back(render::gpu::kValueAfter);
+  value.append(after.view());
 }
 
 render::GamePic effective_icon(const MenuItem& it) noexcept {
@@ -260,6 +270,34 @@ u32 fnv(u32 h, std::string_view s) noexcept {
   return h;
 }
 
+// A menu character as plain text for the log (gz's icons as look-alikes).
+char plain_char(u8 ch) noexcept {
+  switch (ch) {
+    case 0x01: return 'o';  // the checkbox, off
+    case 0x02: return 'x';  // on
+    case render::gfx_icon::kRemove: return '-';
+    case render::gfx_icon::kFolder: return '+';
+    case render::gfx_icon::kFolderAdd: return '+';
+    case render::gfx_icon::kFolderRemove: return '-';
+    case render::gfx_icon::kFolderUp: return '^';
+    case render::gfx_icon::kSave:
+    case render::gfx_icon::kSaveHere:
+    case render::gfx_icon::kSaveAdd: return 'S';
+    case render::gfx_icon::kWrench: return '*';
+    case render::gfx_icon::kUp: return '^';
+    case render::gfx_icon::kDown: return 'v';
+    case render::gfx_icon::kAdd: return '+';
+    case render::gfx_icon::kLock: return 'L';
+    case render::gfx_icon::kUnlock: return 'U';
+    case render::gfx_icon::kLeft: return '<';
+    case render::gfx_icon::kRight: return '>';
+    case 0:
+    case 0x0E:  // the game's picture of an item
+    case 0x03: return ' ';  // a two-cell icon's second cell
+    default: return static_cast<char>(ch);
+  }
+}
+
 void log_menu(const render::TextPanel* menu) noexcept {
   if (render::drawn_on_screen())
     return;
@@ -278,7 +316,8 @@ void log_menu(const render::TextPanel* menu) noexcept {
     FixedString<render::kPanelCols + 1> line;
     for (usize c = 0; c < len; ++c) {
       const u8 ch = menu->cells[r * render::kPanelCols + c].ch;
-      line.push_back(ch ? static_cast<char>(ch) : ' ');
+      const bool picture_id = c > 0 && menu->cells[r * render::kPanelCols + c - 1].ch == 0x0E;
+      line.push_back(picture_id ? ' ' : plain_char(ch));
     }
     return line;
   };
@@ -357,6 +396,7 @@ void MenuItems::reset_pool() noexcept {
 }
 
 void MenuSystem::reset() noexcept {
+  render::gpu::set_ui_translator([](std::string_view en) noexcept { return tr(en); });
   pages_.clear();
   MenuItems::reset_pool();
   stack_.clear();
@@ -1113,6 +1153,9 @@ void MenuSystem::handle_binds(BindManager& bm, u32 held, u32 pressed) noexcept {
 }
 
 void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
+  // the render thread's notices, shown from the game's thread (each frame, the menu open or not)
+  if (const char* later = render::scene_depth_take_notice())
+    render::post_notice(later);
   render_rows(out, scale);
   log_menu(out.visible ? &out : nullptr);
 }
@@ -1215,16 +1258,20 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
           widest_val.assign(topt);
       }
     } else if (const auto* ir = std::get_if<IntRangeData>(&it.data)) {
-      FixedString<32> tmp;
+      FixedString<40> tmp;
       auto s = tmp.sink();
       format_int_value(*ir, ir->max_val, s);
+      if (!ir->format)
+        append_max(tmp, ir->max_val);
       if (tmp.size() > widest_val.size())
         widest_val.assign(tmp.view());
     } else if (const auto* nd = std::get_if<NumberData>(&it.data); nd && nd->max && !nd->format) {
-      FixedString<32> tmp;
+      FixedString<40> tmp;
       const i32 max = nd->max();
-      if (max != kNumUnknown)
+      if (max != kNumUnknown) {
         tmp.cat(max);
+        append_max(tmp, max);
+      }
       if (tmp.size() > widest_val.size())
         widest_val.assign(tmp.view());
     } else if (const auto* bd = std::get_if<BindData>(&it.data)) {
@@ -1301,15 +1348,17 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                 out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view());
                 return;
               }
-              FixedString<32> num;
+              FixedString<40> num;
               auto sink = num.sink();
               format_int_value(ir, *ir.ptr, sink);
               out.put_text(30, row, num.view(), fg);
+              if (!ir.format)  // "< v > / max"
+                append_max(num, ir.max_val);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), num.view());
               out.row_meta[row].is_choice = true;
             },
             [&](const NumberData& nd) noexcept {
-              FixedString<32> num;
+              FixedString<40> num;
               const i32 v = nd.get ? nd.get() : kNumUnknown;
               if (v == kNumUnknown) {
                 num.append("-");
@@ -1320,6 +1369,10 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                 num.cat(v);
               }
               out.put_text(30, row, num.view(), fg);
+              // "/ max" only for a plain number whose maximum is known
+              if (const i32 max = nd.max ? nd.max() : kNumUnknown;
+                  nd.max && max != kNumUnknown && v != kNumUnknown && !nd.format)
+                append_max(num, max);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), num.view());
               out.row_meta[row].is_choice = true;
             },
@@ -1452,6 +1505,12 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
   out.rows = row;
   if (!hint_text.empty() || bm.is_recording())
     out.set_hint(hint_text.view());
+  // gz's width in cells: the breadcrumb, the widest item, the widest hint (the game's style keeps
+  // the box at least 0.7 of it)
+  usize width = kItemCol + me.hint_w > me.items_w ? kItemCol + me.hint_w : me.items_w;
+  for (usize k = 0; k < me.title_rows && k < me.crumb.size(); ++k)
+    width = me.crumb[k].size() > width ? me.crumb[k].size() : width;
+  out.cols = width < kGfxCols ? width : kGfxCols;
 }
 
 }  // namespace gz::app

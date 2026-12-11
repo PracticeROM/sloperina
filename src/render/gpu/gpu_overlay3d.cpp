@@ -1,5 +1,6 @@
 #include <algorithm>
 
+#include "core/string.hpp"
 #include "render/gpu/gpu_context.hpp"
 
 #include "render/scene_depth.hpp"
@@ -238,70 +239,115 @@ usize project_bars(const View& v, std::span<ProjectedBar, kMaxOverlayBars> out) 
   return n;
 }
 
-// One HP bar at `pb` with opacity `occ`; `low_glow` is the red fill's pulse below 25%.
+// The life a segment stands for: 1 while the most is within 12 segments, else the smallest round
+// step that keeps them within it (a Stalfos' 18 in 9 of 2).
+i32 life_step(i32 max) noexcept {
+  constexpr i32 kMaxSegments = 12;
+  constexpr i32 kSteps[] = {1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000};
+  for (const i32 step : kSteps)
+    if ((max + step - 1) / step <= kMaxSegments)
+      return step;
+  return (max + kMaxSegments - 1) / kMaxSegments;
+}
+
+// The fill's segments over the shares lo..hi of the meter (fx, fy, fw x fh), each a step of the
+// most's life, a darker line closing each.
+void segments(f32 fx, f32 fy, f32 fw, f32 fh, i32 max, f32 lo, f32 hi, GpuColor tint) noexcept {
+  if (max <= 0 || hi <= lo)
+    return;
+  const i32 step = life_step(max);
+  const i32 n = (max + step - 1) / step;
+  const f32 k = fh / 43.0f;  // the game's fill picture is 43 high: a 4 edge, a 7 divider a segment
+  const f32 cut_lo = fx + fw * lo, cut_hi = fx + fw * hi;
+  const GpuColor dark{tint.r * 0.45f, tint.g * 0.45f, tint.b * 0.45f, tint.a};
+  for (i32 i = 0; i < n; ++i) {
+    const i32 end = (i + 1) * step < max ? (i + 1) * step : max;
+    const f32 s0 = fx + fw * static_cast<f32>(i * step) / static_cast<f32>(max);
+    const f32 s1 = fx + fw * static_cast<f32>(end) / static_cast<f32>(max);
+    const f32 sw = s1 - s0;
+    if (s1 <= cut_lo || s0 >= cut_hi)
+      continue;
+    f32 e = 4.0f * k, d = 7.0f * k;
+    if (e + d > sw * 0.6f) {  // a narrow segment keeps its body
+      const f32 f = sw * 0.6f / (e + d);
+      d *= f;
+    }
+    const f32 a = s0 > cut_lo ? s0 : cut_lo;
+    const f32 b = s1 - d < cut_hi ? s1 - d : cut_hi;
+    if (b > a)
+      push_rect(a, fy, b - a, fh, tint);
+    if (s1 - d < cut_hi)
+      push_rect(s1 - d, fy, (s1 < cut_hi ? s1 : cut_hi) - (s1 - d), fh, dark);
+  }
+}
+
+// The em whose digits are `cap` pixels high.
+i32 em_for_digits(f32 cap) noexcept {
+  i32 em = static_cast<i32>(cap / 0.72f + 0.5f);
+  if (const auto* g = game_font_glyph(FontFace::Bold, '0', em); g && g->h > 0)
+    em = static_cast<i32>(static_cast<f32>(em) * cap / static_cast<f32>(g->h) + 0.5f);
+  return em > 6 ? em : 6;
+}
+
+// One HP bar at `pb` with opacity `occ` (gz's plain bar, as without the game's gauge pictures):
+// the meter 196 long at 1080 lines, its track, the lost part draining in pale gold, the life in red
+// (glowing slowly below a quarter), its frame; the life over the most on a plate above it, the
+// slash lifted to the digits' middle.
 void draw_bar(const View& v, const ProjectedBar& pb, f32 occ, f32 low_glow) noexcept {
   const auto& bar = v.ov.bars[pb.idx];
   const f32 px = v.px_scale;
-  // Master dimensions (1080p ref): BAR_W=120, BAR_ASPECT=21/160 (~15.75px high), whole-pixel snapped.
-  const f32 bw = 120.0f * px;
-  const f32 bh = bw * (21.0f / 160.0f);
+  const f32 bw = 196.0f * px;
+  const f32 bh = bw * (21.0f / 507.0f * 1.4f);
+  // its bottom at the head, on whole pixels (its rims flickered at fractions of a pixel)
   const f32 cx = static_cast<f32>(static_cast<i32>(pb.sx * v.sw + 0.5f));
   const f32 x = static_cast<f32>(static_cast<i32>(cx - bw * 0.5f + 0.5f));
   const f32 y = static_cast<f32>(static_cast<i32>(pb.sy * v.sh - bh + 0.5f));
-  const f32 rim_t = (bh * 0.12f) > 1.0f ? (bh * 0.12f) : 1.0f;
-  const f32 inset = bh * 0.17f;
-  const f32 fx = x + inset;
-  const f32 fy = y + inset;
-  const f32 fw = bw - 2.0f * inset;
-  const f32 fh = bh - 2.0f * inset;
 
-  // Soft drop shadow behind meter.
-  push_rect(x - 3.0f * px, y - 2.5f * px, bw + 6.0f * px, bh + 5.0f * px,
-            GpuColor{0.0f, 0.0f, 0.0f, 0.42f * occ});
-  // Dark track backdrop.
   push_rect(x, y, bw, bh, GpuColor{0.16f, 0.13f, 0.11f, 0.92f * occ});
+  const f32 inset = bh * 0.16f;
+  const f32 fx = x + inset, fy = y + inset, fw = bw - 2.0f * inset, fh = bh - 2.0f * inset;
+  const f32 share = std::clamp(bar.hp_frac, 0.0f, 1.0f);
+  const f32 lost = std::clamp(bar.trail_frac, 0.0f, 1.0f);
+  if (lost > share)
+    segments(fx, fy, fw, fh, bar.max_hp, share, lost, GpuColor{0.96f, 0.86f, 0.62f, occ});
+  if (share > 0.0f) {
+    const f32 g = share < 0.25f ? low_glow : 1.0f;
+    segments(fx, fy, fw, fh, bar.max_hp, 0.0f, share, GpuColor{0.82f * g, 0.17f * g, 0.13f * g, occ});
+  }
+  push_rect_outline(x, y, bw, bh, inset * 0.6f > 1.0f ? inset * 0.6f : 1.0f, GpuColor{0.93f, 0.88f, 0.76f, occ});
 
-  const f32 hp = std::clamp(bar.hp_frac, 0.0f, 1.0f);
-  const f32 trail = std::clamp(bar.trail_frac, 0.0f, 1.0f);
-  // Pale gold draining damage trail.
-  if (trail > hp) {
-    push_rect(fx + fw * hp, fy, fw * (trail - hp), fh, GpuColor{0.96f, 0.86f, 0.62f, 0.95f * occ});
-  }
-  // Red health fill, pulsing gently below 25%.
-  if (hp > 0.0f) {
-    const f32 g = hp < 0.25f ? low_glow : 1.0f;
-    push_rect(fx, fy, fw * hp, fh,
-              GpuColor{std::clamp(0.82f * g, 0.0f, 1.0f), std::clamp(0.17f * g, 0.0f, 1.0f),
-                       std::clamp(0.13f * g, 0.0f, 1.0f), occ});
-  }
-  // Segment dividers.
-  if (bar.max_hp > 1 && bar.max_hp <= 16) {
-    const GpuColor div_c{0.12f, 0.09f, 0.07f, 0.55f * occ};
-    for (i32 s = 1; s < bar.max_hp; ++s) {
-      const f32 sx_div = fx + fw * (static_cast<f32>(s) / static_cast<f32>(bar.max_hp));
-      push_rect(sx_div, fy, 1.0f * px, fh, div_c);
-    }
-  }
-  // Warm cream/gold border frame.
-  push_rect_outline(x, y, bw, bh, rim_t, GpuColor{0.93f, 0.88f, 0.76f, occ});
-
-  // Number plate above bar.
+  // the life over the most, on the counters' plate
   if (bar.label.empty())
     return;
-  const i32 lpx = static_cast<i32>(15.0f * px + 0.5f);
-  const i32 use_px = lpx > 10 ? lpx : 10;
-  const f32 tw = measure_text(bar.label.view(), FontFace::Bold, use_px);
-  const f32 ph = 22.0f * px;
-  const f32 pw = tw + ph * 0.9f;
+  const std::string_view text = bar.label.view();
+  const i32 em = em_for_digits(13.0f * px);
+  const f32 tw = measure_text(text, FontFace::Bold, em);
+  const f32 ph = 24.0f * px, pw = tw + ph * 1.6f;
+  const f32 ply = static_cast<f32>(static_cast<i32>(y - 3.0f * px - ph + 0.5f));
   const f32 plx = static_cast<f32>(static_cast<i32>(cx - pw * 0.5f + 0.5f));
-  const f32 ply = static_cast<f32>(static_cast<i32>(y - 5.0f * px - ph + 0.5f));
-  const f32 pr_t = 1.2f * px > 1.0f ? 1.2f * px : 1.0f;
   push_rect(plx, ply, pw, ph, GpuColor{0.07f, 0.06f, 0.05f, 0.88f * occ});
-  push_rect_outline(plx, ply, pw, ph, pr_t, GpuColor{0.93f, 0.84f, 0.58f, 0.90f * occ});
-  const f32 tx = static_cast<f32>(static_cast<i32>(cx - tw * 0.5f + 0.5f));
-  const f32 ty =
-      static_cast<f32>(static_cast<i32>(ply + (ph - static_cast<f32>(use_px)) * 0.5f + 0.5f));
-  push_text(tx, ty, bar.label.view(), FontFace::Bold, use_px, GpuColor{1.0f, 1.0f, 1.0f, occ});
+  // the digits centred on the plate; the type's slash reaches below them, so it's lifted to their
+  // middle, as a font's forms for figures have it
+  const auto* digit = game_font_glyph(FontFace::Bold, '0', em);
+  const auto* slash = game_font_glyph(FontFace::Bold, '/', em);
+  const f32 mid = digit && digit->h > 0 ? static_cast<f32>(digit->yoff) + static_cast<f32>(digit->h) * 0.5f
+                                        : static_cast<f32>(em) * -0.33f;
+  const f32 lift = slash && slash->h > 0
+                       ? static_cast<f32>(static_cast<i32>(static_cast<f32>(slash->yoff) +
+                                                           static_cast<f32>(slash->h) * 0.5f - mid + 0.5f))
+                       : 0.0f;
+  // push_text puts the em's middle at y + em / 2: the baseline at y + ascent.
+  const f32 asc = static_cast<f32>(game_font_ascent(FontFace::Bold, em));
+  const f32 baseline = static_cast<f32>(static_cast<i32>(ply + ph * 0.5f - mid + 0.5f));
+  const f32 sh = px > 1.0f ? px : 1.0f;
+  f32 tx = static_cast<f32>(static_cast<i32>(cx - tw * 0.5f + 0.5f));
+  for (usize i = 0; i < text.size(); ++i) {
+    const std::string_view ch = sv_slice(text, i, 1);
+    const f32 gy = baseline - asc - (text[i] == '/' ? lift : 0.0f);
+    push_text(tx + sh, gy + sh, ch, FontFace::Bold, em, GpuColor{0.0f, 0.0f, 0.0f, 0.45f * occ});
+    push_text(tx, gy, ch, FontFace::Bold, em, GpuColor{1.0f, 1.0f, 1.0f, occ});
+    tx += measure_text(ch, FontFace::Bold, em);
+  }
 }
 
 // 3. Floating enemy HP bars with scene_depth 4-probe occlusion.

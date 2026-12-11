@@ -45,13 +45,13 @@ class OskState {
   void move_col(i32 delta) noexcept;
   void move_cursor(i32 delta) noexcept;
   void type_selected_key() noexcept;
+  i32 column() const noexcept;
   OskResult confirm() noexcept;
 
   bool active_ = false;
   bool shift_ = false;
-  i32 nav_row_ = 1;  // 0=text, 1..4=key rows, 5=cmd row, 6=return
-  i32 key_col_ = 0;  // 0..9
-  i32 cmd_col_ = 0;  // 0..4
+  i32 nav_row_ = 0;  // 0=text, 1..4=key rows, 5=cmd row, 6=return
+  i32 key_col_ = 0;  // the picked column, kept between rows
   usize cursor_ = 0;
   usize max_len_ = 63;
   FixedString<32> title_{};

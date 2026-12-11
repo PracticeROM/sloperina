@@ -54,5 +54,8 @@ std::optional<SceneDepthLines> scene_depth_lines(i32 area_w, i32 area_h) noexcep
 void scene_depth_primed() noexcept;
 // Render thread: the overlay can't use the depth (no memory for its layer): stop copying.
 void scene_depth_lines_give_up() noexcept;
+// Game thread: a notice the render thread left for the game thread to show (a string literal),
+// once, or null.
+const char* scene_depth_take_notice() noexcept;
 
 }  // namespace gz::render

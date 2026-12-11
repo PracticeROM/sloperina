@@ -3,6 +3,7 @@
 #include <array>
 
 #include "app/binds.hpp"
+#include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "platform/swkbd.hpp"
 
@@ -33,6 +34,11 @@ constexpr i32 clamp_col(i32 col, std::string_view row) noexcept {
   return col < last ? col : last;
 }
 
+// What each row's controls do: the text line, the key rows, the command row (none for return).
+constexpr std::string_view kTextHint = "d-left/right: cursor   L: done";
+constexpr std::string_view kKeyHint = "d-left/right: key   L: type it";
+constexpr std::string_view kCmdHint = "L: shift / space / backspace / delete / done";
+
 constinit OskState g_osk{};
 
 }  // namespace
@@ -47,9 +53,8 @@ void OskState::open(std::string_view title, std::string_view initial, usize max_
   if (text_.size() > max_len_)
     text_.assign(sv_slice(text_.view(), 0, max_len_));
   cursor_ = text_.size();
-  nav_row_ = 1;
+  nav_row_ = 0;  // on the text line
   key_col_ = 0;
-  cmd_col_ = 0;
   shift_ = false;
   on_commit_ = on_commit;
   active_ = true;
@@ -92,19 +97,23 @@ void OskState::move_cursor(i32 delta) noexcept {
     ++cursor_;
 }
 
+// The picked column, kept between the key rows and the command row (a shorter row takes its last).
+i32 OskState::column() const noexcept {
+  const i32 n = nav_row_ == 5 ? kCmdCount : static_cast<i32>(kRowsLower[static_cast<usize>(nav_row_ - 1)].size());
+  return key_col_ < n ? key_col_ : n - 1;
+}
+
 void OskState::move_col(i32 delta) noexcept {
   if (nav_row_ == 0) {
     move_cursor(delta);
-  } else if (nav_row_ >= 1 && nav_row_ <= kKeyRows) {
-    const i32 len = static_cast<i32>(kRowsLower[nav_row_ - 1].size());
-    key_col_ = (clamp_col(key_col_, kRowsLower[nav_row_ - 1]) + len + delta) % len;
-  } else if (nav_row_ == 5) {
-    cmd_col_ = (cmd_col_ + kCmdCount + delta) % kCmdCount;
+  } else if (nav_row_ >= 1 && nav_row_ <= kKeyRows + 1) {
+    const i32 n = nav_row_ == 5 ? kCmdCount : static_cast<i32>(kRowsLower[static_cast<usize>(nav_row_ - 1)].size());
+    key_col_ = (column() + delta + n) % n;
   }
 }
 
 void OskState::type_selected_key() noexcept {
-  const auto row_str = (shift_ ? kRowsUpper : kRowsLower)[nav_row_ - 1];
+  const auto row_str = (shift_ ? kRowsUpper : kRowsLower)[static_cast<usize>(nav_row_ - 1)];
   insert_char(row_str[static_cast<usize>(clamp_col(key_col_, row_str))]);
 }
 
@@ -170,10 +179,12 @@ OskResult OskState::update_binds(BindManager& bm) noexcept {
     move_col(1);
 
   if (bm.triggered(Command::MenuSelect)) {
-    if (nav_row_ >= 1 && nav_row_ <= kKeyRows) {
+    if (nav_row_ == 0) {
+      return confirm();
+    } else if (nav_row_ >= 1 && nav_row_ <= kKeyRows) {
       type_selected_key();
     } else if (nav_row_ == 5) {
-      switch (cmd_col_) {
+      switch (column()) {
         case 0:
           shift_ = !shift_;
           break;
@@ -209,8 +220,8 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.scale_units = core_settings().menu_scale;
   panel.menu_opacity = core_settings().menu_opacity;
   panel.page_id = 0xFFFEu;
-  panel.selected_item_id = nav_row_ * 16 + (nav_row_ == 5 ? cmd_col_ : key_col_);
-  panel.cols = 34;
+  panel.selected_item_id = nav_row_ * 16 + (nav_row_ >= 1 && nav_row_ <= 5 ? column() : 0);
+  panel.cols = 38;  // gz's width: its longest hint wrapped at 36, after the 2 cells of the scroll marks
   panel.rows = 9;
 
   const auto& bm = binds();
@@ -218,9 +229,22 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.bind_return = bm.bind(Command::MenuReturn);
   panel.bind_menu = bm.bind(Command::MenuOpen);
 
-  panel.set_crumb(title_.view());
-  panel.put_text(0, 0, title_.view(), 0xF5D685u);
-  panel.set_row_meta(0, render::RowKind::Title, 0, false, title_.view());
+  // The breadcrumb: the menus it was opened from, then its own title.
+  FixedString<192> crumb;
+  auto& ms = menu_system();
+  if (ms.is_open()) {
+    for (const u16 id : ms.page_stack()) {
+      if (const MenuPage* p = ms.page(id)) {
+        crumb.append(tr(p->title));
+        crumb.append(" > ");
+      }
+    }
+  }
+  crumb.append(tr(title_.view()));
+  panel.set_crumb(crumb.view());
+  panel.title_rows = 1;
+  panel.put_text(0, 0, crumb.view(), 0xF5D685u);
+  panel.set_row_meta(0, render::RowKind::Title, 0, false, crumb.view());
   panel.set_row_meta(1, render::RowKind::Gap, 0, false, {});
 
   // A selectable grid row; the selected one carries the cursor span.
@@ -236,50 +260,54 @@ void OskState::render(render::TextPanel& panel) const noexcept {
     }
   };
 
-  // Row 2: editable text field.
+  // Row 2: the text line, the _ showing the cursor at the end.
   FixedString<64> field;
-  field.cat(sv_slice(text_.view(), 0, cursor_), '_', sv_slice(text_.view(), cursor_));
+  field.cat(text_.view(), '_');
   grid_row(2, field.view(), nav_row_ == 0, 0, cursor_, 1);
 
-  // Rows 3..6: 4 keyboard rows.
+  // Rows 3..6: the key rows, their keys one space apart.
   const auto& rows = shift_ ? kRowsUpper : kRowsLower;
   for (i32 r = 0; r < kKeyRows; ++r) {
     FixedString<40> line;
-    const auto rstr = rows[r];
+    const auto rstr = rows[static_cast<usize>(r)];
     for (usize c = 0; c < rstr.size(); ++c) {
       if (c > 0)
-        line.cat("  ");
+        line.push_back(' ');
       line.push_back(rstr[c]);
     }
     grid_row(static_cast<usize>(3 + r), line.view(), nav_row_ == r + 1, 1 + r,
-             static_cast<usize>(clamp_col(key_col_, rstr)) * 3, 1);
+             static_cast<usize>(clamp_col(key_col_, rstr)) * 2, 1);
   }
 
-  // Row 7: command row (shift  space  back  del  ok).
+  // Row 7: the commands (shift space back del ok).
   FixedString<40> cmd_line;
   usize cmd_start = 0;
   usize cmd_len = 0;
+  const i32 cmd_col = key_col_ < kCmdCount ? key_col_ : kCmdCount - 1;
   for (i32 i = 0; i < kCmdCount; ++i) {
     if (i > 0)
-      cmd_line.cat("  ");
-    if (i == cmd_col_) {
+      cmd_line.push_back(' ');
+    const std::string_view word = i == 0 && shift_ ? std::string_view("SHIFT") : kCmds[static_cast<usize>(i)];
+    if (i == cmd_col) {
       cmd_start = cmd_line.size();
-      cmd_len = kCmds[i].size();
+      cmd_len = word.size();
     }
-    cmd_line.cat(kCmds[i]);
+    cmd_line.append(word);
   }
   grid_row(7, cmd_line.view(), nav_row_ == 5, 5, cmd_start, cmd_len);
 
   // Row 8: return.
-  panel.put_text(2, 8, "return", nav_row_ == 6 ? 0xFFFFFFu : 0xECE8DEu);
-  panel.set_row_meta(8, render::RowKind::Back, 0, nav_row_ == 6, "return");
+  panel.put_text(2, 8, tr("return"), nav_row_ == 6 ? 0xFFFFFFu : 0xECE8DEu);
+  panel.set_row_meta(8, render::RowKind::Back, 0, nav_row_ == 6, tr("return"));
   panel.row_meta[8].item_id = 6;
 
-  panel.set_widest(cmd_line.view(), {}, {});
+  panel.set_widest(cmd_line.view(), {}, kCmdHint);
   panel.has_any_hint = true;
+  const std::string_view hint = nav_row_ == 0 ? kTextHint : nav_row_ <= kKeyRows ? kKeyHint
+                                : nav_row_ == 5 ? kCmdHint : std::string_view{};
   FixedString<128> h;
   auto sink = h.sink();
-  bm.expand("{bind_select}: type   {bind_return}: cancel", sink);
+  bm.expand(tr(hint), sink);
   panel.set_hint(h.view());
 }
 

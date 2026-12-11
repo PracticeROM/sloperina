@@ -358,6 +358,8 @@ bool gpu_ui_ready() noexcept { return g_ready; }
 
 bool gpu_ui_fading() noexcept { return g_ready && gpu::guide_fading(); }
 
+bool gpu_ui_atlas_resetting() noexcept { return g_ready && g_atlas_full; }
+
 namespace {
 
 // The depth layer at w x h: an R8 render target, sampled as 1, 1, 1, R.
@@ -546,8 +548,14 @@ void bind_frame(NvnCommandBuffer* cmd, usize view_at) noexcept {
 
 // Draws `q` from its element at `elem_at`; false when command memory runs short.
 bool draw_quad(NvnCommandBuffer* cmd, const Quad& q, usize elem_at, DrawState& st) noexcept {
-  if (g.cmd_free && g.cmd_free(cmd) < kCmdReserve)
+  if (g.cmd_free && g.cmd_free(cmd) < kCmdReserve) {
+    static constinit bool warned = false;
+    if (!warned)
+      platform::log_printf("gpu drawing: out of command memory in a frame of %u quads; the rest left out",
+                           static_cast<unsigned>(g_n_quads));
+    warned = true;
     return false;
+  }
   const int want_prog = q.textured ? 1 : 0;
   if (want_prog != st.prog) {
     g.cmd_program(cmd, &g_programs[want_prog], kStagesGraphics);
@@ -788,6 +796,7 @@ bool gpu_ui_render(NvnCommandBuffer* cmd, const GpuTarget& target, usize slot_id
   if (!g_ready || !cmd || !target.tex || target.area.w <= 0 || target.area.h <= 0)
     return false;
   ensure_ctrl_textures();
+  gpu::reset_full_atlas();
   if (!emit_ui_quads(frame, ov, target.area.w, target.area.h))
     return false;
 

@@ -263,6 +263,13 @@ class MenuBuilder {
     return *this;
   }
 
+  // A buttons row's part picked when the page is built (gz's import/export: on export here).
+  MenuBuilder& start_part(u8 part) noexcept {
+    if (auto* b = last_as<ButtonsData>())
+      b->part = part < b->n_parts ? part : u8{0};
+    return *this;
+  }
+
   // A number's value as shown (in place of the number; no "/ max" then).
   MenuBuilder& number_format(void (*fn)(i32 val, StringSink& out) noexcept) noexcept {
     if (auto* nd = last_as<NumberData>())

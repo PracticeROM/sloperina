@@ -157,6 +157,10 @@ void push_ctrl_image(int dev, f32 x, f32 y, f32 w, f32 h, const f32 st[4], GpuCo
 void push_atlas_entry(const AtlasEntry* ae, f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept;
 const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept;
 
+// A full atlas (a lookup found no room) starts afresh at the next frame, once the GPU is done with
+// both slots' copies of it.
+void reset_full_atlas() noexcept;
+
 f32 measure_text(std::string_view text, FontFace face, i32 px_h) noexcept;
 // Draws `text` scaled uniformly by `scale` about its left edge / vertical centre.
 void push_text_scaled(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h, GpuColor c,
@@ -191,6 +195,14 @@ f32 draw_or_measure_rich_text(f32 x, f32 y, std::string_view text, FontFace face
                               GpuColor text_col, GpuColor dim_col, bool draw) noexcept;
 f32 draw_or_measure_controls(f32 x, f32 y, i32 px_h, const TextPanel& panel, bool draw) noexcept;
 void draw_centred_glyph(u32 cp, i32 em, f32 cx, f32 cy, GpuColor col, bool shadow = false) noexcept;
+// gz's icons as characters in a line of text (the checkbox 0x01/0x02, render::gfx_icon's codes, the
+// game's picture 0x0E and its number): a cell of the text's em wide, two when 0x03 follows.
+bool is_text_icon(u8 k) noexcept;
+// The bytes the icon at `at` takes and its cells.
+usize text_icon_len(std::string_view text, usize at, int& cells) noexcept;
+f32 text_cell_w(i32 px_h) noexcept;
+// Draws icon k in `cells` cells from `left`, its middle at mid_y; returns its width.
+f32 draw_text_icon(u8 k, int cells, f32 left, f32 mid_y, i32 em, GpuColor col, bool draw) noexcept;
 
 // --- Panel & overlay emitters ------------------------------------------------------------------
 void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept;

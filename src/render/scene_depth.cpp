@@ -104,6 +104,7 @@ constinit bool g_lower_left = true;
 // Set (game thread) while the world is covered (item wheel): depth sampling pauses and bars keep
 // their last visibility instead of timing out to fully shown.
 constinit std::atomic<bool> g_keep_last{false};
+constinit std::atomic<const char*> g_notice_later{nullptr};
 
 constinit std::atomic<u32> g_presents{0};
 constinit u32 g_scene_area = 0;
@@ -330,6 +331,7 @@ bool make_line_texture(i32 w, i32 h) noexcept {
                             kNvnPoolCpuNoAccess | kNvnPoolGpuCached | kNvnPoolCompressible)) {
     platform::log_printf("scene_depth: no memory for the overlay's depth (%u KiB); it shows through",
                          static_cast<unsigned>(size / 1024));
+    g_notice_later.store("air walls: no memory to hide them behind Link", std::memory_order_release);
     g_line_mem = {};
     return false;
   }
@@ -376,6 +378,10 @@ std::optional<SceneDepthLines> scene_depth_lines(i32 area_w, i32 area_h) noexcep
 void scene_depth_primed() noexcept { g_line_primed.store(true, std::memory_order_release); }
 
 void scene_depth_lines_give_up() noexcept { g_line_failed.store(true, std::memory_order_relaxed); }
+
+const char* scene_depth_take_notice() noexcept {
+  return g_notice_later.exchange(nullptr, std::memory_order_acquire);
+}
 
 void* scene_depth_wrap(std::string_view name, void* proc) noexcept {
   if (name == "nvnCommandBufferCopyTextureToTexture" && proc) {

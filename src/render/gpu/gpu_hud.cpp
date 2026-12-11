@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "core/string.hpp"
+#include "render/gpu/ui_text.hpp"
 
 namespace gz::render::gpu {
 
@@ -30,6 +31,28 @@ void place_corner_rect(PanelCorner corner, i32 custom_x, i32 custom_y, f32 w, f3
   }
 }
 
+// A watch's label: its text in the dim colour, then (the lock of a watch held) its icon half an em
+// after it in the normal one, as gz's; returns its width.
+f32 draw_or_measure_watch_label(f32 x, f32 y, std::string_view label, i32 px, bool draw) noexcept {
+  usize text_end = 0;
+  while (text_end < label.size() && !is_text_icon(static_cast<u8>(label[text_end])))
+    ++text_end;
+  std::string_view text = sv_slice(label, 0, text_end);
+  while (!text.empty() && text.back() == ' ')
+    text.remove_suffix(1);
+  f32 w = measure_text(text, FontFace::Regular, px);
+  if (draw)
+    push_text(x, y, text, FontFace::Regular, px, rgb_to_gpu(kDimRgb, 1.0f));
+  if (text_end < label.size()) {
+    const std::string_view icons = sv_slice(label, text_end);
+    w += static_cast<f32>(px) * 0.5f;
+    if (draw)
+      push_text(x + w, y, icons, FontFace::Regular, px, rgb_to_gpu(kNormalRgb, 1.0f));
+    w += measure_text(icons, FontFace::Regular, px);
+  }
+  return w;
+}
+
 void measure_watches_gpu(const WatchFrame& watches, f32 fp_px, f32& out_w, f32& out_h) noexcept {
   const i32 row_px = static_cast<i32>(9.0f * fp_px + 0.5f);
   const f32 cap_h = watches.show_header ? (12.0f * fp_px) : 0.0f;
@@ -43,7 +66,7 @@ void measure_watches_gpu(const WatchFrame& watches, f32 fp_px, f32& out_w, f32& 
   f32 max_val = 48.0f * fp_px;
   for (usize i = 0; i < watches.count && i < watches.rows.size(); ++i) {
     const auto& r = watches.rows[i];
-    const f32 lw = measure_text(r.label.data(), FontFace::Regular, row_px);
+    const f32 lw = draw_or_measure_watch_label(0.0f, 0.0f, r.label.data(), row_px, false);
     const f32 vw = measure_text(r.value.data(), FontFace::Regular, row_px);
     if (lw > max_lbl) max_lbl = lw;
     if (vw > max_val) max_val = vw;
@@ -69,7 +92,7 @@ void draw_watches_at_gpu(const WatchFrame& watches, f32 x, f32 y, f32 band_w, f3
   const f32 rx = x + band_w - fr - pad_x;
   f32 cy = y + pad_y;
   if (watches.show_header) {
-    push_text(cx, cy + (cap_h - static_cast<f32>(cap_px)) * 0.38f, "watches", FontFace::Bold,
+    push_text(cx, cy + (cap_h - static_cast<f32>(cap_px)) * 0.38f, ui_tr("watches"), FontFace::Bold,
               cap_px, rgb_to_gpu(kTitleRgb, 0.92f));
     draw_faded_strip(cx, rx, cy + cap_h - 2.5f * fp_px, 1.0f * fp_px, 0.02f, 0.35f, kTitleRgb,
                      0.55f);
@@ -78,8 +101,8 @@ void draw_watches_at_gpu(const WatchFrame& watches, f32 x, f32 y, f32 band_w, f3
   for (usize i = 0; i < watches.count && i < watches.rows.size(); ++i) {
     const auto& r = watches.rows[i];
     const f32 ty = cy + (row_h - static_cast<f32>(row_px)) * 0.5f;
-    push_text(cx, ty, r.label.data(), FontFace::Regular, row_px, rgb_to_gpu(kDimRgb, 1.0f));
-    const u32 vcol = r.locked ? kNoticeRgb : (r.rgb ? r.rgb : kNormalRgb);
+    (void)draw_or_measure_watch_label(cx, ty, r.label.data(), row_px, true);
+    const u32 vcol = r.rgb ? r.rgb : kNormalRgb;
     const f32 vw = measure_text(r.value.data(), FontFace::Regular, row_px);
     push_text(rx - vw, ty, r.value.data(), FontFace::Regular, row_px, rgb_to_gpu(vcol, 1.0f));
     cy += row_h;

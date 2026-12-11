@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <cstring>
 #include <string_view>
 
+#include "platform/log.hpp"
 #include "render/gpu/gpu_state.hpp"
 
 namespace gz::render {
@@ -42,28 +44,47 @@ void paint_tri_mask(u8* base, i32 ax, i32 ay, i32 w, i32 h) noexcept {
 
 namespace gpu {
 
-// Shelf-allocates a w x h slot (plus 1px gutter), resetting the atlas map when full.
-void alloc_atlas_slot(i32 w, i32 h, i32& ax, i32& ay) noexcept {
-  auto reset = [] {
-    g_atlas_count = 0;
-    g_atlas_cx = 1;
-    g_atlas_cy = 1;
-    g_atlas_row_h = 0;
-  };
-  if (g_atlas_count >= g_atlas_map.size())
-    reset();
-  if (g_atlas_cx + w + 1 >= kAtlasW) {
-    g_atlas_cx = 1;
-    g_atlas_cy += g_atlas_row_h + 1;
-    g_atlas_row_h = 0;
+void mark_dirty(i32 ay, i32 h) noexcept;
+
+// Shelf-allocates a w x h slot (plus a 1px gutter, cleared); false when the atlas is full (it
+// starts afresh at the next frame: reset_full_atlas).
+bool alloc_atlas_slot(i32 w, i32 h, i32& ax, i32& ay) noexcept {
+  if (g_atlas_full || g_atlas_count >= g_atlas_map.size()) {
+    g_atlas_full = true;
+    return false;
   }
-  if (g_atlas_cy + h + 1 >= kAtlasH)
-    reset();
-  ax = g_atlas_cx;
-  ay = g_atlas_cy;
-  g_atlas_cx += w + 1;
-  if (h > g_atlas_row_h)
-    g_atlas_row_h = h;
+  i32 x = g_atlas_cx, y = g_atlas_cy, row_h = g_atlas_row_h;
+  if (x + w + 1 >= kAtlasW) {
+    x = 1;
+    y += row_h + 1;
+    row_h = 0;
+  }
+  if (y + h + 1 >= kAtlasH) {
+    g_atlas_full = true;
+    return false;
+  }
+  ax = x;
+  ay = y;
+  g_atlas_cx = x + w + 1;
+  g_atlas_cy = y;
+  g_atlas_row_h = h > row_h ? h : row_h;
+  u8* staging = g_data_mem.data() + g_off_staging;
+  for (i32 r = 0; r <= h; ++r)
+    std::memset(staging + static_cast<usize>(y + r) * kAtlasStride + static_cast<usize>(x) * 2u, 0,
+                static_cast<usize>(w + 1) * 2u);
+  mark_dirty(y, h + 1);
+  return true;
+}
+
+void reset_full_atlas() noexcept {
+  if (!g_atlas_full)
+    return;
+  g_atlas_count = 0;
+  g_atlas_cx = 1;
+  g_atlas_cy = 1;
+  g_atlas_row_h = 0;
+  g_atlas_full = false;
+  platform::log_raw("gpu drawing: the glyph atlas was full; started afresh");
 }
 
 void mark_dirty(i32 ay, i32 h) noexcept {
@@ -81,7 +102,8 @@ const AtlasEntry* get_or_paint_shape(u32 key, i32 w, i32 h,
   if (w <= 0 || h <= 0 || w >= kAtlasW - 4 || h >= kAtlasH - 4)
     return nullptr;
   i32 ax, ay;
-  alloc_atlas_slot(w, h, ax, ay);
+  if (!alloc_atlas_slot(w, h, ax, ay))
+    return nullptr;
 
   paint(g_data_mem.data() + g_off_staging, ax, ay, w, h);
   mark_dirty(ay, h);
@@ -102,7 +124,8 @@ const AtlasEntry* get_or_paint_shape_arg(
   if (w <= 0 || h <= 0 || w >= kAtlasW - 4 || h >= kAtlasH - 4)
     return nullptr;
   i32 ax, ay;
-  alloc_atlas_slot(w, h, ax, ay);
+  if (!alloc_atlas_slot(w, h, ax, ay))
+    return nullptr;
 
   paint(g_data_mem.data() + g_off_staging, ax, ay, w, h, arg);
   mark_dirty(ay, h);
@@ -148,7 +171,8 @@ const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept {
   const i32 pw = rg.w + 2;
   const i32 ph = rg.h + 2;
   i32 ax, ay;
-  alloc_atlas_slot(pw, ph, ax, ay);
+  if (!alloc_atlas_slot(pw, ph, ax, ay))
+    return nullptr;
 
   // Bake glyph + 1px dark drop shadow into RG8 staging buffer (R = luminance, G = alpha).
   u8* staging = g_data_mem.data() + g_off_staging;
@@ -182,8 +206,15 @@ const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept {
 f32 measure_text(std::string_view text, FontFace face, i32 px_h) noexcept {
   f32 w = 0.0f;
   u32 prev = 0;
-  for (char ch : text) {
-    const u32 cp = static_cast<u8>(ch);
+  for (usize i = 0; i < text.size(); ++i) {
+    const u32 cp = static_cast<u8>(text[i]);
+    if (is_text_icon(static_cast<u8>(cp))) {
+      int cells = 1;
+      i += text_icon_len(text, i, cells) - 1;
+      w += draw_text_icon(static_cast<u8>(cp), cells, 0.0f, 0.0f, px_h, {}, false);
+      prev = 0;
+      continue;
+    }
     if (prev != 0)
       w += static_cast<f32>(game_font_kern(face, prev, cp, px_h));
     const auto* rg = game_font_glyph(face, cp, px_h);
@@ -194,14 +225,36 @@ f32 measure_text(std::string_view text, FontFace face, i32 px_h) noexcept {
   return w;
 }
 
+namespace {
+
+// The middle of the text's capitals, from the top of its line: where an icon among it is centred.
+f32 text_icon_mid(FontFace face, i32 px_h) noexcept {
+  const i32 asc = game_font_ascent(face, px_h);
+  if (const auto* h = game_font_glyph(face, 'H', px_h); h && h->h > 0)
+    return static_cast<f32>(asc + h->yoff) + static_cast<f32>(h->h) * 0.5f;
+  return static_cast<f32>(px_h) * 0.5f;
+}
+
+}  // namespace
+
 void push_text_scaled(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h, GpuColor c,
                       f32 scale_about_start) noexcept {
   const i32 asc = game_font_ascent(face, px_h);
   const f32 mid_y = y + static_cast<f32>(px_h) * 0.5f;
   f32 cx = 0.0f;
   u32 prev = 0;
-  for (char ch : text) {
-    const u32 cp = static_cast<u8>(ch);
+  for (usize i = 0; i < text.size(); ++i) {
+    const u32 cp = static_cast<u8>(text[i]);
+    if (is_text_icon(static_cast<u8>(cp))) {
+      int cells = 1;
+      i += text_icon_len(text, i, cells) - 1;
+      const f32 icon_mid = mid_y + (text_icon_mid(face, px_h) - static_cast<f32>(px_h) * 0.5f) * scale_about_start;
+      cx += draw_text_icon(static_cast<u8>(cp), cells, x + cx * scale_about_start, icon_mid,
+                           static_cast<i32>(static_cast<f32>(px_h) * scale_about_start + 0.5f), c, true) /
+            scale_about_start;
+      prev = 0;
+      continue;
+    }
     if (prev != 0)
       cx += static_cast<f32>(game_font_kern(face, prev, cp, px_h));
     const auto* rg = game_font_glyph(face, cp, px_h);
