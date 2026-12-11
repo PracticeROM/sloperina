@@ -435,9 +435,6 @@ void MemfileFeature::add_browser_actions(app::MenuBuilder& b, bool top) noexcept
       .grid()  // the icons on gz's grid, so the cursor's columns are theirs
       .hint(g_mf_hints[0])
       .log_label("");
-  if (auto* p = app::menu_system().page(b.page_id()); p && !p->items.empty())
-    if (auto* bd = std::get_if<app::ButtonsData>(&p->items.back().data))
-      bd->part = kMfExport;  // on export here
 }
 
 // One listed memfile: its name (L: import, L again if the slot is used) and an x (L, L again:
