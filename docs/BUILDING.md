@@ -115,9 +115,9 @@ patches can be installed together.
    from the GameData unlock site to that stub. The stub loads the hook pointer from the build's reserved slot
    (`hook_slot` in `game/builds.hpp`) and falls back to the original unlock until the pointer is set.
 3. The module validates the marker, patched branch, and empty writable slot, sets the hook pointer (the log says
-   `frame hook installed (C++23)`), then hooks main's imports: NVN, `nn::hid`, each feature's own (its
-   `on_module_init`: lank's game file patches, the save commits), and last the game's file reads. An unknown build or
-   a missing or mismatched patch leaves the hook inactive.
+   `frame hook installed`), then hooks main's imports: NVN (after the cucco trail's own hook), each other feature's
+   own (its `on_module_init`: lank's game file patches), the game's file reads, `nn::hid`, and last the save
+   commits. An unknown build or a missing or mismatched patch leaves the hook inactive.
 
 The frame entry runs where the game unlocks GameData: the game's thread, once per frame, with GameData just flushed.
 So the game's own functions (AddPouch, gear, screen refreshes) are direct calls; multi-step changes run one step per
@@ -153,7 +153,7 @@ Warps start at once: the module requests the event an exit requests, `Dm_SY_Banc
 built like the `SeqOneShotRequestEvent` node does (`main+0x32db1a0`): constructor `main+0xd79f10`, params as
 `QueryBancChangeEventRequestArg` fills them (`main+0x29bf380`), submit `main+0xd7a820(**[main+0x4c7e090], &request)`
 in 1.1.1 (`game/events.cpp`; both builds' addresses in `game/builds.hpp`). If the game hasn't reserved the map within
-90 frames, the warp falls back to swapping the next exit Link takes.
+180 frames (3 seconds), the warp falls back to swapping the next exit Link takes.
 
 ## Generated data
 

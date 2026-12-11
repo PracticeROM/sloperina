@@ -5,11 +5,10 @@ Where the work stands, for picking it up again. Last updated 10th December 2026:
 
 ## The C++23 rewrite
 
-The module is being rewritten from C (`src/ootgz/`, up to 0.0.18) to freestanding C++23 in layers (`src/core`,
-`platform`, `game`, `render`, `app`, `features`; [ARCHITECTURE.md](ARCHITECTURE.md), [BUILDING.md](BUILDING.md)). The
-host tests are `tests/test_*.cpp`, run by `make test` (GCC 13 or newer). It is not yet at parity with 0.0.18: the
-differences are being ported back from 0.0.18's code, area by area, before it replaces it. The file names below are
-where that code is now.
+The module is freestanding C++23 in layers (`src/core`, `platform`, `game`, `render`, `app`, `features`;
+[ARCHITECTURE.md](ARCHITECTURE.md), [BUILDING.md](BUILDING.md)). It replaces the C module (`src/ootgz/`, up to 0.0.18)
+and does what 0.0.18 does. The host tests are `tests/test_*.cpp`, run by `make test` (GCC 13 or newer). The file names
+below are where that code is now.
 
 ## Released
 
