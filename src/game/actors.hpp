@@ -93,6 +93,9 @@ usize actors_near_point(Vec3 center, f32 radius, std::span<ActorNear> out) noexc
 
 // Reads a single actor if it is still live in ActorMgr's tree.
 bool actor_read(uptr actor, ActorInfo& out) noexcept;
+// Read on the actor itself (it isn't looked for in the tree): invincible now, and whether it can be
+// fought (a Death component, life with a max, not invincible from the start).
+void actor_combat(uptr actor, bool& invincible, bool& killable) noexcept;
 
 // Whether an actor read by actor_read() is spawned and updating.
 constexpr bool actor_alive(const ActorInfo& a) noexcept {

@@ -441,6 +441,25 @@ bool actor_read(uptr target, ActorInfo& out) noexcept {
   return found;
 }
 
+void actor_combat(uptr actor, bool& invincible, bool& killable) noexcept {
+  invincible = killable = false;
+  const auto& env = active_env();
+  if (!env || !actor)
+    return;
+  ActorInfo info{};
+  bool from_start = false;
+  if (const uptr life = life_of(env, actor))
+    invincible = life_invincible(env, life, from_start);
+  if (from_start || !read_actor_info(env, env.ptr(actor), info) || !info.has_life || info.max_hp <= 0)
+    return;
+  const uptr comps = env.mem->read_ptr(actor + off::kActorComponents).value_or(0);
+  const uptr death = readable(env, comps + kComponentsDeath, 8)
+                         ? env.mem->read_ptr(comps + kComponentsDeath).value_or(0)
+                         : 0;
+  killable = death && readable(env, death, kDeathActor + 8) &&
+             env.mem->read_ptr(death + kDeathActor).value_or(0) == actor;
+}
+
 bool actor_pack_name(uptr actor, FixedString<64>& out) noexcept {
   out.clear();
   const auto& env = active_env();
