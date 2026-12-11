@@ -199,7 +199,7 @@ bool MemfileFeature::delete_folder(platform::IFileSystem& fs) noexcept {
   FixedString<256> path{};
   build_sd_path(path, {}, {});
   if (!fs.delete_tree(path.view()).has_value()) {
-    platform::log_printf("memfiles: couldn't delete the folder %s", path.c_str());
+    platform::log_printf("memfiles: couldn't delete the folder %s (0x%x)", path.c_str(), fs.last_result());
     render::post_notice("folder not deleted (see the log)");
     return false;
   }
@@ -264,7 +264,7 @@ bool MemfileFeature::delete_listed(i32 i, platform::IFileSystem& fs) noexcept {
   FixedString<256> path{};
   build_sd_path(path, store().file_names[i].view(), kSzmExt);
   if (!fs.delete_file(path.view()).has_value()) {
-    platform::log_printf("memfiles: couldn't delete %s", path.c_str());
+    platform::log_printf("memfiles: couldn't delete %s (0x%x)", path.c_str(), fs.last_result());
     render::post_notice("memfile not deleted (see the log)");
     return false;
   }

@@ -141,18 +141,6 @@ constinit FixedString<SaveBackupFeature::kFolderLen> g_browsing{};
 
 u32 sdk_commit(const char* mount) noexcept { return game::sdk_commit_save_data(mount); }
 
-std::string_view fs_error_name(platform::FsError e) noexcept {
-  switch (e) {
-    case platform::FsError::NotMounted: return "not mounted";  // not menu text
-    case platform::FsError::InvalidPath: return "invalid path";  // not menu text
-    case platform::FsError::NotFound: return "not found";  // not menu text
-    case platform::FsError::IoError: return "i/o error";  // not menu text
-    case platform::FsError::BufferTooSmall: return "buffer too small";  // not menu text
-    case platform::FsError::Unsupported: return "unsupported";  // not menu text
-  }
-  return "?";  // not menu text
-}
-
 void join(Path& out, std::string_view dir, std::string_view name) noexcept {
   out.clear();
   auto s = out.sink();
@@ -166,10 +154,6 @@ void join(Path& out, std::string_view dir, std::string_view name) noexcept {
 void fail(std::string_view what, std::string_view path, std::string_view why) noexcept {
   if (g_error.empty())
     g_error.cat(what, ' ', path, " (", why, ')');
-}
-
-void fail(std::string_view what, std::string_view path, platform::FsError e) noexcept {
-  fail(what, path, fs_error_name(e));
 }
 
 void fail_code(std::string_view what, std::string_view path, u32 r) noexcept {
@@ -205,18 +189,18 @@ bool same_file(platform::IFileSystem& fs, std::string_view a, std::string_view b
 void copy_file(platform::IFileSystem& fs, std::string_view from, std::string_view to) noexcept {
   auto in = fs.open_scoped_file(from, platform::OpenMode::Read);
   if (!in.has_value()) {
-    fail("couldn't open", from, in.error());  // not menu text
+    fail_code("couldn't open", from, fs.last_result());  // not menu text
     return;
   }
   const i64 size = in->size().value_or(0);
   (void)fs.delete_file(to);
   if (auto made = fs.create_file(to, size); !made.has_value()) {
-    fail("couldn't make", to, made.error());  // not menu text
+    fail_code("couldn't make", to, fs.last_result());  // not menu text
     return;
   }
   auto out = fs.open_scoped_file(to, platform::OpenMode::Write);
   if (!out.has_value()) {
-    fail("couldn't make", to, out.error());  // not menu text
+    fail_code("couldn't make", to, fs.last_result());  // not menu text
     return;
   }
   for (i64 at = 0; at < size;) {
@@ -224,13 +208,12 @@ void copy_file(platform::IFileSystem& fs, std::string_view from, std::string_vie
                                                                 : kCopyChunk;
     const auto got = in->read_at(at, {g_chunk.data(), want});
     if (!got.has_value() || *got == 0) {
-      fail("couldn't read", from,  // not menu text
-           got.has_value() ? platform::FsError::IoError : got.error());
+      fail_code("couldn't read", from, fs.last_result());  // not menu text
       break;
     }
     const bool last = at + static_cast<i64>(*got) >= size;
     if (auto w = out->write_at(at, {g_chunk.data(), *got}, last); !w.has_value()) {
-      fail("couldn't write", to, w.error());  // not menu text
+      fail_code("couldn't write", to, fs.last_result());  // not menu text
       break;
     }
     at += static_cast<i64>(*got);
@@ -249,7 +232,7 @@ void copy_tree(platform::IFileSystem& fs, std::string_view from, std::string_vie
                u32 depth) noexcept {
   auto dir = fs.open_scoped_dir(from, platform::OpenDirMode::All);
   if (!dir.has_value()) {
-    fail("couldn't list", from, dir.error());  // not menu text
+    fail_code("couldn't list", from, fs.last_result());  // not menu text
     return;
   }
   auto* entry = ::new (static_cast<void*>(g_entries[depth])) platform::DirEntry{};
@@ -268,8 +251,7 @@ void copy_tree(platform::IFileSystem& fs, std::string_view from, std::string_vie
     join(child_to, to, name);
     if (entry->type == platform::DirEntryType::Directory) {
       if (depth >= kMaxDepth) {
-        if (g_error.empty())
-          g_error.cat("too deep: ", child_from.view());  // not menu text
+        fail_code("too deep:", child_from.view(), 0);  // not menu text
         continue;
       }
       (void)fs.create_dir(child_to.view());
@@ -933,7 +915,7 @@ bool SaveBackupFeature::make_backup(platform::IFileSystem& fs, std::string_view 
   g_commit_mount.clear();
   g_skip_options = false;
   if (auto made = fs.create_dir(to.view()); !made.has_value())
-    fail("couldn't make", to.view(), made.error());  // not menu text
+    fail_code("couldn't make", to.view(), fs.last_result());  // not menu text
   else
     copy_tree(fs, root.view(), to.view(), 0);
   if (trim)
@@ -1239,8 +1221,7 @@ bool SaveBackupFeature::delete_folder() noexcept {
   const auto r = fs.delete_tree(path.view());
   drop_busy();
   if (!r.has_value()) {
-    platform::log_printf("save archive: couldn't delete the folder %s (%s)", path.c_str(),
-                         fs_error_name(r.error()).data());
+    platform::log_printf("save archive: couldn't delete the folder %s (0x%x)", path.c_str(), fs.last_result());
     render::post_notice("folder not deleted (see the log)");
     return false;
   }
@@ -1384,8 +1365,7 @@ bool SaveBackupFeature::delete_archive(usize i) noexcept {
   const auto r = fs.delete_tree(path.view());
   drop_busy();
   if (!r.has_value()) {
-    platform::log_printf("save archive: couldn't delete %s (%s)", path.c_str(),
-                         fs_error_name(r.error()).data());
+    platform::log_printf("save archive: couldn't delete %s (0x%x)", path.c_str(), fs.last_result());
     render::post_notice("archive not deleted (see the log)");
     return false;
   }
