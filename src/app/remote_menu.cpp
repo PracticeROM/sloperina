@@ -30,6 +30,21 @@ struct Target {
   }
 };
 
+// A value row that steps (with on_change) is a number to a script: the whole number its text
+// starts with, set by stepping it there.
+bool is_number_row(const DynamicValueData& dv) noexcept { return bool(dv.on_change) && bool(dv.format); }
+
+std::optional<i32> number_row_value(const DynamicValueData& dv) noexcept {
+  FixedString<80> shown;
+  auto s = shown.sink();
+  dv.format(s);
+  const std::string_view text = shown.view();
+  usize n = text.starts_with('-') ? 1 : 0;
+  while (n < text.size() && text[n] >= '0' && text[n] <= '9')
+    ++n;
+  return parse_int(sv_slice(text, 0, n));
+}
+
 std::string_view kind_name(const MenuItem& it) noexcept {
   return std::visit(Overloaded{
                         [](const SubmenuData&) -> std::string_view { return "menu"; },
@@ -38,7 +53,10 @@ std::string_view kind_name(const MenuItem& it) noexcept {
                         [](const ChoiceData&) -> std::string_view { return "option"; },
                         [](const IntRangeData&) -> std::string_view { return "number"; },
                         [](const BackData&) -> std::string_view { return "back"; },
-                        [](const BindData&) -> std::string_view { return "bind"; },
+                        [](const BindData&) -> std::string_view { return "action"; },
+                        [](const DynamicValueData& dv) -> std::string_view {
+                          return is_number_row(dv) ? "number" : "text";
+                        },
                         [](const auto&) -> std::string_view { return "text"; },
                     },
                     it.data);
@@ -162,7 +180,7 @@ bool resolve(std::string_view path, Target& t, StringSink& problem) noexcept {
     t.index = page ? match_item(*page, rest, used) : -1;
     if (t.index < 0) {
       problem.cat("no \"", sv_slice(rest, 0, 120), "\" in ");
-      problem.cat(page ? page->title : std::string_view("the menu"));
+      problem.cat(page ? sv_slice(page->title, 0, 40) : std::string_view("the menu"));
       return false;
     }
     rest.remove_prefix(used);
@@ -201,29 +219,23 @@ void item_value(const MenuItem& it, StringSink& out) noexcept {
                    out.push_back(')');
                  },
                  [&](const IntRangeData& ir) noexcept {
-                   if (!ir.ptr)
-                     return;
-                   out.cat(*ir.ptr);
-                   if (!ir.format)
-                     return;
-                   FixedString<40> shown;
-                   auto s = shown.sink();
-                   ir.format(*ir.ptr, s);
-                   out.cat(" (");
-                   plain_name(shown.view(), out);
-                   out.push_back(')');
+                   if (ir.ptr)
+                     out.cat(*ir.ptr);
                  },
                  [&](const DynamicValueData& dv) noexcept {
                    if (!dv.format)
                      return;
+                   if (is_number_row(dv)) {
+                     if (const auto v = number_row_value(dv); v.has_value())
+                       out.cat(*v);
+                     else
+                       out.cat("unknown");
+                     return;
+                   }
                    FixedString<80> shown;
                    auto s = shown.sink();
                    dv.format(s);
                    plain_name(shown.view(), out);
-                 },
-                 [&](const BindData& bd) noexcept {
-                   if (bd.cmd < Command::Count)
-                     out.cat(format_bind(binds().bind(bd.cmd)).view());
                  },
                  [](const auto&) noexcept {},
              },
@@ -292,7 +304,7 @@ std::string_view choose(MenuItem& it) noexcept {
 }
 
 std::string_view assign(MenuItem& it, std::string_view value) noexcept {
-  const auto number = parse_i64(value);
+  const auto number = parse_int(value);
   return std::visit(
       Overloaded{
           [&](ToggleData& t) noexcept -> std::string_view {
@@ -302,27 +314,23 @@ std::string_view assign(MenuItem& it, std::string_view value) noexcept {
                              iequals(value, "no") || (number && *number == 0);
             if (!t.has_binding() || (!on && !off))
               return "a checkbox: on or off";
-            if (t.read() != on) {
-              t.write(on);
-              t.on_change();
-            }
+            t.write(on);
+            t.on_change();
             return {};
           },
           [&](ChoiceData& ch) noexcept -> std::string_view {
             if (!ch.has_binding())
               return "can't be changed";
-            i32 choice = number ? static_cast<i32>(*number) : -1;
+            i32 choice = number ? *number : -1;
             const auto wanted = plain(value);
             for (usize i = 0; choice < 0 && i < ch.options.size(); ++i) {
-              if (plain(ch.options[i]).view() == wanted.view())
+              if (iequals(plain(ch.options[i]).view(), wanted.view()))
                 choice = static_cast<i32>(i);
             }
             if (choice < 0 || static_cast<usize>(choice) >= ch.options.size())
               return "not one of its choices (get shows the current one, by number and name)";
-            if (ch.read_index() != choice) {
-              ch.write_index(choice);
-              ch.on_change();
-            }
+            ch.write_index(choice);
+            ch.on_change();
             return {};
           },
           [&](IntRangeData& ir) noexcept -> std::string_view {
@@ -330,10 +338,20 @@ std::string_view assign(MenuItem& it, std::string_view value) noexcept {
               return "a number";
             if (*number < ir.min_val || *number > ir.max_val)
               return "out of its range";
-            if (*ir.ptr != *number) {
-              *ir.ptr = static_cast<i32>(*number);
-              ir.on_change();
-            }
+            *ir.ptr = *number;
+            ir.on_change();
+            return {};
+          },
+          [&](DynamicValueData& dv) noexcept -> std::string_view {
+            if (!is_number_row(dv))
+              return "not something with a value: do chooses it";
+            if (!number)
+              return "a number";
+            const auto now = number_row_value(dv);
+            if (!now)
+              return "can't be changed";
+            if (*number != *now)
+              dv.on_change(*number - *now);
             return {};
           },
           [](auto&) noexcept -> std::string_view {
@@ -359,11 +377,9 @@ void kind_and_value(const MenuItem& it, StringSink& out, bool always_eq) noexcep
 }
 
 void list_page(const MenuPage& page, StringSink& out) noexcept {
-  out.cat(page.items.size(), " items in ");
-  out.cat(page.title.empty() ? std::string_view("the menu") : page.title, '\n');
   for (usize i = 0; i < page.items.size(); ++i) {
     const MenuItem& it = page.items[i];
-    out.cat('@', i, ' ', kind_name(it), ' ');
+    out.cat("| @", i, ' ', kind_name(it), ' ');
     plain_name(it.label, out);
     FixedString<160> value;
     auto vs = value.sink();
@@ -373,6 +389,8 @@ void list_page(const MenuPage& page, StringSink& out) noexcept {
     }
     out.push_back('\n');
   }
+  out.cat(page.items.size(), " items in ");
+  out.cat(page.title.empty() ? std::string_view("the menu") : page.title, '\n');
 }
 
 // "menu open path=[a/b] cursor=@n kind=k editing=0|1 line=[label value]", or "menu closed".
@@ -544,8 +562,6 @@ bool verb_menu(std::string_view args, StringSink& out) noexcept {
     ms.set_open(false);
   else if (iequals(args, "toggle"))
     ms.toggle_open();
-  else if (!args.empty())
-    return fail(out, "menu", "open, close, toggle, or nothing for where it is");
   menu_line(out);
   return true;
 }

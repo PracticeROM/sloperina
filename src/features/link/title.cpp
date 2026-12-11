@@ -3,6 +3,8 @@
 #include <array>
 
 #include "app/binds.hpp"
+#include "app/remote.hpp"
+#include "app/remote_args.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
 #include "core/hash.hpp"
@@ -56,7 +58,24 @@ void set_event_result(const char* val) noexcept {
 
 constinit TitleFeature g_title{};
 
+std::string_view TitleFeature::start_problem() const noexcept {
+  const auto env = game::active_env();
+  if (!env.valid() || !env.build->gd_set_string16 || !env.build->event_req_submit)
+    return "return to title screen: not known for this game version";
+  if (run_)
+    return "already on the way to the title screen";
+  auto gd = game::active_gamedata();
+  if (!gd.has_value() || !gd->manager())
+    return "can't return to title screen: game data not found";
+  if (!game::link_actor() && !gd_flag(game::field::kIsLoadingBanc.hash) && !warp_feature().pending() &&
+      !memfile_feature().busy())
+    return "already at the title screen";
+  return {};
+}
+
 void TitleFeature::stop(bool ok, std::string_view reason) noexcept {
+  outcome_ = ok ? Outcome::Done : Outcome::Failed;
+  outcome_text_ = reason;
   const Run r = run_.value_or(Run{});
   run_.reset();
   set_event_result("");
@@ -72,26 +91,14 @@ void TitleFeature::stop(bool ok, std::string_view reason) noexcept {
 }
 
 bool TitleFeature::start() noexcept {
-  const auto env = game::active_env();
-  if (!env.valid() || !env.build->gd_set_string16 || !env.build->event_req_submit) {
-    render::post_notice("return to title screen: not known for this game version");
-    return false;
-  }
-  if (run_) {
-    render::post_notice("already on the way to the title screen");
-    return false;
-  }
-  auto gd = game::active_gamedata();
-  if (!gd.has_value() || !gd->manager()) {
-    render::post_notice("can't return to title screen: game data not found");
-    return false;
-  }
-  if (!game::link_actor() && !gd_flag(game::field::kIsLoadingBanc.hash) && !warp_feature().pending() &&
-      !memfile_feature().busy()) {
-    render::post_notice("already at the title screen");
+  const std::string_view problem = start_problem();
+  if (!problem.empty()) {
+    render::post_notice(problem);
     return false;
   }
   run_ = Run{.idle_frames = kRequestAgainFrames};  // request immediately
+  outcome_ = Outcome::Pending;
+  outcome_text_ = "on the way to the title screen";
   if (freecam_feature().enabled)
     freecam_feature().set_enabled(false);
   if (warp_feature().pending() && !warp_feature().requested())
@@ -197,9 +204,33 @@ void TitleFeature::on_menu(app::MenuBuilder& root) noexcept {
   });
 }
 
-bool TitleFeature::remote_title(std::string_view /*args*/, StringSink& out) noexcept {
-  start();
-  out.cat("returning to title\n");
+namespace {
+
+// title: the line waits until Link is gone (ok) or the return failed (err). While the script holds
+// the game, it is let go to leave play.
+bool title_step(bool game_frame, StringSink& out, bool& ok) noexcept {
+  if (game_frame)
+    return false;
+  const auto outcome = g_title.outcome();
+  if (outcome == TitleFeature::Outcome::Pending) {
+    if (app::remote_controller().held())
+      app::remote_controller().let_go();
+    return false;
+  }
+  ok = outcome == TitleFeature::Outcome::Done;
+  out.cat(ok ? "" : "err: ", "title: ", g_title.outcome_text(), '\n');
+  return true;
+}
+
+}  // namespace
+
+bool TitleFeature::remote_title(std::string_view args, StringSink& out) noexcept {
+  if (!args.empty())
+    return app::reply_err(out, "title: nothing goes after it");
+  if (const std::string_view problem = start_problem(); !problem.empty())
+    return app::reply_err(out, "title: ", problem);
+  (void)start();
+  app::remote_controller().wait_for({title_step, {}});
   return true;
 }
 

@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "app/job_queue.hpp"
+#include "app/remote_args.hpp"
 #include "app/ui/builder.hpp"
 #include "core/string.hpp"
 #include "features/link/age.hpp"
@@ -792,53 +793,44 @@ bool InventoryFeature::remote_remove(std::string_view args, StringSink& out) noe
   return true;
 }
 
+// "equip shield <actor>": the shield Link wears, at once; "equip <weapon|sword|tunic|boots> <item>":
+// that slot's gear.
 bool InventoryFeature::remote_equip(std::string_view args, StringSink& out) noexcept {
-  const usize sp = args.find(' ');
-  if (sp == std::string_view::npos) {
-    out.cat("err: equip <weapon|shield|tunic|boots> <item>\n");
-    return true;
-  }
-  const std::string_view slot = sv_slice(args, 0, sp);
-  const std::string_view item = trim_ascii(sv_slice(args, sp + 1));
-  auto gd = game::active_gamedata();
-  if (!gd.has_value()) {
-    out.cat("err: gamedata unavailable\n");
-    return true;
+  std::string_view rest = args;
+  const std::string_view slot = next_token(rest);
+  const std::string_view item = next_token(rest);
+  if (iequals(slot, "shield")) {
+    if (item.empty() || !game::pouch_equip_shield_now(item))
+      return app::reply_err(out, "equip: shield <actor name> (Weapon_Shield_Deku, _Hylian, _Mirror), "
+                                 "Link's gear found");
+    return app::reply_printf(out, true, "equip shield %.*s", app::pf_len(item), item.data());
   }
   u32 hash = 0;
-  if (iequals(slot, "weapon") || iequals(slot, "sword")) hash = game::field::kEquipWeapon;
-  else if (iequals(slot, "shield")) hash = game::field::kEquipShield;
-  else if (iequals(slot, "tunic")) hash = game::field::kEquipTunic;
-  else if (iequals(slot, "boots")) hash = game::field::kEquipBoots;
-  if (!hash) {
-    out.cat("err: unknown slot\n");
-    return true;
-  }
-  (void)gd->set_str(hash, item);
-  if (hash == game::field::kEquipShield)
-    (void)game::pouch_equip_shield_now(item);
+  if (iequals(slot, "weapon") || iequals(slot, "sword"))
+    hash = game::field::kEquipWeapon;
+  else if (iequals(slot, "tunic"))
+    hash = game::field::kEquipTunic;
+  else if (iequals(slot, "boots"))
+    hash = game::field::kEquipBoots;
+  auto gd = game::active_gamedata();
+  if (!hash || item.empty() || !gd.has_value() || !gd->set_str(hash, item))
+    return app::reply_err(out, "equip: shield <actor name> (Weapon_Shield_Deku, _Hylian, _Mirror), "
+                               "Link's gear found");
   game::gear_reapply_now();
   game::pouch_refresh_ui();
-  out.cat("equip ok\n");
-  return true;
+  return app::reply_printf(out, true, "equip %.*s %.*s", app::pf_len(slot), slot.data(),
+                           app::pf_len(item), item.data());
 }
 
+// "button <0..3> [<item>]": an item button's choice, or put an item on it.
 bool InventoryFeature::remote_button(std::string_view args, StringSink& out) noexcept {
-  const usize sp = args.find(' ');
-  if (sp == std::string_view::npos) {
-    out.cat("err: button <0..3> <item>\n");
-    return true;
-  }
-  auto idx = parse_u64(sv_slice(args, 0, sp), 10);
-  const std::string_view item = trim_ascii(sv_slice(args, sp + 1));
-  if (!idx || *idx > 3u) {
-    out.cat("err: button index 0..3\n");
-    return true;
-  }
-  game::pouch_button(static_cast<int>(*idx), item);
-  game::hud_refresh_now();
-  out.cat("button ok\n");
-  return true;
+  std::string_view rest = args;
+  const i32 slot = app::parse_int(next_token(rest)).value_or(-1);
+  const std::string_view item = next_token(rest);
+  u32 was = 0;
+  const bool ok = slot >= 0 && game::pouch_button(static_cast<usize>(slot), item, &was);
+  return app::reply_printf(out, ok, "button %d: was %#x%s%.*s", slot, was,
+                           item.empty() ? "" : ", now ", app::pf_len(item), item.data());
 }
 
 std::span<const app::FeatureVerb> InventoryFeature::remote_verbs() const noexcept {

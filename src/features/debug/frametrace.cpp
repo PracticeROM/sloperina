@@ -71,12 +71,10 @@ void FrameTraceFeature::on_frame(bool /*menu_open*/) noexcept {
   }
 }
 
-bool FrameTraceFeature::remote_frametrace(std::string_view args, StringSink& out) noexcept {
-  bool on = enabled;
-  if (app::remote_toggle_flag("frametrace", args, on, out))
-    set_enabled(on);
-  if (enabled)
-    armed_ = true;
+// "frametrace": the next frame's render calls are traced.
+bool FrameTraceFeature::remote_frametrace(std::string_view /*args*/, StringSink& out) noexcept {
+  capture_one_frame();
+  out.cat("frametrace: the next frame goes to the log\n");
   return true;
 }
 

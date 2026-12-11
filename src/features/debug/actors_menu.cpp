@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "app/remote.hpp"
 #include "app/remote_args.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
@@ -572,10 +573,93 @@ void ActorsMenuFeature::on_menu(app::MenuBuilder& root) noexcept {
   });
 }
 
+namespace {
+
+constexpr f64 kRemoteSpawnAhead = 2.0;  // spawn: metres in front of Link unless said
+constexpr i32 kRemoteSpawnWait = 600;   // ... frames to wait for it (its pack may have to load)
+
+// spawn: the line waits for the actor made to run.
+struct RemoteSpawn {
+  std::string_view name{};  // actor_names' own
+  i32 frames = 0;
+  uptr handle = 0;  // the request's status (the game writes it), then the actor made
+  uptr actor = 0;
+};
+constinit RemoteSpawn g_remote_spawn{};
+
+bool spawn_step(bool game_frame, StringSink& out, bool& ok) noexcept {
+  auto& sp = g_remote_spawn;
+  if (game_frame) {
+    ++sp.frames;
+    return false;
+  }
+  const int len = app::pf_len(sp.name);
+  game::ActorInfo a{};
+  if (!sp.actor && game::actor_spawn_poll(sp.handle, sp.actor) == game::SpawnPollResult::Failed) {
+    ok = app::reply_printf(out, false, "spawn %.*s: the game couldn't make it", len, sp.name.data());
+    return true;
+  }
+  if (sp.actor && game::actor_read(sp.actor, a) && game::actor_running(sp.actor)) {
+    ok = app::reply_printf(out, true, "spawn %.*s: made after %d frames", len, sp.name.data(),
+                           sp.frames);
+    return true;
+  }
+  if (sp.actor && !game::actor_read(sp.actor, a)) {
+    ok = app::reply_printf(out, false, "spawn %.*s: made, but it went at once", len, sp.name.data());
+    return true;
+  }
+  if (sp.frames >= kRemoteSpawnWait) {
+    game::actor_spawn_cancel(sp.handle);
+    ok = app::reply_printf(out, false, "spawn %.*s: not made after %d frames", len, sp.name.data(),
+                           sp.frames);
+    return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+// "spawn <actor> [metres]": the game makes that actor that far in front of Link, facing him; the
+// line ends when the actor is running. Only the names the game has: a name it has no ActorInfo row
+// for would take a template slot for good.
 bool ActorsMenuFeature::remote_spawn(std::string_view args, StringSink& out) noexcept {
-  if (args.empty())
-    return app::reply_err(out, "spawn <actor name>");
-  out.cat(spawn_near_link(args) ? "ok" : "err");
+  std::string_view rest = args;
+  const std::string_view name = next_token(rest);
+  const std::string_view metres = next_token(rest);
+  f64 d = kRemoteSpawnAhead;
+  if (!metres.empty()) {
+    const auto m = app::parse_decimal(metres);
+    if (m)
+      d = *m;
+  }
+  if (name.empty() || (!metres.empty() && !app::parse_decimal(metres)))
+    return app::reply_printf(out, false,
+                             "spawn: an actor's name (as debug > actors lists it), then metres in "
+                             "front of Link (%.0f unless said)",
+                             kRemoteSpawnAhead);
+  std::string_view actor{};
+  for (const auto& known : game::data::actor_names_span()) {
+    if (iequals(std::string_view(known), name)) {
+      actor = known;
+      break;
+    }
+  }
+  if (actor.empty())
+    return app::reply_printf(out, false, "spawn: %.*s isn't one of the %d actors the game has",
+                             app::pf_len(name), name.data(), actor_names_count);
+  const auto me = game::link_drawn_pos();
+  if (!me)
+    return app::reply_err(out, "spawn: Link not found");
+  const auto f = game::link_facing().value_or(game::LinkFacing{0.0, 1.0});
+  const Vec3 at{static_cast<f32>(me->x + f.fx * d), me->y, static_cast<f32>(me->z + f.fz * d)};
+  const f32 yaw =
+      std::atan2(static_cast<f32>(f.fx), static_cast<f32>(f.fz)) * (180.0f / 3.14159265f) + 180.0f;
+  u32 code = 0;
+  g_remote_spawn = RemoteSpawn{actor, 0, 0, 0};
+  if (!game::actor_spawn_handle(actor, at, yaw, g_remote_spawn.handle, &code))
+    return app::reply_printf(out, false, "spawn %.*s: the game refused it (%u)", app::pf_len(actor),
+                             actor.data(), code);
+  app::remote_controller().wait_for({spawn_step, {}});
   return true;
 }
 

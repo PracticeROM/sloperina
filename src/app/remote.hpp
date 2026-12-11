@@ -16,7 +16,8 @@ struct InputArbitrator;
 
 namespace gz::app {
 
-// Direct protocol: every line of remote_cmd.txt runs, results overwrite remote_out.txt.
+// Direct protocol: every line of remote_cmd.txt runs, its results ("<line> ok|err <text>")
+// overwrite remote_out.txt once the script is done.
 inline constexpr std::string_view kRemoteCmdPath = platform::sd_path<"remote_cmd.txt">();
 inline constexpr std::string_view kRemoteOutPath = platform::sd_path<"remote_out.txt">();
 // tools/remote.py protocol: "id <tag>" then lines; results are appended to out.txt as
@@ -43,22 +44,35 @@ constexpr std::optional<bool> remote_toggle(std::string_view args, bool current)
 bool remote_toggle_flag(std::string_view name, std::string_view args, bool& flag,
                         StringSink& out) noexcept;
 
+// A line that ends later (place, spawn, title): the verb hands this to RemoteController::wait_for
+// and its result comes from `step`, called once a game frame before the script's lines run
+// (`game_frame` true) and on every call while the line waits (false). `step` returns true once it
+// has written the line's result to `out` and `ok`.
+struct RemoteWait {
+  bool (*step)(bool game_frame, StringSink& out, bool& ok) noexcept = nullptr;
+  // Not empty: a hold by the script's own pause ends the line with "<name>: the script holds the
+  // game (step or run lets it go)".
+  std::string_view held_name{};
+};
+
 // File-driven remote control script runner with per-feature command routing.
 //
 // A script is kept between frames: "wait <frames>", "wait until <condition>", "talk", "choose",
-// "pause", "step" and "run" leave the rest of the script for later frames, and "repeat <n>" /
-// "repeat until <condition>" ... "end" blocks loop. At most kLinesPerTick lines run per call so a
-// long script never stalls the game. While frame advance holds the game, tick() is called with
-// `held` set: only "step" and "run" let frames through.
+// "pause", "step", "run" and the verbs that wait (place, spawn, title) leave the rest of the script
+// for later frames, and "repeat <n>" / "repeat until <condition>" ... "end" blocks loop. At most
+// kLinesPerTick lines run per call so a long script never stalls the game. While frame advance
+// holds the game, tick() is called with `held` set: only "step" and "run" let frames through.
 class RemoteController {
  public:
-  static constexpr usize kScriptMax = 8192;
+  static constexpr usize kScriptMax = 65536;
+  static constexpr usize kLineMax = 512;
   static constexpr usize kRepeatDepth = 4;
   static constexpr usize kLinesPerTick = 64;
+  static constexpr u32 kPollCalls = 6;  // look for cmd.txt every this many calls (10 times a second)
 
   constexpr RemoteController() noexcept = default;
 
-  // Execute a single command line and append output to `out`. Returns true if handled.
+  // Execute a single command line and append its reply to `out`. Returns whether it worked.
   bool dispatch_line(std::string_view line, StringSink& out) noexcept;
   template <usize N>
   bool dispatch_line(std::string_view line, FixedString<N>& out) noexcept {
@@ -71,6 +85,12 @@ class RemoteController {
   void tick(platform::IFileSystem& fs, platform::InputArbitrator& arb, bool held = false) noexcept;
 
   bool running() const noexcept { return running_; }
+  // Whether the line being run was called while frame advance holds the game.
+  bool held() const noexcept { return held_; }
+  // The line being run ends later, through `w`.
+  void wait_for(const RemoteWait& w) noexcept;
+  // Frame advance lets the game go, as on "run" (for a line that needs the game running).
+  void let_go() noexcept { run_wanted_ = true; }
 
   // Frame advance's side: a script's "pause" wanting the game held, "step" letting the next frame
   // through, and "run" letting the game go. Each returns true once per request.
@@ -99,14 +119,20 @@ class RemoteController {
     FixedString<96> msg{};
   };
 
-  bool load_script(platform::IFileSystem& fs) noexcept;
+  void poll(platform::IFileSystem& fs) noexcept;
+  bool load_direct(platform::IFileSystem& fs) noexcept;
+  void start_script(usize len) noexcept;
+  // The script's next line with something on it, or nullopt at its end.
+  std::optional<std::string_view> next_line() noexcept;
   void run_lines(bool held) noexcept;
+  void run_line(std::string_view line) noexcept;
   // Whether the line last run is still waiting; emits its result when the wait is over.
   bool waiting(bool held) noexcept;
   void game_frame() noexcept;
   void stop_script() noexcept;
   // Handles "repeat" / "repeat until" / "end"; returns false for any other line.
-  bool run_control_line(std::string_view line, StringSink& out, bool& ok) noexcept;
+  bool run_control_line(std::string_view verb, std::string_view args, StringSink& out,
+                        bool& ok) noexcept;
   // The script verbs that wait or change how the script runs; each returns whether it worked.
   bool verb_onerr(std::string_view args, StringSink& out) noexcept;
   bool verb_wait(std::string_view args, StringSink& out) noexcept;
@@ -117,28 +143,34 @@ class RemoteController {
   bool verb_choose(std::string_view args, StringSink& out) noexcept;
   bool verb_trace(std::string_view args, StringSink& out) noexcept;
   bool verb_fire(std::string_view args, StringSink& out) noexcept;
-  bool run_input(std::string_view args, StringSink& out) noexcept;
+  bool verb_input(std::string_view args, StringSink& out) noexcept;
+  bool verb_status(std::string_view args, StringSink& out) noexcept;
+  const char* run_input(std::string_view args) noexcept;
+  void input_off() noexcept;
   void press(u32 mask) noexcept;
   void talk_frame() noexcept;
   void choose_frame(i32 state, i32 cursor) noexcept;
   void trace_line() noexcept;
-  // Emits a result for the current line; with "onerr stop" a failure ends the script.
+  // "<frame> <tag> <text>" to out.txt (with the direct protocol, the text alone).
+  void out_line(std::string_view text) noexcept;
+  // The result of the line being run, "<line> ok|err <text>", to out.txt and the log; with
+  // "onerr stop" a failure ends the script.
   void result(bool ok, std::string_view text) noexcept;
-  // Returns whether the result was ok (false if `ok` is or the text starts "err:").
-  bool emit_result(u32 line_no, bool ok, std::string_view resp) noexcept;
-  // "<frame> <tag> <line_no>", or "<frame> <tag> end" for line_no 0.
-  void append_tool_prefix(u32 line_no) noexcept;
-  void flush(platform::IFileSystem& fs, bool trace_only) noexcept;
+  // A verb's reply as result lines (see remote_args.hpp).
+  void emit_reply(bool ok, std::string_view reply) noexcept;
+  void flush(platform::IFileSystem& fs) noexcept;
 
   std::array<char, kScriptMax> script_{};
   u32 script_len_ = 0;
   u32 cursor_ = 0;
   u32 line_no_ = 0;
   bool running_ = false;
-  bool tool_mode_ = false;
+  bool direct_ = false;  // the script came from remote_cmd.txt
   bool stop_on_error_ = false;
   bool stop_now_ = false;
   bool deferred_ = false;  // the line just run gives its result later
+  bool stuck_ = false;     // cmd.txt couldn't be deleted: said once, not run again and again
+  u32 poll_calls_ = 0;
   FixedString<24> tag_{};
   std::array<RepeatFrame, kRepeatDepth> repeats_{};
   std::array<remote::Condition, kRepeatDepth> repeat_conds_{};
@@ -148,6 +180,7 @@ class RemoteController {
   remote::Condition until_{};
   i32 until_left_ = 0;
   i32 until_waited_ = 0;
+  RemoteWait waiter_{};
 
   bool pause_wanted_ = false;   // pause: for frame advance to take
   bool pause_waiting_ = false;  // ... and until it holds the game
@@ -162,7 +195,6 @@ class RemoteController {
   i32 trace_left_ = 0;
   std::array<u16, kCommandCount> fire_pending_{};  // fire while held: 1 + frames, on the next frame
 
-  u32 poll_countdown_ = 0;
   u32 input_frames_ = 0;  // > 0: frames the scripted input still lasts; 0: until changed
   bool held_ = false;     // this tick runs while frame advance holds the game
   platform::InputArbitrator* arb_ = nullptr;

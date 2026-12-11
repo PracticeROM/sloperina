@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "app/remote.hpp"
+#include "app/remote_args.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "features/debug/placer.hpp"
@@ -1273,20 +1274,23 @@ void InteractViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
   s.visit("interactview_xray", xray);
 }
 
-// "doortimer <name>": the door close watch put on the first of that name, and what it reads now.
+// "doortimer <name>": the door close watch put on the first door of that name (as its actor option
+// does, without adding the watch), and what it reads now.
 bool InteractViewFeature::remote_doortimer(std::string_view args, StringSink& out) noexcept {
+  const std::string_view name = next_token(args);
   std::array<uptr, 8> found{};
-  const usize n = args.empty() ? 0 : game::actors_named(args, found);
-  if (!n) {
-    out.cat("doortimer: none named ", args);
-    return true;
-  }
+  const usize n = name.empty() ? 0 : game::actors_named(name, found);
+  if (!n)
+    return app::reply_printf(out, false, "doortimer: none named %.*s", app::pf_len(name),
+                             name.data());
   door_watch(found[0]);
-  out.cat("doortimer: ", args, " 0x", Hex{found[0], 0, false}, ": ");
-  door_text(out);
-  out.cat(", open ", door_is_open(found[0]), " (turned ", Fixed{door_angle(found[0]), 1});
-  out.cat(" deg)");
-  return true;
+  FixedString<32> text;
+  auto ts = text.sink();
+  door_text(ts);
+  return app::reply_printf(out, true, "doortimer: %.*s %#lx: %s, open %d (turned %.1f deg)",
+                           app::pf_len(name), name.data(), static_cast<unsigned long>(found[0]),
+                           text.c_str(), door_is_open(found[0]),
+                           static_cast<double>(door_angle(found[0])));
 }
 
 bool InteractViewFeature::remote_interactview(std::string_view args, StringSink& out) noexcept {

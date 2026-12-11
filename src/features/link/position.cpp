@@ -6,7 +6,9 @@
 #include <numbers>
 
 #include "app/binds.hpp"
+#include "app/remote.hpp"
 #include "app/remote_args.hpp"
+#include "app/remote_game.hpp"
 #include "app/ui/builder.hpp"
 #include "core/string.hpp"
 #include "features/link/levitate.hpp"
@@ -252,18 +254,131 @@ void PositionFeature::on_menu(app::MenuBuilder& root) noexcept {
   });
 }
 
-bool PositionFeature::remote_place(std::string_view args, StringSink& out) noexcept {
-  app::ArgReader in(args);
-  const auto x = in.real();
-  const auto y = in.real();
-  const auto z = in.real();
-  if (!x || !y || !z) {
-    (void)app::reply_err(out, "place <x> <y> <z> [deg]");
+namespace {
+
+constexpr f32 kPlaceNearEnough = 0.3f;  // place: metres (across) from the spot that count as there
+constexpr i32 kPlaceRetry = 20;         // ... frames between loads of the position while he isn't
+constexpr i32 kPlaceMax = 120;          // ... frames before it gives up
+constexpr f64 kPlaceNearDefault = 1.2;  // place near: metres from the actor unless said
+
+// place: the line waits until Link is at the spot (load position's first use after a map load may
+// only find his record: the position is loaded again until he's there).
+struct Placing {
+  f64 x = 0, y = 0, z = 0, facing = 0;
+  i32 frames = 0;
+  FixedString<200> said{};
+};
+constinit Placing g_placing{};
+
+bool link_record_ready() noexcept {
+  return levitate_feature().record_status() == LinkRecordStatus::Ready;
+}
+
+bool place_step(bool game_frame, StringSink& out, bool& ok) noexcept {
+  if (!game_frame)
+    return false;
+  auto& p = g_placing;
+  ++p.frames;
+  const auto now = game::link_drawn_pos();
+  if (now.has_value()) {
+    const f32 dx = now->x - static_cast<f32>(p.x), dz = now->z - static_cast<f32>(p.z);
+    if (dx * dx + dz * dz <= kPlaceNearEnough * kPlaceNearEnough && !g_position.busy()) {
+      ok = app::reply_printf(out, true, "%s after %d frames", p.said.c_str(), p.frames);
+      return true;
+    }
+  }
+  if (p.frames >= kPlaceMax) {
+    const Vec3 at = now.value_or(Vec3{});
+    ok = app::reply_printf(out, false, "place: Link not there after %d frames (at %.2f %.2f %.2f)",
+                           p.frames, static_cast<f64>(at.x), static_cast<f64>(at.y),
+                           static_cast<f64>(at.z));
     return true;
   }
-  set_saved(*x, *y, *z, in.real().value_or(0.0));
-  (void)load_now();
-  out.cat("place ok\n");
+  if (p.frames % kPlaceRetry == 0 && link_record_ready()) {
+    g_position.set_saved(p.x, p.y, p.z, p.facing);
+    (void)g_position.load_now();
+  }
+  return false;
+}
+
+void place_at(f64 x, f64 y, f64 z, f64 facing, std::string_view said) noexcept {
+  g_position.set_saved(x, y, z, facing);
+  (void)g_position.load_now();
+  g_placing = Placing{x, y, z, facing, 0, FixedString<200>(said)};
+  app::remote_controller().wait_for({place_step, "place"});
+}
+
+// "place near <actor> [metres]": Link that far from the nearest actor of that name, on the side
+// he's on now, facing it.
+bool place_near(std::string_view args, StringSink& out) noexcept {
+  std::string_view rest = args;
+  const std::string_view name = next_token(rest);
+  const std::string_view metres = next_token(rest);
+  f64 d = kPlaceNearDefault;
+  if (!metres.empty()) {
+    const auto m = app::parse_decimal(metres);
+    d = m.value_or(-1.0);
+  }
+  if (name.empty() || d < 0)
+    return app::reply_printf(out, false,
+                             "place near: an actor's name (as actors lists it), then metres from "
+                             "it (%.1f unless said)",
+                             kPlaceNearDefault);
+  const auto me = game::link_drawn_pos();
+  if (!link_record_ready() || !me)
+    return app::reply_err(out, "place near: Link not found");
+  game::ActorNear a{};
+  if (!app::remote::nearest_named(name, app::remote::kNearRadius, &a))
+    return app::reply_printf(out, false, "place near: no %.*s within %.0f m", app::pf_len(name),
+                             name.data(), static_cast<f64>(app::remote::kNearRadius));
+  f64 dx = me->x - a.pos.x, dz = me->z - a.pos.z;
+  f64 len = std::hypot(static_cast<f32>(dx), static_cast<f32>(dz));
+  if (len < 0.01) {  // on top of it: step back the way he faces
+    const auto f = game::link_facing();
+    dx = f ? -f->fx : 0.0;
+    dz = f ? -f->fz : -1.0;
+    len = 1;
+  }
+  const f64 x = a.pos.x + dx / len * d, z = a.pos.z + dz / len * d, y = a.pos.y;
+  f64 facing = std::atan2(static_cast<f32>(a.pos.x - x), static_cast<f32>(a.pos.z - z)) *
+               (180.0 / 3.14159265);
+  if (facing < 0)
+    facing += 360;
+  std::array<char, 200> said{};
+  std::snprintf(said.data(), said.size(),
+                "place near %.*s (%.2f %.2f %.2f): %.3f %.3f %.3f facing %.1f", app::pf_len(name),
+                name.data(), static_cast<f64>(a.pos.x), static_cast<f64>(a.pos.y),
+                static_cast<f64>(a.pos.z), x, y, z, facing);
+  place_at(x, y, z, facing, said.data());
+  return true;
+}
+
+}  // namespace
+
+// "place <x> <y> <z> [facing]": Link to that spot of this map, as load position does it, facing as
+// now unless said; "place near <actor> [metres]". The line ends once he is there.
+bool PositionFeature::remote_place(std::string_view args, StringSink& out) noexcept {
+  if (args.starts_with("near") && (args.size() == 4 || args[4] == ' '))
+    return place_near(sv_slice(args, 4), out);
+  std::array<f64, 4> v{};
+  usize n = 0;
+  for (std::string_view rest = args, word = next_token(rest); !word.empty();
+       word = next_token(rest), ++n) {
+    const auto d = n < 4 ? app::parse_decimal(word) : std::nullopt;
+    if (!d)
+      return app::reply_err(out, "place: x y z, then the way to face in degrees (0 = +z) if not as now");
+    v[n] = *d;
+  }
+  if (n < 3)
+    return app::reply_err(out, "place: x y z, then the way to face in degrees (0 = +z) if not as now");
+  if (!link_record_ready())
+    return app::reply_err(out, "place: Link not found");
+  if (n < 4)
+    v[3] = game::read_link_state().facing;
+  std::array<char, 200> said{};
+  std::snprintf(said.data(), said.size(), "place %.3f %.3f %.3f facing %.1f", v[0], v[1], v[2],
+                v[3]);
+  place_at(v[0], v[1], v[2], v[3], said.data());
   return true;
 }
 

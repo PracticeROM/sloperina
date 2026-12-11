@@ -14,7 +14,7 @@ class PhysDumpFeature final : public app::Feature {
   std::span<const app::FeatureVerb> remote_verbs() const noexcept override;
   bool remote_physdump(std::string_view args, StringSink& out) noexcept;
 
-  bool dump(std::string_view name) noexcept;
+  bool dump(std::string_view name, i32* records = nullptr, i64* bytes = nullptr) noexcept;
 };
 
 extern constinit PhysDumpFeature g_physdump;

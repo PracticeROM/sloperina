@@ -20,6 +20,11 @@ class TitleFeature final : public app::Feature {
   bool start() noexcept;  // false (with a notice) if it can't start
   bool active() const noexcept { return run_.has_value(); }
 
+  // How the last return to the title screen went, and its text.
+  enum class Outcome : u8 { Idle, Pending, Done, Failed };
+  Outcome outcome() const noexcept { return outcome_; }
+  std::string_view outcome_text() const noexcept { return outcome_text_; }
+
  private:
   // One return to the title screen, from start() until stop().
   struct Run {
@@ -35,9 +40,13 @@ class TitleFeature final : public app::Feature {
     bool set_game_over = false;  // Sequence_ToTitleFromGameOver was set
   };
 
+  // Why start() can't start now (empty: it can).
+  std::string_view start_problem() const noexcept;
   void stop(bool ok, std::string_view reason) noexcept;
 
   std::optional<Run> run_{};
+  Outcome outcome_ = Outcome::Idle;
+  std::string_view outcome_text_{};
 };
 
 extern constinit TitleFeature g_title;
