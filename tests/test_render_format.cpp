@@ -246,7 +246,7 @@ int main() {
     ms.set_open(false);
   }
 
-  // 10. The keyboard opens on its text line ("name_"), where L is done.
+  // 10. The keyboard opens on its text line ("name_"), where L is done; over the menu, laid out as gz's.
   {
     using namespace gz::app;
     auto& k = ui::osk();
@@ -254,6 +254,25 @@ int main() {
     TextPanel out{};
     k.render(out);
     assert(std::string_view(out.row_meta[2].label.data()) == "ab_" && out.row_meta[2].selected);
+    {
+      auto& ms = menu_system();
+      ms.reset();
+      MenuBuilder root(ms, ms.root_page());
+      MenuBuilder a = root.submenu("save / memfile management");
+      MenuBuilder b = a.submenu("memfiles");
+      MenuBuilder c = b.submenu("import/export");
+      c.action("x", [] {});
+      ms.finalize_pages();
+      const u16 chain[4] = {ms.root_page(), a.page_id(), b.page_id(), c.page_id()};
+      ms.open_chain(chain);
+      TextPanel o2{};
+      k.render(o2);
+      // as gz's menu lays out its page: the crumb wrapped at 38 cells ("..." for the start), the widest of
+      // its lines, its hints wrapped at 36 and its crumb's (here the crumb's: 33)
+      assert(o2.title_rows == 2 && o2.cols == 33);
+      assert(std::string_view(o2.crumb.data()) == "... > save / memfile management >\n  memfiles > import/export > name");
+      ms.set_open(false);
+    }
     assert(std::string_view(out.row_meta[3].label.data()) == "1 2 3 4 5 6 7 8 9 0");
     assert(std::string_view(out.row_meta[7].label.data()) == "shift space back del ok");
     assert(std::string_view(out.hint.data()).find("done") != std::string_view::npos);

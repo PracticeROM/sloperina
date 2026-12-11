@@ -234,11 +234,11 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   const usize cmds_w = 2 + std::string_view("shift space back del ok").size();
   const usize items_w = 2 + text_.size() + 1 > cmds_w ? 2 + text_.size() + 1 : cmds_w;  // the text and its _
   const MenuSystem::OverLayout lay = menu_system().over_layout(title_.view(), items_w, kHints);
-  panel.cols = lay.cols;
   panel.set_crumb(lay.crumb.view());
   panel.title_rows = static_cast<u8>(lay.title_rows);
   panel.hint_rows = static_cast<u8>(lay.hint_rows);
-  panel.put_text(0, 0, lay.crumb.view(), 0xF5D685u);
+  const usize nl = lay.crumb.view().find('\n');
+  panel.put_text(0, 0, sv_slice(lay.crumb.view(), 0, nl == std::string_view::npos ? lay.crumb.size() : nl), 0xF5D685u);
   panel.set_row_meta(0, render::RowKind::Title, 0, false, lay.crumb.view());
   panel.set_row_meta(1, render::RowKind::Gap, 0, false, {});
   // its scroll bar over all its rows, the thumb filling it
@@ -302,6 +302,7 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.row_meta[8].item_id = 6;
 
   panel.set_widest(cmd_line.view(), {}, kCmdHint);
+  panel.cols = lay.cols;  // gz's width (the lines put above widen it as they go)
   panel.has_any_hint = true;
   const std::string_view hint = nav_row_ == 0 ? kTextHint : nav_row_ <= kKeyRows ? kKeyHint
                                 : nav_row_ == 5 ? kCmdHint : std::string_view{};
