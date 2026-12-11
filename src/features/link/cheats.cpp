@@ -55,7 +55,8 @@ uptr find_bgm_group(platform::IMemory& mem, uptr group_mgr, u32 crc) noexcept {
   if (!count || *count == 0 || *count > 512)
     return 0;
   const uptr entries = game::read_ptr(&mem, group_mgr + kGroupMgrTableEntries);
-  if (!game::aligned_ptr(entries))
+  if (!game::aligned_ptr(entries) ||
+      !mem.is_mapped(entries, static_cast<usize>(*count) * 16u, platform::MemPerm::Read))
     return 0;
 
   u32 lo = 0;
