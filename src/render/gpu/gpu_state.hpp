@@ -4,6 +4,7 @@
 // atlas map and the frame's quads.
 
 #include <array>
+#include <atomic>
 #include <optional>
 
 #include "core/alloc.hpp"
@@ -165,8 +166,9 @@ struct GpuNvn {
 
 inline constinit GpuNvn g{};
 inline constinit NvnDevice* g_dev = nullptr;
-inline constinit bool g_ready = false;
-inline constinit bool g_failed = false;
+// written on the render thread, read on the game thread too (gpu_ui_ready)
+inline constinit std::atomic<bool> g_ready{false};
+inline constinit std::atomic<bool> g_failed{false};
 
 inline constinit NvnMemoryPool g_code_pool{};
 inline constinit GameBuf g_code_mem{};
