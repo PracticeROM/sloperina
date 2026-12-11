@@ -13,6 +13,7 @@ inline constexpr u32 kCompPlayer = 0x358;  // player: restart point, JS height, 
 inline constexpr u32 kCompProbe = 0x460;   // ground-map probe
 
 // Actor fields.
+inline constexpr u32 kActorName = 0x20;      // pointer to its name (a C string)
 inline constexpr u32 kActorHomePos = 0x2EC;  // Vec3
 inline constexpr u32 kActorPos = 0x31C;      // Vec3 position (the feet)
 inline constexpr u32 kActorRot = 0x328;      // 3x3 f32 rotation (row-major)
