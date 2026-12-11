@@ -1022,7 +1022,6 @@ void HitViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
   draw_found(env, *this, render::BudgetedOverlay(ov, xray, kDrawStyle));
 }
 
-
 void HitViewFeature::on_menu(app::MenuBuilder& root) noexcept {
   static constexpr std::array<std::string_view, kHitParts> kParts = {
       "attack hitboxes", "bump boxes", "invincibility", "hurtboxes", "collectables"};

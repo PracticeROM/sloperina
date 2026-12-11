@@ -162,7 +162,6 @@ constexpr char kIconAdd = '\x09';
 constexpr char kIconLock = static_cast<char>(0x80);
 constexpr char kIconUnlock = static_cast<char>(0x81);
 
-
 constexpr std::array<std::pair<u32, std::string_view>, 16> kButtonNames = {{
     {app::btn::A, "A"},       {app::btn::B, "B"},         {app::btn::X, "X"},
     {app::btn::Y, "Y"},       {app::btn::L, "L"},         {app::btn::R, "R"},

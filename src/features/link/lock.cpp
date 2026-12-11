@@ -69,7 +69,6 @@ void LockFeature::on_menu(app::MenuBuilder& root) noexcept {
   });
 }
 
-
 bool LockFeature::remote_lock(std::string_view args, StringSink& out) noexcept {
   if (iequals(args, "x")) lock_x = !lock_x;
   else if (iequals(args, "y")) lock_y = !lock_y;

@@ -234,7 +234,6 @@ void LankFeature::on_menu(app::MenuBuilder& root) noexcept {
   });
 }
 
-
 bool LankFeature::remote_lank(std::string_view args, StringSink& out) noexcept {
   if (iequals(args, "off") || iequals(args, "nothing")) {
     mode_choose(kLankModeOff);
