@@ -157,7 +157,7 @@ src/
 │   │   ├── gpu_state.hpp         # State shared by gpu_context / gpu_atlas / gpu_draw
 │   │   ├── gpu_atlas.cpp         # Glyph/shape atlas, text, 2D lines & triangles
 │   │   ├── gpu_draw.cpp          # Quad batcher: rects, bands, strips & depth-tested quads
-│   │   ├── gpu_shapes.cpp        # gz's shapes (chevrons, crosses, icons, checkboxes), discs & rich-text button glyphs
+│   │   ├── gpu_shapes.cpp        # gz's shapes (chevrons, crosses, icons, checkboxes), discs & button glyphs
 │   │   ├── gpu_menu.cpp          # Game-styled feathered menu panel layout & smooth open/page animations
 │   │   ├── gpu_hud_internal.hpp  # Shared internal helpers between gpu_hud and gpu_input_display
 │   │   ├── gpu_hud.cpp           # Watches, notices, guide, splash & pause icon
@@ -320,7 +320,7 @@ tests/                            # Real C++23 host unit tests (22 suites linkin
   - `gpu_context.cpp` — NVN procs, pools, shaders, textures & frame submission
   - `gpu_atlas.cpp` — glyph/shape atlas, text, 2D lines & triangles
   - `gpu_draw.cpp` — quad batching, rects, bands & depth-tested quads
-  - `gpu_shapes.cpp` — SDF checkboxes/chevrons/discs & rich-text button glyph layout
+  - `gpu_shapes.cpp` — SDF checkboxes/chevrons/discs & centred button glyphs
   - `gpu_menu.cpp` — feathered native menu panel & smooth animations
   - `gpu_hud.cpp` — watches, notices, guide, splash & pause icon
   - `gpu_input_display.cpp` — input display (minimal/picture)
