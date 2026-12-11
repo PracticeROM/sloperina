@@ -30,7 +30,6 @@ namespace {
 using render::GamePic;
 
 constexpr i32 kUnknown = std::numeric_limits<i32>::min();
-constexpr u32 kGameFps = 60;
 
 constexpr std::string_view kNumberHint = "d-left/right: change (L held: by 10)";
 constexpr std::string_view kNumberFillHint = "d-left/right: change (L held: by 10)   L: fill";

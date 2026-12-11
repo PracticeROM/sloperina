@@ -295,7 +295,7 @@ void AgeFeature::reload_scene() noexcept {
     apply_age(target_age);
   }
   wanted_age_ = kAgeNone;
-  warp_feature().start_warp(target.map, target.spawn, target.has_starter, target.event, false);
+  (void)warp_feature().start_warp(target.map, target.spawn, target.has_starter, target.event, false);
   app::menu_system().set_open(false);
 }
 
@@ -325,7 +325,7 @@ bool AgeFeature::reload_map_as(int age) noexcept {
                        spawn_name.data(), static_cast<int>(last_start.size()), last_start.view().data(),
                        cur_age, age);
   force_age(age == kAgeChild ? kAgeChild : kAgeAdult, cur_age);
-  warp_feature().start_warp(cur_map->view(), spawn_name.view(), target.has_starter, target.event, false);
+  (void)warp_feature().start_warp(cur_map->view(), spawn_name.view(), target.has_starter, target.event, false);
   return true;
 }
 
@@ -338,12 +338,8 @@ bool AgeFeature::warp_to_silent(std::string_view map_name, std::string_view last
                        map_name.data(), static_cast<int>(target.spawn.size()), target.spawn.data());
   wanted_age_ = kAgeNone;  // the caller's game data says the age
   undo_age_ = kAgeNone;
-  warp_feature().start_warp(target.map, target.spawn, target.has_starter, target.event, true);
-  // false when the game refused the map change (the warp fell back to an armed exit)
-  FixedString<96> state{};
-  auto sink = state.sink();
-  warp_feature().format_state(sink);
-  return state.view().starts_with("starting");
+  // false when the game refused the map change (a silent warp doesn't fall back to an exit)
+  return warp_feature().start_warp(target.map, target.spawn, target.has_starter, target.event, true);
 }
 
 void AgeFeature::override_age_frame() noexcept {
