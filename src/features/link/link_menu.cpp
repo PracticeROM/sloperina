@@ -1534,7 +1534,7 @@ void build_link(app::MenuBuilder& link) noexcept {
   link.submenu("status", build_status);
   link.submenu("equips", build_equips);
   link.action("reset jump height", act_reset_js_height)
-      .hint("L: set the threshold to maximum once (also {bind_reset_jump})")
+      .hint("L: set the threshold to maximum once (also {reset_jump})")
       .back("return")
       .dynamic_value("", [](StringSink&) noexcept {})
       .heading("position")

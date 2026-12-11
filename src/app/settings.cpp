@@ -224,7 +224,6 @@ void visit_core(SettingsVisitor& v, LoadExtras& extras) noexcept {
   v.visit("watches_while_exploring", cs.watches_while_exploring);
   v.visit("input_display_while_exploring", cs.input_display_while_exploring);
   v.visit("watches_header", cs.watch_box_header);
-  v.visit("fa_buffer_input", cs.fa_buffer_input);
   for (const CommandMeta& meta : kCommandMeta) {
     u32 b = binds().bind(meta.id);
     v.visit_bind(meta.key, b);
@@ -467,7 +466,6 @@ void settings_frame(platform::IFileSystem& fs, bool menu_open) noexcept {
 }
 
 void settings_log_frame(platform::IFileSystem& fs) noexcept {
-  settings_frame(fs, menu_system().is_open() || ui::osk().active());
   if (!g_mounted || ++g_frames_since_log < kLogGapFrames)
     return;
   g_frames_since_log = 0;

@@ -329,7 +329,7 @@ void MemfileFeature::add_browser_actions(app::MenuBuilder& b, bool top) noexcept
       }
     });
   }).gfx_icon(render::gfx_icon::kFolderAdd)
-      .hint("new folder: {bind_select} names a folder, made in this one");
+      .hint("new folder: L names a folder, made in this one");
 
   b.action("export here", [this]() noexcept {
     if (!store().slots[active_slot_].occupied) {
@@ -347,7 +347,7 @@ void MemfileFeature::add_browser_actions(app::MenuBuilder& b, bool top) noexcept
           }
         });
   }).gfx_icon(render::gfx_icon::kSaveAdd)
-      .hint("export here: {bind_select} names the selected slot's memfile, then writes it into this folder");
+      .hint("export here: L names the selected slot's memfile, then writes it into this folder");
 
   if (!top && delete_page_id_ != 0xFFFFu) {
     b.action("delete this folder", [this]() noexcept {
@@ -408,7 +408,7 @@ void MemfileFeature::add_file_row(app::MenuBuilder& b, i32 i) noexcept {
        })
       .indent(1)
       .gfx_icon(render::gfx_icon::kSave)
-      .hint("{bind_select}: import or delete   d-left/right: switch import / delete");
+      .hint("L: import or delete   d-left/right: switch import / delete");
 }
 
 // This folder's own row (named `folder`), its folders, then its memfiles.

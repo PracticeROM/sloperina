@@ -71,7 +71,6 @@ struct CoreSettings {
   bool frame_advance = false;
   bool frame_advance_in_pause = false;
   bool pause_display = true;
-  bool fa_buffer_input = true;
   bool remote_control = false;
   bool system_keyboard = true;
   bool hide_in_game_menus = true;
@@ -102,8 +101,7 @@ void settings_frame(platform::IFileSystem& fs, bool menu_open) noexcept;
 // load_settings mounted the SD card: files on it can be used.
 bool settings_sd() noexcept;
 
-// Every frame: runs settings_frame (with the menu's state), and about once a second appends what was
-// logged to log.txt.
+// Every frame: about once a second, appends what was logged to log.txt.
 void settings_log_frame(platform::IFileSystem& fs) noexcept;
 
 }  // namespace gz::app

@@ -200,6 +200,9 @@ class BindManager {
 
   bool triggered(Command cmd) const noexcept { return at(cmd).pressed_now; }
   bool repeated(Command cmd) const noexcept { return at(cmd).repeat_now; }
+  // Ended this frame by something other than letting go: another button pressed while it was going
+  // down, a bind holding it, or its buttons still down when it stopped (frame advance's taps).
+  bool cancelled(Command cmd) const noexcept { return at(cmd).cancelled_now; }
   bool active(Command cmd) const noexcept { return at(cmd).active_frames > 0 || at(cmd).fired > 0; }
   bool held(Command cmd, u32 cur_held) const noexcept {
     if (at(cmd).fired > 0)
@@ -224,11 +227,14 @@ class BindManager {
     CmdState& c = at(cmd);
     c.pressed_now = false;
     c.repeat_now = false;
+    c.cancelled_now = false;
     c.active_frames = 0;
     c.fired = 0;
   }
 
-  // Expands "{key}" command placeholders in hints/guides using the current bind labels.
+  // Menu text as shown: "{key}" (a command's key without "bind_", e.g. "{savepos}"; "{bind_savepos}"
+  // too) is the command's buttons, and the menu's own buttons in a hint ("L", "B", "d-up/down",
+  // "R + d-left"...) are the commands now bound in their place, once those are rebound.
   void expand(std::string_view text, StringSink& out) const noexcept;
 
   // Interactive bind recorder for `settings > rebind commands`.
@@ -250,6 +256,7 @@ class BindManager {
     bool disabled = false;
     bool pressed_now = false;
     bool repeat_now = false;
+    bool cancelled_now = false;
   };
 
   enum class RecordState : u8 {
@@ -266,7 +273,7 @@ class BindManager {
   }
 
   bool raw_press(Command cmd, u32 held_buttons, u32 pressed_buttons) const noexcept;
-  bool finish_record() noexcept;
+  bool finish_record(std::string_view how) noexcept;
 
   std::array<CmdState, kCommandCount> cmds_{};
   u32 prev_held_ = 0;

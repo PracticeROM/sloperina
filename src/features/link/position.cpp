@@ -329,9 +329,9 @@ void PositionFeature::on_menu(app::MenuBuilder& root) noexcept {
           .hint("Hold Link's Y (height) where he is; off after a map change")
           .setting_toggle("lock Z", lock_feature().lock_z)
           .hint("Hold Link's Z (map East/West) where he is; off after a map change")
-          .action("save position ({bind_savepos})", []() noexcept { g_position.save_now(); })
+          .action("save position ({savepos})", []() noexcept { g_position.save_now(); })
           .hint("L: remember where Link is and which way he faces")
-          .action("load position ({bind_loadpos})",
+          .action("load position ({loadpos})",
                   []() noexcept { (void)g_position.load_now(); })
           .hint("L: put Link back there (same map only)");
     });
