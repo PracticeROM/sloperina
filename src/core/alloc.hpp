@@ -175,85 +175,119 @@ alignas(16) inline constinit std::array<u8, kGameScratchBytes> g_game_scratch{};
 
 inline ScratchArena game_scratch() noexcept { return {g_game_scratch.data(), g_game_scratch.size()}; }
 
-// Fixed-size .bss memory pool with first-fit coalescing free list.
+// Fixed-size .bss memory pool: best fit, 16-byte block headers with the previous block's size
+// (boundary tags), freed blocks merged with free neighbours at once, shrinking in place.
 template <usize CapacityBytes>
 class FixedPool : NonCopyable {
-  static_assert(CapacityBytes >= 256 && (CapacityBytes % 16) == 0);
+  static_assert(CapacityBytes >= 256 && (CapacityBytes % 16) == 0 && CapacityBytes <= 0xFFFFFFF0u);
 
   struct BlockHeader {
-    usize size;  // payload size in bytes (16-byte aligned)
-    bool free;
-    BlockHeader* next;
+    u32 size;       // the whole block, this header included (a multiple of 16)
+    u32 prev_size;  // the block before it, or 0 for the first
+    u32 used;
+    u32 pad;
   };
-  static constexpr usize kHeaderSize = (sizeof(BlockHeader) + 15u) & ~usize{15u};
+  static_assert(sizeof(BlockHeader) == 16);
+  static constexpr u32 kHeaderSize = sizeof(BlockHeader);
+  static constexpr u32 kCap = static_cast<u32>(CapacityBytes);
 
  public:
   constexpr FixedPool() noexcept = default;
 
   void reset() noexcept {
     initialized_ = true;
-    head_ = std::construct_at(reinterpret_cast<BlockHeader*>(storage_.data()),
-                              BlockHeader{CapacityBytes - kHeaderSize, true, nullptr});
+    *at(0) = BlockHeader{kCap, 0, 0, 0};
   }
 
   void* alloc(usize bytes) noexcept {
-    if (!initialized_)
-      reset();
-    if (bytes == 0)
+    init();
+    if (bytes == 0 || bytes > kCap - kHeaderSize)
       return nullptr;
-    const usize want = (bytes + 15u) & ~usize{15u};
-    for (BlockHeader* b = head_; b != nullptr; b = b->next) {
-      if (!b->free || b->size < want)
-        continue;
-      if (b->size >= want + kHeaderSize + 16u) {
-        auto* split = std::construct_at(
-            reinterpret_cast<BlockHeader*>(reinterpret_cast<u8*>(b) + kHeaderSize + want),
-            BlockHeader{b->size - want - kHeaderSize, true, b->next});
-        b->size = want;
-        b->next = split;
+    const u32 need = kHeaderSize + static_cast<u32>((bytes + 15u) & ~usize{15u});
+    u32 best_off = kCap, best_size = kCap + 1u;
+    for (u32 off = 0; off < kCap;) {
+      const BlockHeader* h = at(off);
+      if (!h->size || h->size > kCap - off)
+        return nullptr;
+      if (!h->used && h->size >= need && h->size < best_size) {
+        best_off = off;
+        best_size = h->size;
+        if (best_size == need)
+          break;
       }
-      b->free = false;
-      return reinterpret_cast<u8*>(b) + kHeaderSize;
+      off += h->size;
     }
-    return nullptr;
+    if (best_off >= kCap)
+      return nullptr;
+    BlockHeader* best = at(best_off);
+    if (best->size - need >= kHeaderSize + 16u) {
+      const u32 rem = best->size - need;
+      const u32 next_off = best_off + need;
+      *at(next_off) = BlockHeader{rem, need, 0, 0};
+      best->size = need;
+      if (next_off + rem < kCap)
+        at(next_off + rem)->prev_size = rem;
+    }
+    best->used = 1;
+    return storage_.data() + best_off + kHeaderSize;
   }
 
   bool owns(const void* ptr) const noexcept {
     const auto* p = static_cast<const u8*>(ptr);
-    return p >= storage_.data() && p < storage_.data() + CapacityBytes;
+    return initialized_ && p >= storage_.data() + kHeaderSize && p < storage_.data() + CapacityBytes;
   }
 
   void free(void* ptr) noexcept {
-    if (!ptr || !owns(ptr))
+    u32 off = 0;
+    if (!block_of(ptr, off))
       return;
-    auto* b = reinterpret_cast<BlockHeader*>(static_cast<u8*>(ptr) - kHeaderSize);
-    b->free = true;
-    // Coalesce adjacent free blocks.
-    for (BlockHeader* cur = head_; cur != nullptr && cur->next != nullptr;) {
-      if (cur->free && cur->next->free) {
-        cur->size += kHeaderSize + cur->next->size;
-        cur->next = cur->next->next;
-      } else {
-        cur = cur->next;
+    BlockHeader* h = at(off);
+    h->used = 0;
+    const u32 next_off = off + h->size;
+    if (next_off < kCap && !at(next_off)->used) {
+      h->size += at(next_off)->size;
+      if (off + h->size < kCap)
+        at(off + h->size)->prev_size = h->size;
+    }
+    if (h->prev_size && h->prev_size <= off) {
+      const u32 prev_off = off - h->prev_size;
+      BlockHeader* prev = at(prev_off);
+      if (!prev->used) {
+        prev->size += h->size;
+        if (prev_off + prev->size < kCap)
+          at(prev_off + prev->size)->prev_size = prev->size;
       }
     }
   }
 
+  // Gives the block's unused tail back, merged with a free block after it.
   void shrink(void* ptr, usize new_bytes) noexcept {
-    if (!ptr || !owns(ptr) || new_bytes == 0)
+    u32 off = 0;
+    if (!block_of(ptr, off))
       return;
-    const usize want = (new_bytes + 15u) & ~usize{15u};
-    auto* b = reinterpret_cast<BlockHeader*>(static_cast<u8*>(ptr) - kHeaderSize);
-    if (b->free || b->size < want + kHeaderSize + 16u)
+    BlockHeader* h = at(off);
+    const usize payload = new_bytes ? ((new_bytes + 15u) & ~usize{15u}) : 16u;
+    if (payload > h->size - kHeaderSize)
       return;
-    auto* split = std::construct_at(
-        reinterpret_cast<BlockHeader*>(reinterpret_cast<u8*>(b) + kHeaderSize + want),
-        BlockHeader{b->size - want - kHeaderSize, true, b->next});
-    b->size = want;
-    b->next = split;
-    if (split->next && split->next->free) {
-      split->size += kHeaderSize + split->next->size;
-      split->next = split->next->next;
+    const u32 need = kHeaderSize + static_cast<u32>(payload);
+    if (h->size - need < kHeaderSize + 16u)
+      return;
+    const u32 rem = h->size - need;
+    const u32 tail_off = off + need;
+    BlockHeader* tail = at(tail_off);
+    *tail = BlockHeader{rem, need, 0, 0};
+    h->size = need;
+    u32 after = tail_off + rem;
+    if (after < kCap) {
+      BlockHeader* next = at(after);
+      if (!next->used) {
+        tail->size += next->size;
+        after = tail_off + tail->size;
+        if (after < kCap)
+          at(after)->prev_size = tail->size;
+      } else {
+        next->prev_size = tail->size;
+      }
     }
   }
 
@@ -261,36 +295,65 @@ class FixedPool : NonCopyable {
   // (called with a block's payload) says are about to be freed.
   template <typename Pred>
   bool would_fit(usize bytes, Pred reclaimable) const noexcept {
-    const usize want = (bytes + 15u) & ~usize{15u};
+    if (bytes > kCap - kHeaderSize)
+      return false;
+    const usize payload = bytes ? ((bytes + 15u) & ~usize{15u}) : 16u;
+    const u32 need = kHeaderSize + static_cast<u32>(payload);
     if (!initialized_)
-      return want <= CapacityBytes - kHeaderSize;
-    usize run = 0;
-    for (const BlockHeader* b = head_; b != nullptr; b = b->next) {
-      if (b->free || reclaimable(static_cast<const void*>(reinterpret_cast<const u8*>(b) + kHeaderSize))) {
-        run += (run ? kHeaderSize : 0) + b->size;
-        if (run >= want)
+      return need <= kCap;
+    u32 run = 0;
+    for (u32 off = 0; off < kCap;) {
+      const BlockHeader* h = at(off);
+      if (!h->size || h->size > kCap - off)
+        return false;
+      if (!h->used || reclaimable(static_cast<const void*>(storage_.data() + off + kHeaderSize))) {
+        run += h->size;
+        if (run >= need)
           return true;
       } else {
         run = 0;
       }
+      off += h->size;
     }
     return false;
   }
 
   usize free_bytes() const noexcept {
     if (!initialized_)
-      return CapacityBytes - kHeaderSize;
-    usize sum = 0;
-    for (const BlockHeader* b = head_; b != nullptr; b = b->next) {
-      if (b->free)
-        sum += b->size;
+      return kCap - kHeaderSize;
+    usize total = 0;
+    for (u32 off = 0; off < kCap;) {
+      const BlockHeader* h = at(off);
+      if (!h->size || h->size > kCap - off)
+        break;
+      if (!h->used && h->size > kHeaderSize)
+        total += h->size - kHeaderSize;
+      off += h->size;
     }
-    return sum;
+    return total;
   }
 
  private:
+  void init() noexcept {
+    if (!initialized_)
+      reset();
+  }
+  BlockHeader* at(u32 off) noexcept { return reinterpret_cast<BlockHeader*>(storage_.data() + off); }
+  const BlockHeader* at(u32 off) const noexcept {
+    return reinterpret_cast<const BlockHeader*>(storage_.data() + off);
+  }
+  // The offset of the used block whose payload is `ptr`.
+  bool block_of(const void* ptr, u32& off) noexcept {
+    if (!ptr || !owns(ptr))
+      return false;
+    off = static_cast<u32>(static_cast<const u8*>(ptr) - storage_.data()) - kHeaderSize;
+    if (off & 15u)
+      return false;
+    const BlockHeader* h = at(off);
+    return h->used && h->size && h->size <= kCap - off;
+  }
+
   alignas(16) std::array<u8, CapacityBytes> storage_{};
-  BlockHeader* head_ = nullptr;
   bool initialized_ = false;
 };
 
