@@ -289,24 +289,24 @@ void MemfileFeature::rebuild_delete_page() noexcept {
   if (!browsing_.empty()) {
     s_del_title.cat("/", browsing_.view());
   }
-  static constinit FixedString<96> s_del_counts{};
+  static constinit FixedString<128> s_del_counts{};
   s_del_counts.clear();
   const i32 n_files = file_count_ - folder_count_;
   s_del_counts.cat("and everything in it: ", n_files, n_files == 1 ? " memfile, " : " memfiles, ");
-  s_del_counts.cat(folder_count_, folder_count_ == 1 ? " folder" : " folders");
+  s_del_counts.cat(folder_count_, folder_count_ == 1 ? " folder" : " folders", " (with what they hold)");
 
   app::MenuBuilder b(ms, delete_page_id_);
   b.label(s_del_title.view(), true)
       .label(s_del_counts.view(), true)
       .label("this can't be undone", false)
       .end_group()
-      .action("no",
+      .action("no, keep it",
               [this]() noexcept {
                 render::post_notice("folder kept");
                 app::menu_system().goto_page(browser_page_id_);
               })
       .hint("L: back to the folder, nothing deleted")
-      .action("yes, delete folder",
+      .action("yes, delete it",
               [this]() noexcept {
                 (void)delete_folder(platform::sd_fs());
                 rebuild_browser_page();
@@ -364,9 +364,9 @@ void MemfileFeature::add_file_row(app::MenuBuilder& b, i32 i) noexcept {
        store().file_names[i].view(),
        [this, i](StringSink& out) noexcept {
          if (armed_delete_ == i) {
-           out.cat("press again: delete");
+           out.cat("L again: delete");
          } else if (armed_import_ == i) {
-           out.cat("press again: replace");
+           out.cat("L again: replace");
          } else if (file_part_idx_ == i && file_part_ == 1) {
            out.cat("[delete]");
          } else {
@@ -469,7 +469,7 @@ void MemfileFeature::rebuild_browser_page() noexcept {
   static constinit FixedString<96> s_slot_line{};
   s_slot_line.clear();
   s_slot_line.cat("slot ", static_cast<i64>(active_slot_ + 1));
-  s_slot_line.cat(": select a file to import, export here writes it");
+  s_slot_line.cat(": L on a file imports it, export here writes it");
 
   static constinit FixedString<48> s_cur_folder{};
   s_cur_folder.clear();
@@ -518,7 +518,7 @@ void MemfileFeature::on_menu(app::MenuBuilder& root) noexcept {
                    [this](app::MenuBuilder& fm) {
                      browser_page_id_ = fm.page_id();
                      delete_page_id_ = app::menu_system()
-                                           .create_page("delete folder")
+                                           .create_page("delete this folder?")
                                            .value_or(app::MenuBuilder::kNoPage);
                      fm.on_enter([this]() noexcept {
                        if (busy()) {
