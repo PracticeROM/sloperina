@@ -1,9 +1,20 @@
 # Status
 
-Where the work stands, for picking it up again. Last updated 29th November 2026: 0.0.17 released (mark coordinates,
-#60, #62, #63).
+Where the work stands, for picking it up again. Last updated 6th December 2026: 0.0.18 released (#61, #64, #66, #68,
+#71, #72, #73, #74).
 
 ## Released
+
+**0.0.18** (tag `v0.0.18`, GitHub release with `sloperinaGZ-0.0.18.zip`). Since 0.0.17:
+
+- Merged pull requests **#61** (MutantAura: memfiles save/restore held actors, Cucco state including WaterContactInfo
+  and InterruptSeq, and preserve actor watches), **#68** (JakeButf: Switch 2 build artifacts, kaiHEN SD access fallback,
+  and swapchain format handling), **#64** (Nikita Sokolsky: warps — Hyrule Castle is the child's castle; spawns a map
+  doesn't have are hidden), **#66** (Nikita Sokolsky: override age keeps the age until an armed warp's exit is taken),
+  **#71** (DaSkippy: Cucco drowning), **#73** (AdamKiddle: fix host test warnings with `-Wextra -Werror`), **#72**
+  (AdamKiddle: Cucco teleport trail with Link's physics substeps and Cucco body diamonds, respawn x/y/z watches for
+  drown-watched animals, and don't keep actor browser watches in settings), and **#74** (MutantAura: cheats > misc. >
+  mute BGM toggle).
 
 **0.0.17** (tag `v0.0.17`, GitHub release with `sloperinaGZ-0.0.17.zip`). Since 0.0.16:
 
@@ -198,8 +209,6 @@ The game patches are the same as 0.0.11's (patch v6).
   Lichii's GPU-side ASTC path, not the module (the game thread ran on).
 
 ## Open pull requests
-
-- **#61** memfiles: held actors, Cucco state, actor watches (MutantAura): a draft.
 
 - **#24** Air walls: fill their faces, see-through in a checker (tomlube). Based on 0.0.4.2 and conflicts in four
   files. Master already has most of it: the face type, `airwall_faces`, `gpuui_world` and `gpuui_face` (taken over
