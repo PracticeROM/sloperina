@@ -228,39 +228,29 @@ std::optional<game::LinkFacing> link_facing() noexcept {
 
 bool in_cutscene() noexcept { return g_hooks && g_hooks->in_cutscene ? g_hooks->in_cutscene() : game::event_running(); }
 
-// What the silent warp has come to, in the warp feature's own words for it.
+// What the silent warp has come to (a test's hooks may say instead).
 enum class WarpState : u8 { None, Starting, Armed, Done, Abandoned };
 
-WarpState warp_state() noexcept {
+std::optional<WarpState> hooked_warp_state() noexcept {
   if (g_hooks && g_hooks->warp_state)
     return static_cast<WarpState>(g_hooks->warp_state());
-  std::array<char, 96> buf{};
-  StringSink s(buf);
-  warp_feature().format_state(s);
-  const auto v = s.view();
-  if (v.starts_with("starting"))
-    return WarpState::Starting;
-  if (v.starts_with("armed"))
-    return WarpState::Armed;
-  if (v.starts_with("done"))
-    return WarpState::Done;
-  if (v.starts_with("cancelled") || v.starts_with("timed out"))
-    return WarpState::Abandoned;
-  return WarpState::None;
+  return std::nullopt;
 }
 
 bool warp_pending() noexcept {
-  const auto w = warp_state();
-  return w == WarpState::Starting || w == WarpState::Armed;
+  if (const auto w = hooked_warp_state())
+    return *w == WarpState::Starting || *w == WarpState::Armed;
+  return warp_feature().pending();
 }
 bool warp_requested() noexcept {
-  const auto w = warp_state();
-  return w == WarpState::Starting || w == WarpState::Done;
+  if (const auto w = hooked_warp_state())
+    return *w == WarpState::Starting || *w == WarpState::Done;
+  return warp_feature().requested();
 }
-// A memfile's silent warp never waits at an exit: armed is a map change the game didn't take.
 bool warp_abandoned() noexcept {
-  const auto w = warp_state();
-  return w == WarpState::Abandoned || w == WarpState::Armed;
+  if (const auto w = hooked_warp_state())
+    return *w == WarpState::Abandoned;
+  return warp_feature().abandoned();
 }
 
 bool request_gd_save(uptr mgr, void* buf) noexcept {
@@ -1377,9 +1367,7 @@ bool MemfileFeature::start_load_now(usize s, uptr mgr) noexcept {
   const bool asked = g_hooks && g_hooks->warp_silent
                          ? g_hooks->warp_silent(st.map.view(), st.start.view(), st.have_pos)
                          : age_feature().warp_to_silent(st.map.view(), st.start.view(), st.have_pos);
-  if (!asked || warp_state() == WarpState::Armed) {
-    if (asked)
-      warp_feature().cancel();
+  if (!asked) {
     render::post_notice("can't load a memfile now: the game refused the map change");
     platform::log_printf("memfile %d load: refused before GameData touched", static_cast<int>(s + 1));
     return false;
