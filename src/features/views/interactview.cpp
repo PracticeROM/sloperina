@@ -1263,7 +1263,8 @@ void InteractViewFeature::on_menu(app::MenuBuilder& root) noexcept {
       [&](app::MenuBuilder& m) {
         m.setting_toggle("interaction ranges", shown)
             .hint("where link can talk to or act on what's near   cyan talk, lilac check / "
-                  "open...   bright: in range");
+                  "open...   bright: in range")
+            .log_label("interaction ranges:");
         for (usize p = 0; p < kParts; ++p)
           m.setting_toggle(kLabels[p], parts[p]).hint(kHints[p]).indent(2);
       },

@@ -718,8 +718,10 @@ void GuardViewFeature::on_menu(app::MenuBuilder& root) noexcept {
       [this](app::MenuBuilder& m) {
         m.setting_toggle("guard vision", shown)
             .hint("where guards catch link   green searching, blue alerted, red caught")
+            .log_label("guard vision:")
             .setting_toggle("patrol paths", show_rails)
             .hint("the paths they walk; a ring where they stop and look round")
+            .log_label("patrol paths:")
             .indent(2);
       },
       [this](StringSink& out) noexcept { status_text(out); });

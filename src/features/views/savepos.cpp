@@ -410,8 +410,10 @@ void SavePosFeature::on_menu(app::MenuBuilder& root) noexcept {
       m.setting_toggle("show slots", shown)
           .hint("pink: slot a  green: slot b  cross: the one a save keeps  dark green: where the "
                 "ocarina would move b")
+          .log_label("save slots:")
           .setting_toggle("where a load puts link", load)
           .hint("yellow: the game's search round the kept slot, run now")
+          .log_label("load position:")
           .indent(2)
           .back("return")
           .dynamic_value("", [](StringSink& out) noexcept { slot_text(kSlotA, out); }, false)

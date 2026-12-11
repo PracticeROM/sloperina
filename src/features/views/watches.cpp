@@ -1433,8 +1433,7 @@ void WatchesFeature::watch_press(usize index) noexcept {
             const auto text = app::ui::osk().text();
             set_label(index, text);
             if (!text.empty())
-              render::post_noticef("renamed %s to %.*s", was.c_str(), static_cast<int>(text.size()),
-                                   text.data());
+              render::post_noticef("renamed %s to %s", was.c_str(), FixedString<64>(text).c_str());
             else
               render::post_noticef("%s: its own name again", was.c_str());
           });
@@ -1449,8 +1448,7 @@ void WatchesFeature::watch_press(usize index) noexcept {
         break;
       entry_set_type(index, current + 1);
       const auto types = entry_types(e, current);
-      render::post_noticef("%s: %.*s", label, static_cast<int>(types[static_cast<usize>(current)].size()),
-                           types[static_cast<usize>(current)].data());
+      render::post_noticef("%s: %s", label, FixedString<16>(types[static_cast<usize>(current)]).c_str());
       break;
     }
   }
@@ -1656,7 +1654,7 @@ void WatchesFeature::build_known_page() noexcept {
              render::post_notice("that watch is already in the list");
              return;
            }
-           render::post_noticef("added watch %.*s", static_cast<int>(kLabels[w].size()), kLabels[w].data());
+           render::post_noticef("added watch %s", FixedString<32>(kLabels[w]).c_str());
            app::menu_system().back();
          })
         .activate_on_press()
@@ -1679,10 +1677,12 @@ void WatchesFeature::build_page(app::MenuBuilder& m) noexcept {
                app::core_settings().dirty = true;
              })
       .hint("keep the watches on screen while the free camera is on")
+      .log_label("watches in free camera:")
       .heading("watches box")
       .setting_choice("position", watches_corner, kPlaceNames)
       .action("move watches position", [this]() noexcept { start_move(false); })
       .hint("L: move the watches around the screen")
+      .edit_hint("watches: d-pad moves them   L: done", true)
       .heading("watches");
   const bool scrolls = n_watches > kWatchRows;
   if (scrolls) {
@@ -1713,7 +1713,10 @@ void WatchesFeature::build_page(app::MenuBuilder& m) noexcept {
         .grid()
         .hint(kRowHint);
   }
+  m.inner_list(0, 0, 0, 0);
   if (scrolls) {
+    // with a scroll bar beside them
+    m.inner_list(static_cast<i32>(first_row_), static_cast<i32>(at() - first_row_), n_watches, watch_top_);
     rows_[at()] = Row::ArrowDown;
     m.dynamic_value(
          "", [](StringSink& out) noexcept { out.push_back(kIconDown); }, true,
@@ -1785,6 +1788,7 @@ void WatchesFeature::on_menu(app::MenuBuilder& root) noexcept {
       sub.heading("display options")
           .setting_toggle("show", input_display_show)
           .hint("the sticks and the buttons held (hidden while the menu is open)")
+          .log_label("input display")
           .setting_toggle("background", input_display_bg)
           .indent(2)
           .hint("behind the whole input display, as the watches have")
@@ -1797,20 +1801,27 @@ void WatchesFeature::on_menu(app::MenuBuilder& root) noexcept {
           .setting_choice("style", input_display_style, kInputStyles)
           .indent(2)
           .hint("row: gz's line   controller: a Pro Controller   minimal: its outlines in one short line")
+          .log_label("input display style")
           .setting_choice("size", input_display_size, kInputSizes)
           .indent(2)
           .hint("small, medium, large: half, three quarters or all of the menu's text size")
+          .log_label("input display size")
           .setting_choice("attach to watches", input_display_attach, kAttachLabels)
           .indent(2)
           .hint("join it to the watches box, just above or below it at the same width: the two go "
                 "where the watches go (while the watches show)")
+          .log_label("input display attached")
           .setting_choice("position", input_display_corner, kPlaceNames)
           .indent(2)
           .hint("where it goes on its own (not attached, or with the watches hidden)")
+          .log_label("input display position")
           .action("move input display position", [this]() noexcept { start_move(true); })
           .indent(2)
           .hint("L: move the input display around the screen")
-          .end_group();
+          .edit_hint("input display: d-pad moves it   L: done", true)
+          .end_group()
+          .back("return")
+          .indent(1);  // level with show
     });
   });
 }
