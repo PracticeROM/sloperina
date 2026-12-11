@@ -146,6 +146,29 @@ int main() {
     std::vector<u8> buf(0x180000);
     const RasterSize sz = rasterize_panel(big, kNvnFmtRgba8, buf.data(), buf.size());
     assert(sz.w > 0 && sz.h > 0 && static_cast<usize>(sz.w) * static_cast<usize>(sz.h) * 4 <= buf.size());
+    // gz's panel: a cell of margin each side, rows 10 font pixels apart with half a cell above and below,
+    // at least 16 cells wide (nvn.c's PANEL_W / PANEL_H); the HUD's text a font pixel lower
+    TextPanel small{};
+    small.clear();
+    small.visible = true;
+    small.cols = 5;
+    small.rows = 2;
+    small.scale = 2;
+    small.yoff = 1;
+    small.put_text(0, 1, "x", 0xFFFFFFu);
+    const RasterSize ss = rasterize_panel(small, kNvnFmtRgba8, buf.data(), buf.size());
+    assert(ss.w == (16 + 2) * 8 * 2 && ss.h == (2 * 10 + 8) * 2);
+    // 'x' (8x8 font) in row 1 starts at font pixel (8, 4 + 1 + 10): nothing of it above that row
+    bool lit_above = false, lit_in = false;
+    for (i32 y = 0; y < ss.h; ++y)
+      for (i32 x = 0; x < ss.w; ++x) {
+        const u8* p = buf.data() + (static_cast<usize>(y) * static_cast<usize>(ss.w) + static_cast<usize>(x)) * 4;
+        if (p[0] == 0xFF && p[1] == 0xFF) {
+          lit_above |= y < (4 + 1 + 10) * 2 || x < 8 * 2;
+          lit_in = true;
+        }
+      }
+    assert(lit_in && !lit_above);
   }
 
   // 8. The menu: default hints, notices for changes, numbers, the rows that fit on screen.

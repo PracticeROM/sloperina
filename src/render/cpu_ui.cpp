@@ -90,6 +90,7 @@ void TextPanel::clear(u32 bg) noexcept {
   inner_first = inner_visible = inner_total = inner_top = 0;
   crumb[0] = hint[0] = widest_label[0] = widest_value[0] = widest_hint[0] = inner_widest[0] = '\0';
   inner_indent = 0;
+  yoff = 0;
   for (auto& rm : row_meta) {
     rm = RowMeta{};
     rm.cursor_start = -1;
@@ -147,9 +148,14 @@ RasterSize rasterize_panel(const TextPanel& panel, int nvn_format, u8* dst, usiz
   // the buffer holds, never below 1x.
   i32 s = panel.scale >= kScaleOne ? panel.scale / kScaleOne : panel.scale;
   s = s < 1 ? 1 : (s > 4 ? 4 : s);
+  // gz's panel (nvn.c's PANEL_W / PANEL_H, panel_pixel): its cells 8 font pixels wide and its rows 10
+  // high (the glyph and 2 of spacing), a cell of margin left and right, half a cell above and below (and
+  // the HUD's panels' yoff more above their text), scaled; no border
+  const i32 yoff = panel.yoff;
   auto size_at = [&](i32 sc, i32& w, i32& h) noexcept {
-    w = static_cast<i32>(panel.cols) * kGlyphPx * sc + kPanelPad * 2;
-    h = static_cast<i32>(panel.rows) * kGlyphPx * sc + kPanelPad * 2;
+    const i32 cols = panel.cols > 16 ? static_cast<i32>(panel.cols) : 16;  // gz's narrowest panel
+    w = (cols + 2) * kGlyphPx * sc;
+    h = (static_cast<i32>(panel.rows) * kGzCellH + kGlyphPx) * sc;
     return static_cast<usize>(w) * static_cast<usize>(h) * bpp;
   };
   i32 w = 0;
@@ -166,19 +172,6 @@ RasterSize rasterize_panel(const TextPanel& panel, int nvn_format, u8* dst, usiz
       write_pixel(row_ptr + static_cast<usize>(x) * bpp, nvn_format, panel.bg_rgb);
   }
 
-  // Draw 1px border.
-  constexpr u32 kBorder = 0x4A5568u;
-  for (i32 x = 0; x < w; ++x) {
-    write_pixel(dst + static_cast<usize>(x) * bpp, nvn_format, kBorder);
-    write_pixel(dst + (static_cast<usize>(h - 1) * static_cast<usize>(w) + static_cast<usize>(x)) * bpp,
-                nvn_format, kBorder);
-  }
-  for (i32 y = 0; y < h; ++y) {
-    write_pixel(dst + static_cast<usize>(y) * static_cast<usize>(w) * bpp, nvn_format, kBorder);
-    write_pixel(dst + (static_cast<usize>(y) * static_cast<usize>(w) + static_cast<usize>(w - 1)) * bpp,
-                nvn_format, kBorder);
-  }
-
   // Rasterize glyphs.
   for (usize r = 0; r < panel.rows; ++r) {
     for (usize c = 0; c < panel.cols; ++c) {
@@ -186,8 +179,8 @@ RasterSize rasterize_panel(const TextPanel& panel, int nvn_format, u8* dst, usiz
       if (cell.ch < kFontFirst || cell.ch > kFontLast)
         continue;
       const auto& glyph = kFont8x8[cell.ch - kFontFirst];
-      const i32 gx = kPanelPad + static_cast<i32>(c) * kGlyphPx * s;
-      const i32 gy = kPanelPad + static_cast<i32>(r) * kGlyphPx * s;
+      const i32 gx = (kGlyphPx + static_cast<i32>(c) * kGlyphPx) * s;
+      const i32 gy = (kGlyphPx / 2 + yoff + static_cast<i32>(r) * kGzCellH) * s;
       for (i32 row_bit = 0; row_bit < 8; ++row_bit) {
         const u8 bits = glyph[static_cast<usize>(row_bit)];
         if (!bits)
@@ -214,6 +207,7 @@ RasterSize rasterize_panel(const TextPanel& panel, int nvn_format, u8* dst, usiz
 void gz_watches_panel(const WatchFrame& watches, i32 scale, TextPanel& out) noexcept {
   out.clear(kGzBgRgb);
   out.scale = scale;
+  out.yoff = 1;  // the text in the middle of the panel
   if (!watches.visible || watches.count == 0)
     return;
   usize row = 0;
@@ -245,6 +239,7 @@ void gz_watches_panel(const WatchFrame& watches, i32 scale, TextPanel& out) noex
 void gz_log_panel(const LogFrame& log, i32 scale, TextPanel& out) noexcept {
   out.clear(kGzBgRgb);
   out.scale = scale;
+  out.yoff = 1;
   usize cols = 0;
   for (usize i = 0; i < log.count; ++i)
     cols = std::max(cols, std::string_view(log.entries[i].text.data()).size());
@@ -261,6 +256,7 @@ void gz_log_panel(const LogFrame& log, i32 scale, TextPanel& out) noexcept {
 void gz_input_panel(const InputDisplayFrame& input, i32 scale, TextPanel& out) noexcept {
   out.clear(kGzBgRgb);
   out.scale = scale;
+  out.yoff = 1;
   if (!input.visible)
     return;
   constexpr usize kStickSlotW = 10;  // each stick's "xxxx yyyy" and a space
