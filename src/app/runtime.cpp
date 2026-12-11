@@ -793,7 +793,6 @@ void publish_ui_frame(MenuSystem& ms, const BindManager& bm) noexcept {
     ui::osk().render(ui_buf.menu);
   else
     ms.render(ui_buf.menu, cs.menu_scale);
-  ui_buf.notice.clear();
   for_each_feature([&](Feature& f) { f.on_ui_frame(ui_buf); });
 
   // The splash in the notices' place while it's shown (they wait behind it, not ageing), even with

@@ -233,7 +233,7 @@ bool is_numeric_run(const char* s, int n) noexcept {
   return digit;
 }
 
-int run_end_of(const GRow& r, int c, int cols, int force) noexcept;
+int run_end_of(const GRow& r, int c, int cols) noexcept;
 int word_end(const char* ch, int c, int end) noexcept {
   while (c < end && ch[c] != ' ')
     ++c;
@@ -256,7 +256,7 @@ void plan_numbers(Grid& g) noexcept {
         ++c;
         continue;
       }
-      const int end = run_end_of(r, c, g.cols, -1);
+      const int end = run_end_of(r, c, g.cols);
       while (c < end) {
         const int we = word_end(r.ch.data(), c, end);
         g.align[static_cast<usize>(row)][static_cast<usize>(c)] = kFlow;
@@ -357,7 +357,7 @@ int style_of(const GRow& r, int col) noexcept {
   return style_force >= 0 && (style == kNormal || style == kSelected) ? style_force : style;
 }
 
-int run_end_of(const GRow& r, int c, int cols, int) noexcept {
+int run_end_of(const GRow& r, int c, int cols) noexcept {
   const int style = style_of(r, c);
   while (c < cols && is_text(static_cast<u8>(r.ch[static_cast<usize>(c)])) && style_of(r, c) == style &&
          !(r.ch[static_cast<usize>(c)] == ' ' &&
@@ -801,7 +801,7 @@ f32 menu_cells(const MRow& r, int from, bool draw) noexcept {
       c = we;
       continue;
     }
-    int run = run_end_of(*r.g, c, r.cols, -1);
+    int run = run_end_of(*r.g, c, r.cols);
     if (r.opens_at > c && run > r.opens_at)
       run = r.opens_at;
     if (r.switch_from > c && run > r.switch_from)  // the value starts a run of its own, at its place
@@ -1672,7 +1672,7 @@ void emit_guide_band_gpu(std::string_view text, i32 tex_w, i32 tex_h, f32 fp, f3
 void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept {
   if (!panel.visible || panel.rows == 0)
     return;
-  fp_px = compute_fp_px(panel.scale_units, panel.scale, tex_h);
+  fp_px = compute_fp_px(panel.scale_units, tex_h);
   g_scale = static_cast<i32>(fp_px * static_cast<f32>(kScaleOne) + 0.5f);
   build_grid(panel, g_grid);
   plan_numbers(g_grid);

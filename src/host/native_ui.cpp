@@ -201,8 +201,6 @@ void render_native_frame(IUiCanvas& canvas, const CpuUiFrame& frame, i32 screen_
   render_native_watches(canvas, frame.watches, screen_w, screen_h, frame.opacity);
   render_native_input_display(canvas, frame.input_display, screen_w, screen_h, frame.opacity);
   render_native_menu(canvas, frame.menu, screen_w, screen_h, frame.opacity);
-  if (frame.notice.visible)
-    render_native_menu(canvas, frame.notice, screen_w, screen_h, frame.opacity);
   render_native_log_notices(canvas, frame.log_notices, screen_w, screen_h, frame.opacity);
   render_native_guide(canvas, frame.guide, screen_w, screen_h, frame.opacity);
 }

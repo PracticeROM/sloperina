@@ -67,7 +67,6 @@ struct RowMeta {
   u8 squeeze_from = 0;      // Narrower columns from this col onward in grid mode
   i16 cursor_start = 0;     // Sub-range cursor start char (-1 = whole row; set in TextPanel::clear)
   i16 cursor_len = 0;       // Sub-range cursor length
-  i32 item_id = 0;          // Stable item index on page for cursor animation (-1 when unset)
   GamePic icon = GamePic::None;
   u8 gfx_icon = 0;
   std::array<char, 129> label{};  // gz's line: up to 128 characters
@@ -78,15 +77,10 @@ struct RowMeta {
 struct TextPanel {
   bool visible = false;
   bool is_menu = false;
-  bool show_controls = false;
   bool edit_alone = false;
   bool has_any_hint = false;
-  bool has_any_check = false;
   u8 title_rows = 0;  // the breadcrumb's lines (crumb: one a '\n')
   u8 hint_rows = 0;   // the rows kept for the hint: the most any item of the menu takes
-  u16 page_id = 0;
-  i8 nav_dir = 0;  // +1 enter submenu, -1 back, 0 same/open
-  i32 selected_item_id = 0;
   i32 x = 0;
   i32 y = 0;
   i32 scale = 0;             // Legacy integer scale (1..3) for CPU fallback (0 -> default 2)
@@ -108,9 +102,6 @@ struct TextPanel {
   u32 bind_menu = 0;
   std::array<char, 192> crumb{};
   std::array<char, 256> hint{};
-  std::array<char, 64> widest_label{};
-  std::array<char, 40> widest_value{};
-  std::array<char, 256> widest_hint{};
   std::array<char, 64> inner_widest{};  // a list inside: its longest line (on screen or not) ...
   u8 inner_indent = 0;                  // ... at this indent
   u8 yoff = 0;                          // gz's CPU drawing: font pixels more above its text (the HUD's 1)
@@ -126,7 +117,6 @@ struct TextPanel {
                     std::string_view value = {}) noexcept;
   void set_crumb(std::string_view text) noexcept;
   void set_hint(std::string_view text) noexcept;
-  void set_widest(std::string_view label, std::string_view value, std::string_view hint_text) noexcept;
 };
 
 enum class UiStyle : u8 {
@@ -236,7 +226,6 @@ struct CpuUiFrame {
   f32 opacity = 0.0f;
   i32 scale_units = 0;
   TextPanel menu{};
-  TextPanel notice{};
   WatchFrame watches{};
   LogFrame log_notices{};
   InputDisplayFrame input_display{};

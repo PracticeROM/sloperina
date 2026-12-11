@@ -146,7 +146,7 @@ constexpr f32 kGuideFadeStep = 0.1f;
 constinit std::array<char, 192> g_guide_shown{};
 constinit f32 g_guide_alpha = 0.0f;
 
-void emit_guide_gpu(const GuideFrame& in, i32 tex_w, i32 tex_h, f32 fp_px, f32 opacity) noexcept {
+void emit_guide_gpu(const GuideFrame& in, i32 tex_w, i32 tex_h, f32 fp_px) noexcept {
   const bool wanted = in.visible && in.text[0] != '\0';
   if (wanted)
     g_guide_shown = in.text;
@@ -154,7 +154,6 @@ void emit_guide_gpu(const GuideFrame& in, i32 tex_w, i32 tex_h, f32 fp_px, f32 o
                          : std::max(g_guide_alpha - kGuideFadeStep, 0.0f);
   if (g_guide_alpha <= 0.0f)
     return;
-  (void)opacity;  // its band at the guide's own fade
   emit_guide_band_gpu(std::string_view(g_guide_shown.data()), tex_w, tex_h, fp_px, g_guide_alpha);
 }
 
@@ -269,66 +268,6 @@ void emit_splash_and_logs_gpu(const SplashState& splash, const LogFrame& logs, f
   emit_gz_rows_gpu(rows, static_cast<int>(shown), static_cast<int>(kept_cols), above, tex_w, tex_h, fp_px);
 }
 
-// Copies panel row `r` into `raw` (blank cells -> ' '); returns its length without trailing spaces.
-usize panel_row_text(const TextPanel& panel, usize r, char (&raw)[kPanelCols + 1]) noexcept {
-  usize len = 0;
-  for (usize c = 0; c < panel.cols && c < kPanelCols; ++c) {
-    const char ch = panel.cells[r * kPanelCols + c].ch
-                        ? static_cast<char>(panel.cells[r * kPanelCols + c].ch)
-                        : ' ';
-    raw[c] = ch;
-    if (ch != ' ')
-      len = c + 1;
-  }
-  return len;
-}
-
-void emit_watch_panel_gpu(const TextPanel& panel) noexcept {
-  if (!panel.visible || panel.cols == 0 || panel.rows == 0)
-    return;
-
-  const i32 font_px = 16 + (panel.scale - 1) * 3;
-  const f32 row_h = static_cast<f32>(font_px + 7);
-  const f32 pad_x = 18.0f;
-  const f32 pad_y = 12.0f;
-
-  f32 max_w = 140.0f;
-  usize used_rows = 0;
-  for (usize r = 0; r < panel.rows && r < kPanelRows; ++r) {
-    char raw[kPanelCols + 1]{};
-    const usize len = panel_row_text(panel, r, raw);
-    if (len > 0) {
-      used_rows = r + 1;
-      const f32 w = measure_text(std::string_view(raw, len), FontFace::Regular, font_px);
-      if (w > max_w)
-        max_w = w;
-    }
-  }
-  if (used_rows == 0)
-    return;
-
-  const f32 panel_w = max_w + pad_x * 2.0f;
-  const f32 panel_h = static_cast<f32>(used_rows) * row_h + pad_y * 2.0f;
-  const f32 px = static_cast<f32>(panel.x);
-  const f32 py = static_cast<f32>(panel.y);
-
-  draw_band(px - 10.0f, py - 8.0f, panel_w + 34.0f, panel_h + 16.0f, 14.0f, 32.0f, 10.0f, 10.0f,
-            0.70f);
-
-  for (usize r = 0; r < used_rows; ++r) {
-    char raw[kPanelCols + 1]{};
-    const usize len = panel_row_text(panel, r, raw);
-    if (len == 0)
-      continue;
-    const f32 ry = py + pad_y + static_cast<f32>(r) * row_h;
-    const u32 col = r == 0 ? kTitleRgb : kNormalRgb;
-    (void)draw_or_measure_rich_text(px + pad_x, ry, std::string_view(raw, len), FontFace::Regular,
-                                    font_px, rgb_to_gpu(col, 1.0f), rgb_to_gpu(kSelectedRgb, 1.0f),
-                                    true);
-  }
-}
-
-
 }  // namespace
 
 bool guide_fading() noexcept { return g_guide_alpha > 0.0f; }
@@ -392,11 +331,9 @@ f32 emit_hud_widgets_gpu(const CpuUiFrame& frame, i32 tex_w, i32 tex_h, f32 fp_p
   return -1.0f;
 }
 
-void emit_hud_overlays_gpu(const CpuUiFrame& frame, f32 watches_top, i32 tex_w, i32 tex_h, f32 fp_px,
-                           f32 band_op) noexcept {
-  emit_watch_panel_gpu(frame.notice);
+void emit_hud_overlays_gpu(const CpuUiFrame& frame, f32 watches_top, i32 tex_w, i32 tex_h, f32 fp_px) noexcept {
   emit_splash_and_logs_gpu(frame.splash, frame.log_notices, watches_top, tex_w, tex_h, fp_px);
-  emit_guide_gpu(frame.guide, tex_w, tex_h, fp_px, band_op);
+  emit_guide_gpu(frame.guide, tex_w, tex_h, fp_px);
 }
 
 namespace {

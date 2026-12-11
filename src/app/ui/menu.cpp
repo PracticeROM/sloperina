@@ -465,7 +465,6 @@ void MenuSystem::reset() noexcept {
   stack_.clear();
   current_ = 0;
   open_ = false;
-  nav_dir_ = 0;
   select_held_ = false;
   select_used_as_mod_ = false;
   stop_edit();
@@ -850,7 +849,6 @@ void MenuSystem::rebuild_chain() noexcept {
 
 void MenuSystem::set_open(bool o) noexcept {
   open_ = o;
-  nav_dir_ = 0;
   select_held_ = false;
   select_used_as_mod_ = false;
   if (!open_) {
@@ -897,7 +895,6 @@ void MenuSystem::goto_page(u16 page_id) noexcept {
     target.set_parent(current_);
   current_ = page_id;
   rebuild_chain();
-  nav_dir_ = 1;
   if (target.on_enter)
     target.on_enter();
   ensure_valid_cursor(target);
@@ -1139,7 +1136,6 @@ void MenuSystem::go_back() noexcept {
   if (p && p->parent() < pages_.size()) {
     current_ = p->parent();
     rebuild_chain();
-    nav_dir_ = -1;
     ensure_valid_cursor(pages_[current_]);
   } else {
     set_open(false);
@@ -1162,7 +1158,6 @@ void MenuSystem::open_chain(std::span<const u16> chain) noexcept {
     return;
   if (!open_) {  // where it was (as the open command opens it), then the page
     open_ = true;
-    nav_dir_ = 0;
     select_held_ = false;
     select_used_as_mod_ = false;
     ui::osk().suspend(false);
@@ -1297,12 +1292,7 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
 
   out.visible = true;
   out.is_menu = true;
-  out.show_controls = !edit_alone_;
   out.edit_alone = edit_alone_;
-  out.page_id = pid;
-  out.nav_dir = nav_dir_;
-  nav_dir_ = 0;
-  out.selected_item_id = static_cast<i32>(p.cursor);
   out.x = 24;
   out.y = 24;
   out.scale = scale > 0 ? scale : 2;
@@ -1358,62 +1348,9 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
   out.put_text(0, 1, "", kColorMuted);
   out.set_row_meta(1, render::RowKind::Gap, 0, false, {});
 
-  // Pre-scan ALL items on the page so panel width/height stay stable while scrolling.
-  FixedString<64> widest_lbl;
-  FixedString<40> widest_val;
-  FixedString<256> widest_hint;
-  bool any_check = false;
-  for (usize i = 0; i < p.items.size(); ++i) {
-    const MenuItem& it = p.items[i];
-    const auto lbl = expand_tr<128>(it.label);
-    if (lbl.size() + static_cast<usize>(it.indent) * 2u > widest_lbl.size())
-      widest_lbl.assign(lbl.view());
-    if (std::holds_alternative<ToggleData>(it.data))
-      any_check = true;
-    const auto hraw = default_hint_for(it);
-    if (!hraw.empty()) {
-      const auto hexp = expand_tr<256>(hraw);
-      if (hexp.size() > widest_hint.size())
-        widest_hint.assign(hexp.view());
-    }
-    if (const auto* ch = std::get_if<ChoiceData>(&it.data)) {
-      for (const auto opt : ch->options) {
-        const auto topt = tr(opt);
-        if (topt.size() > widest_val.size())
-          widest_val.assign(topt);
-      }
-    } else if (const auto* ir = std::get_if<IntRangeData>(&it.data)) {
-      FixedString<40> tmp;
-      auto s = tmp.sink();
-      format_int_value(*ir, ir->max_val, s);
-      if (!ir->format)
-        append_max(tmp, ir->max_val);
-      if (tmp.size() > widest_val.size())
-        widest_val.assign(tmp.view());
-    } else if (const auto* nd = std::get_if<NumberData>(&it.data); nd && nd->max && !nd->format) {
-      FixedString<40> tmp;
-      const i32 max = nd->max();
-      if (max != kNumUnknown) {
-        tmp.cat(max);
-        append_max(tmp, max);
-      }
-      if (tmp.size() > widest_val.size())
-        widest_val.assign(tmp.view());
-    } else if (const auto* bd = std::get_if<BindData>(&it.data)) {
-      if (bd->cmd < Command::Count) {
-        const auto btxt = format_bind(bm.bind(bd->cmd));
-        if (btxt.size() > widest_val.size())
-          widest_val.assign(btxt.view());
-      }
-    }
-  }
-  if (!p.inner_widest.empty() && p.inner_widest.size() > widest_lbl.size())
-    widest_lbl.assign(p.inner_widest);
   // The hint rows are kept only in a menu where some item has a hint.
   out.has_any_hint = me.hint_w > 0 || !hint_text.empty();
   out.hint_rows = static_cast<u8>(out.has_any_hint ? me.hint_rows : 0);
-  out.has_any_check = any_check;
-  out.set_widest(widest_lbl.view(), widest_val.view(), widest_hint.view());
   copy_to_array(out.inner_widest, p.inner_widest);
   out.inner_indent = p.inner_indent;
 
@@ -1432,7 +1369,6 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
     out.put_text(col_off, row, lbl.view(), heading ? kColorTitle : fg);
 
     auto& rm = out.row_meta[row];
-    rm.item_id = static_cast<i32>(i);
     rm.icon = effective_icon(it);
     rm.gfx_icon = it.gfx_icon;
     rm.grid = it.grid;

@@ -75,11 +75,8 @@ void write_pixel(u8* p, int fmt, u32 rgb) noexcept {
 TripleBuffer<CpuUiFrame>& cpu_ui_channel() noexcept { return g_cpu_ui; }
 
 void TextPanel::clear(u32 bg) noexcept {
-  visible = is_menu = show_controls = edit_alone = has_any_hint = has_any_check = false;
+  visible = is_menu = edit_alone = has_any_hint = false;
   title_rows = hint_rows = 0;
-  page_id = 0;
-  nav_dir = 0;
-  selected_item_id = -1;
   x = y = 24;
   scale = 2;
   menu_opacity = 60;
@@ -88,13 +85,12 @@ void TextPanel::clear(u32 bg) noexcept {
   cols = rows = 0;
   scroll_first = scroll_visible = scroll_total = scroll_top = 0;
   inner_first = inner_visible = inner_total = inner_top = 0;
-  crumb[0] = hint[0] = widest_label[0] = widest_value[0] = widest_hint[0] = inner_widest[0] = '\0';
+  crumb[0] = hint[0] = inner_widest[0] = '\0';
   inner_indent = 0;
   yoff = 0;
   for (auto& rm : row_meta) {
     rm = RowMeta{};
     rm.cursor_start = -1;
-    rm.item_id = -1;
   }
   for (auto& c : cells) {
     c.ch = 0;
@@ -117,13 +113,6 @@ void TextPanel::set_row_meta(usize row, RowKind kind, u8 indent, bool selected,
 void TextPanel::set_crumb(std::string_view text) noexcept { copy_to_array(crumb, text); }
 
 void TextPanel::set_hint(std::string_view text) noexcept { copy_to_array(hint, text); }
-
-void TextPanel::set_widest(std::string_view label, std::string_view value,
-                           std::string_view hint_text) noexcept {
-  copy_to_array(widest_label, label);
-  copy_to_array(widest_value, value);
-  copy_to_array(widest_hint, hint_text);
-}
 
 void TextPanel::put_text(usize col, usize row, std::string_view text, u32 rgb) noexcept {
   if (row >= kPanelRows)

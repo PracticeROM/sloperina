@@ -119,7 +119,7 @@ inline f32 dist_seg(f32 px, f32 py, f32 ax, f32 ay, f32 bx, f32 by) noexcept {
 
 // Screen pixels per font pixel: the menu's size (2x, 2.5x, 3x) or, at auto, 1x per 360 lines of
 // the visible area (3x at 1080), never more than 3x.
-inline f32 compute_fp_px(i32 scale_units, i32 /*legacy_scale*/, i32 area_h) noexcept {
+inline f32 compute_fp_px(i32 scale_units, i32 area_h) noexcept {
   const i32 auto_scale = std::clamp(area_h / 360, 1, 3);
   i32 units = scale_units > 0 ? scale_units : auto_scale * kScaleOne;
   if (units > 3 * kScaleOne)
@@ -205,11 +205,8 @@ void push_line_tested(f32 x0, f32 y0, f32 d0, f32 x1, f32 y1, f32 d1, f32 width,
 void push_world_face(Vec3 corner, Vec3 u, Vec3 v, bool triangle, GpuColor col,
                      bool scene) noexcept;
 
-// --- Shapes & rich text (gpu_shapes.cpp) -------------------------------------------------------
+// --- Shapes (gpu_shapes.cpp) -------------------------------------------------------------------
 void draw_disc(f32 cx, f32 cy, f32 radius, GpuColor col) noexcept;
-f32 draw_or_measure_glyph(u32 cp, f32 x, f32 y, i32 px_h, GpuColor c, bool draw) noexcept;
-f32 draw_or_measure_rich_text(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h,
-                              GpuColor text_col, GpuColor dim_col, bool draw) noexcept;
 void draw_centred_glyph(u32 cp, i32 em, f32 cx, f32 cy, GpuColor col, bool shadow = false) noexcept;
 // gz's shapes as its game style draws them: a chevron of height h pointing dir (0 right,
 // 1 left, 2 up, 3 down) with its middle at (cx, cy); a thin cross or plus; the folder, floppy and padlock
@@ -238,8 +235,7 @@ i32 menu_rows_for(i32 area_h, f32 fp_px) noexcept;
 // corner (the notices go above them), else -1.
 f32 emit_hud_widgets_gpu(const CpuUiFrame& frame, i32 tex_w, i32 tex_h, f32 fp_px,
                          f32 band_op) noexcept;
-void emit_hud_overlays_gpu(const CpuUiFrame& frame, f32 watches_top, i32 tex_w, i32 tex_h, f32 fp_px,
-                           f32 band_op) noexcept;
+void emit_hud_overlays_gpu(const CpuUiFrame& frame, f32 watches_top, i32 tex_w, i32 tex_h, f32 fp_px) noexcept;
 // The world overlays, under the panels: with `panels`, their share of the frame's quads is kept.
 void emit_overlay3d_gpu(const Overlay3DList& ov, i32 tex_w, i32 tex_h, bool panels,
                         bool pause_icon) noexcept;

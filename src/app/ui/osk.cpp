@@ -201,12 +201,9 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.translated = lang_table().count() > 0;
   panel.visible = true;
   panel.is_menu = true;
-  panel.show_controls = true;
   panel.scale = 2;
   panel.scale_units = core_settings().menu_scale;
   panel.menu_opacity = core_settings().menu_opacity;
-  panel.page_id = 0xFFFEu;
-  panel.selected_item_id = nav_row_ * 16 + (nav_row_ >= 1 && nav_row_ <= 5 ? column() : 0);
   panel.rows = 9;
 
   const auto& bm = binds();
@@ -234,12 +231,11 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.scroll_top = 0;
 
   // A selectable grid row; the selected one carries the cursor span.
-  auto grid_row = [&](usize prow, std::string_view text, bool selected, i32 item_id,
-                      usize cursor_start, usize cursor_len) {
+  auto grid_row = [&](usize prow, std::string_view text, bool selected, usize cursor_start,
+                      usize cursor_len) {
     panel.put_text(2, prow, text, selected ? 0xFFFFFFu : 0xECE8DEu);
     panel.set_row_meta(prow, render::RowKind::Item, 0, selected, text);
     panel.row_meta[prow].grid = true;
-    panel.row_meta[prow].item_id = item_id;
     if (selected) {
       panel.row_meta[prow].cursor_start = static_cast<i16>(cursor_start);
       panel.row_meta[prow].cursor_len = static_cast<i16>(cursor_len);
@@ -249,7 +245,7 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   // Row 2: the text line, the _ showing the cursor at the end.
   FixedString<64> field;
   field.cat(text_.view(), '_');
-  grid_row(2, field.view(), nav_row_ == 0, 0, cursor_, 1);
+  grid_row(2, field.view(), nav_row_ == 0, cursor_, 1);
 
   // Rows 3..6: the key rows, their keys one space apart.
   const auto& rows = shift_ ? kRowsUpper : kRowsLower;
@@ -261,7 +257,7 @@ void OskState::render(render::TextPanel& panel) const noexcept {
         line.push_back(' ');
       line.push_back(rstr[c]);
     }
-    grid_row(static_cast<usize>(3 + r), line.view(), nav_row_ == r + 1, 1 + r,
+    grid_row(static_cast<usize>(3 + r), line.view(), nav_row_ == r + 1,
              static_cast<usize>(clamp_col(key_col_, rstr)) * 2, 1);
   }
 
@@ -280,14 +276,12 @@ void OskState::render(render::TextPanel& panel) const noexcept {
     }
     cmd_line.append(word);
   }
-  grid_row(7, cmd_line.view(), nav_row_ == 5, 5, cmd_start, cmd_len);
+  grid_row(7, cmd_line.view(), nav_row_ == 5, cmd_start, cmd_len);
 
   // Row 8: return.
   panel.put_text(2, 8, tr("return"), nav_row_ == 6 ? 0xFFFFFFu : 0xECE8DEu);
   panel.set_row_meta(8, render::RowKind::Back, 0, nav_row_ == 6, tr("return"));
-  panel.row_meta[8].item_id = 6;
 
-  panel.set_widest(cmd_line.view(), {}, kCmdHint);
   panel.cols = lay.cols;  // gz's width (the lines put above widen it as they go)
   panel.has_any_hint = true;
   const std::string_view hint = nav_row_ == 0 ? kTextHint : nav_row_ <= kKeyRows ? kKeyHint

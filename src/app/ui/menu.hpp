@@ -402,7 +402,6 @@ class MenuSystem {
   FixedVec<u16, kMaxMenuDepth> stack_{};
   u16 current_ = 0;
   bool open_ = false;
-  mutable i8 nav_dir_ = 0;
   bool select_held_ = false;
   bool select_used_as_mod_ = false;
   MenuEditFn edit_fn_{};
