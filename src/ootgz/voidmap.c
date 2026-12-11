@@ -35,7 +35,7 @@ float sqrtf(float x);
 bool voidmap_shown;
 bool voidmap_ground;
 bool voidmap_deadly = true, voidmap_ring = true, voidmap_shift = true;
-bool voidmap_areas = true, voidmap_bounds = true;
+bool voidmap_areas = true, voidmap_bounds = true, voidmap_rays;
 bool voidmap_xray;
 
 /* the ground map: [[[[main + voxel_mgr_ptr]] + this] + this] is its manager */
@@ -105,12 +105,19 @@ bool voidmap_xray;
 #define PROBE_C_POINT 0xBA0     /* the nearest cell found */
 #define PROBE_C_HIT 0xBBC       /* u8 bit 0 */
 #define PROBE_C_LEVEL 0x115C    /* f32: how far it is, level */
+#define PROBE_C_PHASE 0x1160    /* s32: which of the 10 ray sets ran this frame. Each run (main+0x38AEF0: read at
+                                   0x38B5B4, stored at 0x38B628): +1 while it's below 9 (a signed compare) and there's a
+                                   point, else 0; then rays phase, phase + 10 ... up to 63, or all 64 from ray 0 while
+                                   there's no point. It restarts on entering an area or loading the game save, a memfile
+                                   keeps it, it stands still while the game is paused (measured live, 2026-12-09) */
+#define PHASES 10
 #define PROBE_HEIGHT 0x1164     /* f32: multiplied by 0.6 for probe A's cast start height */
 #define PROBE_DEFAULT_RAY 5000.0f
 #define PROBE_DEFAULT_DY 0.585f /* Link's physics centre above his feet, fallback */
 #define PROBE_RAYS 64
 #define GOLDEN_ANGLE 3.8832221f /* 2*pi / phi (0x407886b6 in main) */
 #define VOID_DISTANCE 8.0f
+#define RAY_SHOWN_MAX 24.0f /* the phase's rays are drawn no longer than this */
 
 /* the cells kept: a box round Link. The cast down has no end to speak of (5000), so a deadly cell voids Link
  * from far overhead: the box reaches a long way under Link */
@@ -190,6 +197,7 @@ static int n_bounds_faces;
 static uint32_t frames, built_frame;
 static bool built_ground, built_deadly;
 static uint32_t void_flags_were;   /* voidmap_frame's: the void flags last frame */
+static int void_phase = -1;        /* the ray phase of the frame Link last voided far from the ground */
 
 /* Probe C's 64 Fibonacci-sphere ray directions, built once */
 static float probe_rays[PROBE_RAYS][3];
@@ -682,13 +690,57 @@ typedef struct {
   float aabb_min[3], aabb_max[3];
   bool has_point;   /* probe C holds a cell */
   float point[3], level;
+  int phase;        /* probe C's ray phase this frame (0..9) */
 } link_state_t;
+
+/* the s32 phase as one of the 10 ray sets */
+static int phase_of(int32_t v)
+{
+  return (int)((v % PHASES + PHASES) % PHASES);
+}
+
+/* the pointer walk from Link: his parts [link + 0x270], and in them the player [+0x358] and the void check (ground
+ * probe) object [+0x460]; 0 where one is missing */
+static uintptr_t parts_of(uintptr_t actor)
+{
+  return actor ? sys_ptr(actor + ACTOR_PARTS) : 0;
+}
+
+static uintptr_t player_of(uintptr_t parts)
+{
+  return parts ? sys_ptr(parts + PARTS_PLAYER) : 0;
+}
+
+static uintptr_t probe_of(uintptr_t parts)
+{
+  return parts ? sys_ptr(parts + PARTS_PROBE) : 0;
+}
+
+bool voidmap_phase_address(uintptr_t *addr)
+{
+  uintptr_t probe = probe_of(parts_of(link_actor()));
+  if (!probe || probe > UINTPTR_MAX - PROBE_C_PHASE)
+    return false;
+  *addr = probe + PROBE_C_PHASE;
+  return true;
+}
+
+/* Just what voidmap_frame needs every frame: Link's ground flags and the ray phase (false while either is missing) */
+static bool void_check_now(uint32_t *flags, int *phase)
+{
+  uintptr_t parts = parts_of(link_actor());
+  uintptr_t player = player_of(parts), probe = probe_of(parts);
+  uint32_t raw;
+  if (!player || !probe || !sys_read32(player + PLAYER_GROUND_FLAGS, flags) || !sys_read32(probe + PROBE_C_PHASE, &raw))
+    return false;
+  *phase = phase_of((int32_t)raw);
+  return true;
+}
 
 static bool link_state(link_state_t *s)
 {
-  uintptr_t actor = link_actor();
-  uintptr_t parts = actor ? sys_ptr(actor + ACTOR_PARTS) : 0;
-  uintptr_t player = parts ? sys_ptr(parts + PARTS_PLAYER) : 0, probe = parts ? sys_ptr(parts + PARTS_PROBE) : 0;
+  uintptr_t actor = link_actor(), parts = parts_of(actor);
+  uintptr_t player = player_of(parts), probe = probe_of(parts);
   if (!player || !probe || !sys_mapped(actor + ACTOR_POS, sizeof(s->pos), SYS_PERM_R) ||
       !sys_read32(player + PLAYER_GROUND_FLAGS, &s->flags) ||
       !sys_mapped(probe + PROBE_FLAGS, PROBE_HEIGHT + sizeof(float) - PROBE_FLAGS, SYS_PERM_R))
@@ -717,6 +769,7 @@ static bool link_state(link_state_t *s)
   s->has_point = *(const uint8_t *)(probe + PROBE_C_HIT) & 1;
   memcpy(s->point, (const void *)(probe + PROBE_C_POINT), sizeof(s->point));
   memcpy(&s->level, (const void *)(probe + PROBE_C_LEVEL), sizeof(s->level));
+  s->phase = phase_of(*(const int32_t *)(probe + PROBE_C_PHASE));
   return true;
 }
 
@@ -1262,6 +1315,39 @@ static void ring(const link_state_t *s)
   }
 }
 
+/* This frame's rays of probe C (main+0x38AEF0, its loop at 0x38B658): from the probe's query position, as far as the
+ * point it holds now (a ray only moves the point if it hits nearer than that), or RAY_SHOWN_MAX. Green to where one
+ * hits the ground map nearer, red where it doesn't, orange while the ground map round Link isn't read yet. (The game
+ * first moves the start to a cell between it and the ground under Link, if there's one: not done here.) Read after the
+ * game's update: on the frame probe C finds its first point, or loses it, the game cast the other set (all 64, or the
+ * phase's) than the one drawn here. That lasts the one frame. */
+static void phase_rays(const link_state_t *s)
+{
+  init_probe_rays();
+  const float *q = s->probe_pos;
+  float limit = s->ray_len < RAY_SHOWN_MAX ? s->ray_len : RAY_SHOWN_MAX, hit_limit = limit;
+  if (s->has_point) {
+    float dx = q[0] - s->point[0], dy = q[1] - s->point[1], dz = q[2] - s->point[2];
+    float to_point = fsqrtf(dx * dx + dy * dy + dz * dz);
+    if (to_point < limit) {
+      limit = to_point;
+      hit_limit = to_point - 1e-3f; /* strictly nearer than the point, as will_ring_shift has it */
+    }
+  }
+  int first = s->has_point ? s->phase : 0, stride = s->has_point ? PHASES : 1;
+  for (int i = first; i < PROBE_RAYS; i += stride) {
+    const float *d = probe_rays[i];
+    float t = limit, hit_t;
+    uint8_t colour = box_valid ? AW_VOID_SHIFT_FAIL : AW_VOID_RING;
+    if (hit_limit > 0.0f && voxel_raycast(q, d, hit_limit, &hit_t, 0) && hit_t <= hit_limit) {
+      t = hit_t;
+      colour = AW_VOID_SHIFT_OK;
+    }
+    float end[3] = { q[0] + d[0] * t, q[1] + d[1] * t, q[2] + d[2] * t };
+    line(q, end, colour);
+  }
+}
+
 /* The edges nearest Link, as many as there's room for: a first pass counts them by distance, the second takes
  * the ones within the distance that fits. */
 static void nearest_edges(const link_state_t *s, int room)
@@ -1385,10 +1471,12 @@ int voidmap_lines(float ends[][2][3], uint8_t colours[], int max)
     ring(&s);
   if (voidmap_bounds && s.has_bounds)
     outer_bounds(&s);
-  if (voidmap_ground || voidmap_deadly || voidmap_shift) {
+  if (voidmap_ground || voidmap_deadly || voidmap_shift || voidmap_rays) {
     int here[3] = { to_cell(s.pos[0]), to_cell(s.pos[1]), to_cell(s.pos[2]) };
     if (rebuild_due(here))
       rebuild(here);
+    if (voidmap_rays)
+      phase_rays(&s);
     if (voidmap_ground || voidmap_deadly)
       nearest_edges(&s, max - n_out);
     if (voidmap_shift)
@@ -1457,23 +1545,32 @@ int voidmap_faces(aw_face_t faces[], int max)
 
 void voidmap_frame(void)
 {
-  link_state_t s;
-  if (!voidmap_shown || !map_manager() || !link_state(&s)) {
-    void_flags_were = 0;
-    return;
-  }
-  uint32_t now = s.flags & (FLAG_DEADLY_CELL | FLAG_FAR_FROM_GROUND), set = now & ~void_flags_were;
+  uint32_t flags;
+  int phase;
+  if (!void_check_now(&flags, &phase))
+    return; /* (the flags kept: a frame without the probe doesn't make a void still on a new one) */
+  uint32_t now = flags & (FLAG_DEADLY_CELL | FLAG_FAR_FROM_GROUND), set = now & ~void_flags_were;
   void_flags_were = now;
   if (set & FLAG_FAR_FROM_GROUND)
-    log_printf("void out: far from ground, link %.2f %.2f %.2f, point %.2f %.2f %.2f, %.2f", (double)s.pos[0],
-               (double)s.pos[1], (double)s.pos[2], (double)s.point[0], (double)s.point[1], (double)s.point[2],
-               (double)s.level);
+    void_phase = phase; /* whether the void map is shown or not */
+  link_state_t s; /* the rest, only for the log: a void already on when show is ticked isn't logged */
+  if (!set || !voidmap_shown || !map_manager() || !link_state(&s))
+    return;
+  if (set & FLAG_FAR_FROM_GROUND)
+    log_printf("void out: far from ground, link %.2f %.2f %.2f, point %.2f %.2f %.2f, %.2f, ray phase %d",
+               (double)s.pos[0], (double)s.pos[1], (double)s.pos[2], (double)s.point[0], (double)s.point[1],
+               (double)s.point[2], (double)s.level, s.phase);
   if (set & FLAG_DEADLY_CELL && s.outside)
     log_printf("void out: outside the map's box, link %.2f %.2f %.2f", (double)s.pos[0], (double)s.pos[1],
                (double)s.pos[2]);
   else if (set & FLAG_DEADLY_CELL)
     log_printf("void out: deadly cell, link %.2f %.2f %.2f, cell at %.2f %.2f %.2f", (double)s.pos[0],
                (double)s.pos[1], (double)s.pos[2], (double)s.landed[0], (double)s.landed[1], (double)s.landed[2]);
+}
+
+int voidmap_void_phase(void)
+{
+  return void_phase;
 }
 
 void voidmap_text(char *buf, int len)

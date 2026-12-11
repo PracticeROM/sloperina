@@ -2562,6 +2562,16 @@ static void set_voids_shift(menu_item_t *it, bool on)
   voidmap_shift = on;
 }
 
+static bool get_voids_rays(menu_item_t *it)
+{
+  return voidmap_rays;
+}
+
+static void set_voids_rays(menu_item_t *it, bool on)
+{
+  voidmap_rays = on;
+}
+
 static bool get_voids_areas(menu_item_t *it)
 {
   return voidmap_areas;
@@ -2603,7 +2613,7 @@ static menu_t m_voids;
 
 static void build_voids(void)
 {
-  menu_init(&m_voids, "void out", 10);
+  menu_init(&m_voids, "void out", 11);
   menu_item_t *show = menu_add_check(&m_voids, "show", get_voids_shown, set_voids_shown, 0);
   if (show) {
     show->hint = "where the game's ground map voids link, round link";
@@ -2632,6 +2642,12 @@ static void build_voids(void)
     shift->hint = "green: the fence moves here   red: it stays where it is";
     shift->log_label = "void out, fence ground:";
     shift->indent = 2;
+  }
+  menu_item_t *rays = menu_add_check(&m_voids, "phase rays", get_voids_rays, set_voids_rays, 0);
+  if (rays) {
+    rays->hint = "this frame's rays   green: the fence moves to its hit   red: a miss";
+    rays->log_label = "void out, phase rays:";
+    rays->indent = 2;
   }
   menu_item_t *areas = menu_add_check(&m_voids, "void areas", get_voids_areas, set_voids_areas, 0);
   if (areas) {

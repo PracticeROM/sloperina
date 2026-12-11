@@ -39,7 +39,7 @@ _Static_assert(sizeof(uintptr_t) == 8 && sizeof(float) == 4, "requires a 64-bit 
 _Static_assert(W_X == 0 && W_AIRWALL == 16 && W_JS_HEIGHT == 17, "keep saved watch IDs stable");
 _Static_assert(W_SAFETY == 18 && W_SAFETY_FLAGS == 19 && W_TIME_OF_DAY == 20 && W_DOOR_CLOSE == 21 && W_DROWN == 22 && W_FADE_OUT == 23 &&
                    W_RESPAWN == 24 && W_DROWN_STATE == 25 && W_RESPAWN_X == 26 && W_RESPAWN_Y == 27 &&
-                   W_RESPAWN_Z == 28 && W_COUNT == 29,
+                   W_RESPAWN_Z == 28 && W_VOID_PHASE == 29 && W_VOIDED_PHASE == 30 && W_COUNT == 31,
                "keep saved watch IDs stable");
 
 uintptr_t z64hd_main;
@@ -56,7 +56,9 @@ bool hide_world_over_item_wheel;
 bool flaglog_enabled, flaglog_status_enabled, flaglog_story_enabled, savepos_shown, savepos_load = true;
 bool save_backup_enabled, save_backup_location, save_backup_hard_numbered = true, swkbd_enabled = true;
 int save_backup_kinds = SAVE_BACKUP_BOTH;
-bool voidmap_shown, voidmap_ground, voidmap_deadly = true, voidmap_ring = true, voidmap_shift = true, voidmap_areas = true, voidmap_bounds = true, voidmap_xray;
+bool voidmap_shown, voidmap_ground, voidmap_deadly = true, voidmap_ring = true, voidmap_shift = true, voidmap_areas = true, voidmap_bounds = true, voidmap_rays, voidmap_xray;
+int voidmap_void_phase(void) { return -1; }
+bool voidmap_phase_address(uintptr_t *addr) { return false; }
 bool hsstore_shown;
 bool remote_enabled;
 bool placer_take_link, tools_show_watches, tools_show_input; /* settings.c: the explorer's and the tools' settings */

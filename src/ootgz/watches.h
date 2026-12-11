@@ -16,6 +16,9 @@ typedef enum {
   W_DROWN_STATE, /* "drown state": ... idle, drowning, fading out, hidden, respawned... */
   W_RESPAWN_X, W_RESPAWN_Y, W_RESPAWN_Z, /* "respawn x/y/z": ... where it's put back (its respawn point ring's
                                           * centre; drownview_respawn_point) */
+  W_VOID_PHASE, /* "void phase": the void check's 10-frame ray counter (0-9; voidmap_phase_address) */
+  W_VOIDED_PHASE, /* "voided phase": the void phase the frame Link last voided far from the ground
+                   * (voidmap_void_phase; - before any) */
   W_COUNT /* append only: built-in IDs are saved in settings.ini */
 } watch_t;
 

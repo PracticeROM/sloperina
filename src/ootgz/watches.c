@@ -17,6 +17,7 @@
 #include "sys.h"
 #include "timeofday.h"
 #include "drownview.h"
+#include "voidmap.h"
 #include "z64hd.h"
 
 float atan2f(float y, float x); /* from sdk */
@@ -29,7 +30,8 @@ const char *const watch_labels[W_COUNT] = {
   "x", "y", "z", "facing", "move angle", "speed", "y speed", "camera angle", "camera pitch",
   "camera dist", "input", "stick", "lag", "timer", "frame", "map", "air wall", "jump height",
   "safety", "safety flags", "time of day", "door closes", "drown timer",
-  "fade timer", "respawn in", "drown state", "respawn x", "respawn y", "respawn z", /* (the label column is 12 wide) */
+  "fade timer", "respawn in", "drown state", "respawn x", "respawn y", "respawn z",
+  "void phase", "voided phase", /* (the label column is 12 wide) */
 };
 const char *const watches_corner_names[GFX_NPLACES] = { "top-left", "top-right", "bottom-left", "bottom-right",
                                                        "top-centre", "bottom-centre", "custom" };
@@ -461,6 +463,12 @@ bool js_height_address(uintptr_t *addr)
   return true;
 }
 
+static uintptr_t void_phase_addr(void)
+{
+  uintptr_t addr;
+  return voidmap_phase_address(&addr) && !(addr & 3) && sys_mapped(addr, 4, SYS_PERM_R) ? addr : 0;
+}
+
 static bool js_height(float *out)
 {
   uintptr_t addr;
@@ -489,7 +497,7 @@ static const dkind_t kind_of[W_COUNT] = {
   [W_JS_HEIGHT] = DK_F32, [W_SAFETY] = DK_TEXT, [W_SAFETY_FLAGS] = DK_FLAGS, [W_TIME_OF_DAY] = DK_CLOCK,
   [W_DOOR_CLOSE] = DK_TEXT, [W_DROWN] = DK_TEXT, [W_FADE_OUT] = DK_TEXT,
   [W_RESPAWN] = DK_TEXT, [W_DROWN_STATE] = DK_TEXT, [W_RESPAWN_X] = DK_FLOAT, [W_RESPAWN_Y] = DK_FLOAT,
-  [W_RESPAWN_Z] = DK_FLOAT,
+  [W_RESPAWN_Z] = DK_FLOAT, [W_VOID_PHASE] = DK_COUNT, [W_VOIDED_PHASE] = DK_COUNT,
 };
 
 /* Each kind's types, in the order of its names below. A float: decimal (f32), whole number (s32) or the
@@ -730,6 +738,23 @@ void watch_text(watch_t watch, char *buf, int len)
         snprintf(buf, len, "N/A");
       break;
     }
+    case W_VOID_PHASE: {
+      uintptr_t a = void_phase_addr();
+      uint32_t v;
+      if (a && sys_read32(a, &v))
+        count_text((int32_t)v, type, buf, len);
+      else
+        snprintf(buf, len, "N/A");
+      break;
+    }
+    case W_VOIDED_PHASE: {
+      int v = voidmap_void_phase();
+      if (v >= 0)
+        count_text(v, type, buf, len);
+      else
+        snprintf(buf, len, "-");
+      break;
+    }
     case W_SAFETY: case W_SAFETY_FLAGS: {
       uint16_t flags;
       uint32_t name_hash;
@@ -874,7 +899,7 @@ bool watch_entry_has_address(const watch_entry_t *entry)
     case W_MEMORY: case W_X: case W_Y: case W_Z: case W_FACING: case W_MOVE_ANGLE: case W_SPEED:
     case W_Y_SPEED: case W_CAMERA_ANGLE: case W_CAMERA_PITCH: case W_CAMERA_DIST: case W_FRAME:
     case W_MAP: case W_JS_HEIGHT: case W_SAFETY: case W_SAFETY_FLAGS: case W_TIME_OF_DAY:
-    case W_DOOR_CLOSE: case W_DROWN: case W_FADE_OUT: case W_RESPAWN: case W_DROWN_STATE:
+    case W_DOOR_CLOSE: case W_DROWN: case W_FADE_OUT: case W_RESPAWN: case W_DROWN_STATE: case W_VOID_PHASE:
       return true;
     default:
       return false;
@@ -886,7 +911,7 @@ bool watch_entry_can_lock(const watch_entry_t *entry)
   switch (entry->id) {
     case W_MEMORY: case W_X: case W_Y: case W_Z: case W_FACING: case W_Y_SPEED: case W_FRAME:
     case W_JS_HEIGHT: case W_SAFETY: case W_SAFETY_FLAGS: case W_TIME_OF_DAY: case W_DOOR_CLOSE:
-    case W_DROWN: case W_FADE_OUT: case W_RESPAWN: case W_DROWN_STATE:
+    case W_DROWN: case W_FADE_OUT: case W_RESPAWN: case W_DROWN_STATE: case W_VOID_PHASE:
       return true;
     default:
       return false;
@@ -948,6 +973,10 @@ bool watch_entry_address(const watch_entry_t *entry, uintptr_t *addr, int *mw_ty
       break;
     case W_JS_HEIGHT:
       found = js_height_addr();
+      break;
+    case W_VOID_PHASE:
+      found = void_phase_addr();
+      type = MW_S32;
       break;
     case W_SAFETY: case W_SAFETY_FLAGS: { /* the setting's name hash (u32), the flags (u16) */
       uintptr_t flags_addr, hash_addr;
@@ -1137,11 +1166,18 @@ static void apply_watch_locks(void)
     }
     if (!e->locked_size || e->locked_size > sizeof(e->locked_value))
       continue;
+    uint64_t value = e->locked_value;
+    if (e->id == W_VOID_PHASE) { /* 0..9 only: the game casts rays from the phase + 1, out of its table if negative */
+      int32_t v;
+      memcpy(&v, &value, sizeof(v));
+      v = v < 0 ? 0 : v > 9 ? 9 : v;
+      memcpy(&value, &v, sizeof(v));
+    }
     uintptr_t addr;
     int mw_type;
     if (watch_entry_address(e, &addr, &mw_type) &&
         sys_mapped(addr, (size_t)e->locked_size, SYS_PERM_R | SYS_PERM_W))
-      memcpy((void *)addr, &e->locked_value, (size_t)e->locked_size);
+      memcpy((void *)addr, &value, (size_t)e->locked_size);
   }
 }
 
