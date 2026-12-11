@@ -9,6 +9,8 @@
 #include "app/remote_args.hpp"
 #include "app/ui/builder.hpp"
 #include "core/string.hpp"
+#include "features/debug/freecam.hpp"
+#include "features/debug/placer.hpp"
 #include "features/link/levitate.hpp"
 #include "features/link/lock.hpp"
 #include "game/gamedata.hpp"
@@ -32,18 +34,20 @@ void nudge_link_axis(int axis, f64 delta) noexcept {
     return;
   f64 c[3] = {p->x, p->y, p->z};
   c[axis] += delta;
-  (void)g_position.goto_pos_quiet(c[0], c[1], c[2]);
+  if (!g_position.goto_pos_quiet(c[0], c[1], c[2]))  // one still settling: this press is dropped
+    return;
+  platform::log_printf("link: %c %+.2f to %.2f", "xyz"[axis], delta, c[axis]);
 }
 
 }  // namespace
 
 constinit PositionFeature g_position{};
 
+// True when the current map can't be read, nothing says where the position was saved, or it's the same map.
 bool PositionFeature::in_saved_map() const noexcept {
-  if (active_.map.empty())
-    return true;
-  const auto m = game::current_map();
-  return m.empty() || m.view() == active_.map.view();
+  const auto gd = game::active_gamedata();
+  const auto m = gd.has_value() ? gd->get_str(game::field::kCurrentMap) : std::nullopt;
+  return !m.has_value() || active_.map.empty() || m->view() == active_.map.view();
 }
 
 void PositionFeature::save_now() noexcept {
@@ -82,11 +86,15 @@ void PositionFeature::set_saved(f64 x, f64 y, f64 z, f64 facing_degrees) noexcep
 }
 
 bool PositionFeature::goto_pos(f64 x, f64 y, f64 z) noexcept {
-  if (pending_ || settle_ > 0)
+  if (pending_ || settle_ > 0) {
+    render::post_notice("a position load is still under way");
     return false;
+  }
   quiet_ = false;
-  if (levitate_feature().record_status() != LinkRecordStatus::Ready)
+  if (levitate_feature().record_status() != LinkRecordStatus::Ready) {
+    render::post_notice("go to: Link not found");
     return false;
+  }
   active_.x = x;
   active_.y = y;
   active_.z = z;
@@ -106,12 +114,14 @@ bool PositionFeature::goto_pos_quiet(f64 x, f64 y, f64 z) noexcept {
 }
 
 bool PositionFeature::load_now() noexcept {
-  if (!saved_)
+  if (!saved_) {
+    render::post_notice("No position saved yet");
     return false;
+  }
   active_ = slot_;
   if (!in_saved_map()) {
     platform::log_raw("position load: saved position is in another map");
-    render::post_notice("load position: saved position is in another map");
+    render::post_notice("the saved position is in another map");
     return false;
   }
   if (levitate_feature().record_status() != LinkRecordStatus::Ready) {
@@ -121,6 +131,7 @@ bool PositionFeature::load_now() noexcept {
   }
   quiet_ = false;
   pending_ = true;
+  render::post_notice("loading position");  // now, while the wheel's up; "position loaded" once he's there
   return true;
 }
 
@@ -184,7 +195,8 @@ void PositionFeature::settle_step() noexcept {
 }
 
 void PositionFeature::on_frame(bool menu_open) noexcept {
-  if (!menu_open) {
+  // The actor placer and the free camera have the controller as the menu does.
+  if (!menu_open && placer_feature().mode == PlacerMode::Off && !freecam_feature().enabled) {
     if (app::binds().triggered(app::Command::SavePos))
       save_now();
     else if (app::binds().triggered(app::Command::LoadPos))
@@ -221,8 +233,7 @@ void PositionFeature::on_menu(app::MenuBuilder& root) noexcept {
                out.cat("-");
              }
            },
-           true,
-           [axis]() noexcept { nudge_link_axis(axis, kStepVals[static_cast<usize>(step_idx)]); },
+           true, {},
            [axis](int delta) noexcept {
              nudge_link_axis(axis,
                              static_cast<double>(delta) * kStepVals[static_cast<usize>(step_idx)]);
