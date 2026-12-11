@@ -466,9 +466,9 @@ bool emit_ui_quads(const CpuUiFrame& frame, const Overlay3DList& ov, i32 tex_w,
                       frame.splash.visible || frame.guide.visible;
   gpu::emit_overlay3d_gpu(ov, tex_w, tex_h, panels, frame.pause_icon.visible);
   gpu::emit_pause_icon_gpu(frame.pause_icon, tex_w, tex_h);
-  const f32 br_offset = gpu::emit_hud_widgets_gpu(frame, tex_w, tex_h, fp_px, band_op);
-  gpu::emit_menu_panel_gpu(frame.menu, tex_w, tex_h);
-  gpu::emit_hud_overlays_gpu(frame, br_offset, tex_w, tex_h, fp_px, band_op);
+  const f32 watches_top = gpu::emit_hud_widgets_gpu(frame, tex_w, tex_h, fp_px, band_op);
+  gpu::emit_hud_overlays_gpu(frame, watches_top, tex_w, tex_h, fp_px, band_op);
+  gpu::emit_menu_panel_gpu(frame.menu, tex_w, tex_h);  // last: over everything else
   return g_n_quads != 0 || g_frame_depth_clear;
 }
 

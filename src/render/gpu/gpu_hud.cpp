@@ -95,29 +95,45 @@ void draw_watches_at_gpu(const WatchFrame& watches, f32 x, f32 y, f32 band_w, f3
   const f32 cap_h = watches.show_header ? (12.0f * fp_px) : 0.0f;
   const f32 row_h = 11.0f * fp_px;
   const f32 pad_x = 10.0f * fp_px;
-  const f32 pad_y = 6.0f * fp_px;
   const f32 fl = 12.0f * fp_px;
   const f32 fr = 16.0f * fp_px;
 
   draw_band(x, y, band_w, band_h, fl, fr, 0.0f, 0.0f, opacity);
   const f32 cx = x + fl + pad_x;
   const f32 rx = x + band_w - fr - pad_x;
-  f32 cy = y + pad_y;
+  // each row's text as gz's game style sets it (nativeui.c's row_metrics): its capitals centred in the
+  // row, the caption's 0.38 of its room down; each row's top on a whole pixel
+  const auto baseline = [](FontFace face, i32 em, f32 h, f32 drop) noexcept {
+    const auto* g = game_font_glyph(face, 'H', em);
+    const f32 cap = g && g->h > 0 ? static_cast<f32>(-g->yoff) : static_cast<f32>(em) * 0.66f;
+    return static_cast<f32>(static_cast<i32>((h - cap) * drop + cap + 0.5f));
+  };
+  const f32 top0 = y + static_cast<f32>(static_cast<i32>(fp_px + 0.5f));  // the band's room above gz's grid
+  f32 top = 5.0f * fp_px;                                                   // the grid's own
+  const auto row_y = [&]() noexcept { return top0 + static_cast<f32>(static_cast<i32>(top + 0.5f)); };
   if (watches.show_header) {
-    push_text(cx, cy + (cap_h - static_cast<f32>(cap_px)) * 0.38f, ui_tr("watches"), FontFace::Bold,
-              cap_px, rgb_to_gpu(kTitleRgb, 0.92f));
-    draw_faded_strip(cx, rx, cy + cap_h - 2.5f * fp_px, 1.0f * fp_px, 0.02f, 0.35f, kTitleRgb,
-                     0.55f);
-    cy += cap_h;
+    const i32 em = game_font_em_for_height(FontFace::Bold, cap_px);
+    push_run(cx, row_y() + baseline(FontFace::Bold, em, cap_h, 0.38f), ui_tr("watches"), FontFace::Bold, em,
+             rgb_to_gpu(kTitleRgb, 1.0f));
+    const f32 line = fp_px * 0.5f < 1.0f ? 1.0f : static_cast<f32>(static_cast<i32>(fp_px * 0.5f + 0.5f));
+    const f32 ly = row_y() + cap_h - 2.5f * fp_px, w = rx - cx;
+    const f32 stops[4] = {0.0f, 0.0f, 0.65f, 1.0f};
+    for (int k = 1; k < 3; ++k) {  // its line under it, fading out at its end
+      const f32 a1 = k == 2 ? 0.0f : 0.55f;
+      push_rect_alphas(cx + stops[k] * w, ly, (stops[k + 1] - stops[k]) * w, line, kTitleRgb, {0.55f, a1, 0.55f, a1});
+    }
+    top += cap_h;
   }
+  const i32 em = game_font_em_for_height(FontFace::Regular, row_px);
   for (usize i = 0; i < watches.count && i < watches.rows.size(); ++i) {
     const auto& r = watches.rows[i];
-    const f32 ty = cy + (row_h - static_cast<f32>(row_px)) * 0.5f;
-    (void)draw_or_measure_watch_label(cx, ty, r.label.data(), row_px, true);
+    const f32 base = row_y() + baseline(FontFace::Regular, em, row_h, 0.5f);
+    const f32 ty = base - static_cast<f32>(game_font_ascent(FontFace::Regular, em));
+    (void)draw_or_measure_watch_label(cx, ty, r.label.data(), em, true);
     const u32 vcol = r.rgb ? r.rgb : kNormalRgb;
-    const f32 vw = measure_text(r.value.data(), FontFace::Regular, row_px);
-    push_text(rx - vw, ty, r.value.data(), FontFace::Regular, row_px, rgb_to_gpu(vcol, 1.0f));
-    cy += row_h;
+    const f32 vw = measure_text(r.value.data(), FontFace::Regular, em);
+    push_run(rx - vw, base, r.value.data(), FontFace::Regular, em, rgb_to_gpu(vcol, 1.0f));
+    top += row_h;
   }
 }
 
@@ -177,52 +193,115 @@ void emit_guide_gpu(const GuideFrame& in, i32 tex_w, i32 tex_h, f32 fp_px, f32 o
   }
 }
 
-void emit_splash_and_logs_gpu(const SplashState& splash, const LogFrame& logs,
-                              f32 bottom_right_offset, i32 tex_w, i32 tex_h, f32 fp_px) noexcept {
-  const i32 px_h = static_cast<i32>(9.0f * fp_px + 0.5f);
-  const f32 row_h = 11.5f * fp_px;
-  const f32 margin = 8.0f * fp_px;
-  f32 cur_bottom = static_cast<f32>(tex_h) - margin - bottom_right_offset;
+// gz's rows of text with no band (the notices, the splash), as 0.0.18 draws them in the game's type: a
+// panel of `cols` cells (at least 16 wide) in the bottom-right corner, above what's there (`above`: the
+// watches' top edge, else < 0), each row 10 font pixels from a row down; a notice right-aligned at its
+// last cell, the splash's lines from their first, each row at its own opacity.
+struct GzRow {
+  std::string_view text;
+  u32 rgb;
+  f32 alpha;
+  bool right;
+};
 
-  // Bottom-right on-screen log notices (no background, right-aligned, fading row by row).
-  for (usize i = 0; i < logs.count && i < logs.entries.size(); ++i) {
-    const auto& e = logs.entries[i];
-    const std::string_view t(e.text.data());
-    if (t.empty())
+void emit_gz_rows_gpu(const GzRow* rows, int n, int cols, f32 above, i32 tex_w, i32 tex_h, f32 fp_px) noexcept {
+  if (n <= 0 || cols <= 0)
+    return;
+  constexpr int kMinCols = 16, kLogCols = 48, kCellW = 8, kCellH = 10, kTextTop = 4, kYoff = 1;
+  const i32 sc = static_cast<i32>(fp_px * static_cast<f32>(kScaleOne) + 0.5f);
+  const i32 margin = 8 * sc / kScaleOne;
+  int panel_cols = cols > kMinCols ? cols : kMinCols;
+  panel_cols = panel_cols < kLogCols ? panel_cols : kLogCols;
+  const i32 w = ((panel_cols + 2) * kCellW * sc + kScaleOne - 1) / kScaleOne;
+  const i32 h = ((n * kCellH + kCellW) * sc + kScaleOne - 1) / kScaleOne;
+  const i32 x = tex_w - w - margin;
+  i32 y = tex_h - h - margin;
+  if (above >= 0.0f && static_cast<f32>(y + h) > above)
+    y = static_cast<i32>(above) - h;
+  if (y < margin)
+    y = margin;
+  const auto cell_x = [&](int col) noexcept { return static_cast<f32>((kCellW + col * kCellW) * sc / kScaleOne); };
+  for (int row = 0; row < n; ++row) {
+    const GzRow& r = rows[row];
+    const i32 top = (kTextTop + kYoff + row * kCellH) * sc / kScaleOne;
+    const i32 bottom = (kTextTop + kYoff + (row + 1) * kCellH) * sc / kScaleOne;
+    if (top >= tex_h - y - margin)
+      break;
+    if (r.alpha <= 0.0f || r.text.empty())
       continue;
-    f32 fade = 1.0f;
-    const u16 solid = e.max_frames / 2u;
-    if (e.max_frames > solid && e.age_frames > solid)
-      fade = std::clamp(static_cast<f32>(e.max_frames - e.age_frames) /
-                        static_cast<f32>(e.max_frames - solid),
-                    0.0f, 1.0f);
-    cur_bottom -= row_h;
-    const f32 tw = measure_text(t, FontFace::Regular, px_h);
-    push_text(static_cast<f32>(tex_w) - margin - tw, cur_bottom, t, FontFace::Regular, px_h,
-              rgb_to_gpu(e.rgb ? e.rgb : kLogRgb, fade));
-  }
-
-  // Startup splash: bottom-right, no background, button-glyph prompt.
-  if (splash.visible && splash.alpha > 0.01f) {
-    const struct { std::string_view s; u32 col; } lines[5] = {
-        {splash.title.data(), kDimRgb},
-        {splash.date.data(), kDimRgb},
-        {splash.url.data(), kLogRgb},
-        {"", kLogRgb},
-        {splash.prompt.data(), kNormalRgb},
-    };
-    for (int i = 4; i >= 0; --i) {
-      cur_bottom -= row_h;
-      if (lines[i].s.empty())
-        continue;
-      const GpuColor tc = rgb_to_gpu(lines[i].col, splash.alpha);
-      const GpuColor bc = rgb_to_gpu(kSelectedRgb, splash.alpha);
-      const f32 tw = draw_or_measure_rich_text(0.0f, cur_bottom, lines[i].s, FontFace::Regular,
-                                               px_h, tc, bc, false);
-      (void)draw_or_measure_rich_text(static_cast<f32>(tex_w) - margin - tw, cur_bottom, lines[i].s,
-                                      FontFace::Regular, px_h, tc, bc, true);
+    const i32 strip_h = bottom - top;
+    const i32 fill = static_cast<i32>(static_cast<f32>(strip_h) * 0.9f + 0.5f);
+    const i32 em = game_font_em_for_height(FontFace::Regular, fill);
+    const f32 baseline = static_cast<f32>(y + top + (strip_h - fill + 1) / 2 + game_font_ascent(FontFace::Regular, em));
+    const GpuColor c = rgb_to_gpu(r.rgb, r.alpha);
+    // its runs (two spaces part them) from their cells, the words of a run a space apart; a notice's
+    // words together, ending at the last cell
+    const f32 space = measure_text(" ", FontFace::Regular, em);
+    usize at = 0;
+    while (at < r.text.size() && r.text[at] == ' ')
+      ++at;
+    f32 pen = static_cast<f32>(x) + cell_x(static_cast<int>(at));
+    if (r.right)
+      pen = static_cast<f32>(x) + cell_x(cols) - measure_text(sv_slice(r.text, at), FontFace::Regular, em);
+    while (at < r.text.size()) {
+      usize we = at;
+      while (we < r.text.size() && r.text[we] != ' ')
+        ++we;
+      pen += push_run(pen, baseline, sv_slice(r.text, at, we - at), FontFace::Regular, em, c);
+      usize next = we;
+      while (next < r.text.size() && r.text[next] == ' ')
+        ++next;
+      if (next >= r.text.size())
+        break;
+      pen = next - we >= 2 && !r.right ? static_cast<f32>(x) + cell_x(static_cast<int>(next)) : pen + space;
+      at = next;
     }
   }
+}
+
+void emit_splash_and_logs_gpu(const SplashState& splash, const LogFrame& logs, f32 above, i32 tex_w, i32 tex_h,
+                              f32 fp_px) noexcept {
+  // the splash in the notices' place, then the notices: the newest at the bottom, the panel as wide as
+  // the longest kept while any is shown
+  static constinit usize kept_cols = 0, kept_rows = 0;
+  if (splash.visible) {
+    const std::string_view lines[5] = {splash.title.data(), splash.date.data(), splash.url.data(), {},
+                                       splash.prompt.data()};
+    const u32 rgbs[5] = {kDimRgb, kDimRgb, kLogRgb, kLogRgb, kNormalRgb};
+    const f32 alpha = static_cast<f32>(static_cast<u8>(splash.alpha * 255.0f)) / 255.0f;
+    GzRow rows[5]{};
+    int cols = 0;
+    for (int i = 0; i < 5; ++i) {
+      rows[i] = GzRow{lines[i], rgbs[i], alpha, false};
+      cols = static_cast<int>(lines[i].size()) > cols ? static_cast<int>(lines[i].size()) : cols;
+    }
+    emit_gz_rows_gpu(rows, 5, cols, above, tex_w, tex_h, fp_px);
+    return;
+  }
+  usize cols = 0, n = 0;
+  for (usize i = 0; i < logs.count && i < logs.entries.size(); ++i) {
+    const usize len = std::string_view(logs.entries[i].text.data()).size();
+    if (len == 0)
+      continue;
+    cols = len > cols ? len : cols;
+    n = i + 1;
+  }
+  if (n == 0) {
+    kept_cols = kept_rows = 0;
+    return;
+  }
+  kept_cols = cols > kept_cols ? cols : kept_cols;
+  kept_rows = n > kept_rows ? n : kept_rows;
+  GzRow rows[8]{};
+  const usize shown = kept_rows < 8 ? kept_rows : 8;
+  for (usize i = 0; i < n && i < shown; ++i) {
+    const auto& e = logs.entries[i];
+    // solid, then fading out over its second half (gz's log_line_alpha)
+    const u16 solid = e.max_frames / 2u;
+    const u32 a = e.age_frames <= solid ? 255u : 255u - (e.age_frames - solid) * 255u / (e.max_frames - solid);
+    rows[shown - 1 - i] = GzRow{e.text.data(), e.rgb ? e.rgb : kLogRgb, static_cast<f32>(a) / 255.0f, true};
+  }
+  emit_gz_rows_gpu(rows, static_cast<int>(shown), static_cast<int>(kept_cols), above, tex_w, tex_h, fp_px);
 }
 
 // Copies panel row `r` into `raw` (blank cells -> ' '); returns its length without trailing spaces.
@@ -342,20 +421,16 @@ f32 emit_hud_widgets_gpu(const CpuUiFrame& frame, i32 tex_w, i32 tex_h, f32 fp_p
   if (has_w) draw_watches_at_gpu(frame.watches, wx, wy, w_w, w_h, fp_px, band_op);
   if (has_i) draw_input_display_at_gpu(frame.input_display, ix, iy, i_w, i_h, fp_px, in_band_sc, band_op);
 
-  f32 br_offset = 0.0f;
-  if (has_w && frame.watches.corner == PanelCorner::BottomRight) {
-    const f32 top_y = (attached && iy < wy) ? iy : wy;
-    br_offset = (static_cast<f32>(tex_h) - margin - top_y) + 8.0f * fp_px;
-  } else if (has_i && !attached && frame.input_display.corner == PanelCorner::BottomRight) {
-    br_offset = i_h + 8.0f * fp_px;
-  }
-  return br_offset;
+  // the notices go above the watches (and what's joined to them) in the bottom-right corner
+  if (has_w && frame.watches.corner == PanelCorner::BottomRight)
+    return (attached && iy < wy) ? iy : wy;
+  return -1.0f;
 }
 
-void emit_hud_overlays_gpu(const CpuUiFrame& frame, f32 br_offset, i32 tex_w, i32 tex_h, f32 fp_px,
+void emit_hud_overlays_gpu(const CpuUiFrame& frame, f32 watches_top, i32 tex_w, i32 tex_h, f32 fp_px,
                            f32 band_op) noexcept {
   emit_watch_panel_gpu(frame.notice);
-  emit_splash_and_logs_gpu(frame.splash, frame.log_notices, br_offset, tex_w, tex_h, fp_px);
+  emit_splash_and_logs_gpu(frame.splash, frame.log_notices, watches_top, tex_w, tex_h, fp_px);
   emit_guide_gpu(frame.guide, tex_w, tex_h, fp_px, band_op);
 }
 
