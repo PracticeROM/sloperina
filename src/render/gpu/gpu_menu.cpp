@@ -558,7 +558,8 @@ void draw_row_gfx_icon(const RowCtx& c, const RowMeta& rm, f32 ry, f32 icon_x,
   const f32 gy = ry + (m.item_row_h - sz) * 0.5f;
   const f32 st = sz * 0.12f > 1.0f ? sz * 0.12f : 1.0f;
   const GpuColor ic = rgb_to_gpu(text_rgb, content_alpha * 0.92f);
-  const GpuColor accent = rgb_to_gpu(kSelectedRgb, content_alpha);
+  // gz's accents: green for adding and up, red for removing.
+  const GpuColor accent = rgb_to_gpu(0x5CD65Cu, content_alpha);
   auto draw_folder_base = [&]() {
     // Folder tab (top-left) + outline body.
     push_rect(gx, gy + sz * 0.12f, sz * 0.42f, sz * 0.18f, ic);
@@ -585,7 +586,7 @@ void draw_row_gfx_icon(const RowCtx& c, const RowMeta& rm, f32 ry, f32 icon_x,
       break;
     case gfx_icon::kFolderRemove: {
       draw_folder_base();
-      const GpuColor red = rgb_to_gpu(0xE86050u, content_alpha);
+      const GpuColor red = rgb_to_gpu(0xF04A4Au, content_alpha);
       push_rect(gx + sz * 0.32f, gy + sz * 0.52f, sz * 0.36f, st, red);
       break;
     }
@@ -604,17 +605,45 @@ void draw_row_gfx_icon(const RowCtx& c, const RowMeta& rm, f32 ry, f32 icon_x,
       push_rect(gx + sz * 0.50f - st * 0.5f, gy + sz * 0.52f, st, sz * 0.32f, accent);
       break;
     case gfx_icon::kRemove: {
-      const GpuColor red = rgb_to_gpu(0xE86050u, content_alpha);
+      const GpuColor red = rgb_to_gpu(0xF04A4Au, content_alpha);
       push_rect(gx + sz * 0.18f, gy + sz * 0.46f, sz * 0.64f, st * 1.2f, red);
       break;
     }
     case gfx_icon::kLock:
-    case gfx_icon::kUnlock:
       push_rect(gx + sz * 0.18f, gy + sz * 0.44f, sz * 0.64f, sz * 0.46f, ic);
       push_rect(gx + sz * 0.28f, gy + sz * 0.14f, sz * 0.44f, st, ic);
       push_rect(gx + sz * 0.28f, gy + sz * 0.14f, st, sz * 0.30f, ic);
-      if (rm.gfx_icon == gfx_icon::kLock)
-        push_rect(gx + sz * 0.72f - st, gy + sz * 0.14f, st, sz * 0.30f, ic);
+      push_rect(gx + sz * 0.72f - st, gy + sz * 0.14f, st, sz * 0.30f, ic);
+      break;
+    case gfx_icon::kUnlock:  // the shackle swung open
+      push_rect(gx + sz * 0.18f, gy + sz * 0.44f, sz * 0.64f, sz * 0.46f, ic);
+      push_rect(gx + sz * 0.50f, gy + sz * 0.06f, sz * 0.44f, st, ic);
+      push_rect(gx + sz * 0.50f, gy + sz * 0.06f, st, sz * 0.38f, ic);
+      push_rect(gx + sz * 0.94f - st, gy + sz * 0.06f, st, sz * 0.16f, ic);
+      break;
+    case gfx_icon::kAdd:
+      push_rect_outline(gx + sz * 0.08f, gy + sz * 0.08f, sz * 0.84f, sz * 0.84f, st, ic);
+      push_rect(gx + sz * 0.26f, gy + sz * 0.50f - st * 0.5f, sz * 0.48f, st, accent);
+      push_rect(gx + sz * 0.50f - st * 0.5f, gy + sz * 0.26f, st, sz * 0.48f, accent);
+      break;
+    case gfx_icon::kUp:
+      push_tri_2d(gx + sz * 0.5f, gy + sz * 0.22f, gx + sz * 0.86f, gy + sz * 0.72f,
+                  gx + sz * 0.14f, gy + sz * 0.72f, accent);
+      break;
+    case gfx_icon::kDown:
+      push_tri_2d(gx + sz * 0.14f, gy + sz * 0.28f, gx + sz * 0.86f, gy + sz * 0.28f,
+                  gx + sz * 0.5f, gy + sz * 0.78f, ic);
+      break;
+    case gfx_icon::kLeft:
+      draw_chevron(gx + sz * 0.25f, gy + sz * 0.15f, sz * 0.7f, false, ic);
+      break;
+    case gfx_icon::kRight:
+      draw_chevron(gx + sz * 0.35f, gy + sz * 0.15f, sz * 0.7f, true, ic);
+      break;
+    case gfx_icon::kWrench:  // a handle and an open jaw
+      push_line(gx + sz * 0.22f, gy + sz * 0.80f, gx + sz * 0.62f, gy + sz * 0.40f, st * 1.6f, ic);
+      draw_disc(gx + sz * 0.68f, gy + sz * 0.32f, sz * 0.22f, ic);
+      draw_disc(gx + sz * 0.78f, gy + sz * 0.22f, sz * 0.10f, rgb_to_gpu(kBandDarkRgb, content_alpha));
       break;
     default:
       break;

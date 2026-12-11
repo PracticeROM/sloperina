@@ -11,16 +11,22 @@ using namespace gz::render::theme;  // the UI palette (this file only)
 
 namespace {
 
+// A w x h panel in its corner (or centred at the top or bottom) of the visible area; a custom one
+// where it was put, kept whole on screen inside the margin.
 void place_corner_rect(PanelCorner corner, i32 custom_x, i32 custom_y, f32 w, f32 h, i32 tex_w,
                        i32 tex_h, f32 margin, f32& out_x, f32& out_y) noexcept {
+  const f32 aw = static_cast<f32>(tex_w);
+  const f32 ah = static_cast<f32>(tex_h);
   const bool right = corner == PanelCorner::TopRight || corner == PanelCorner::BottomRight;
-  const bool bottom = corner == PanelCorner::BottomLeft || corner == PanelCorner::BottomRight;
-  out_x = corner == PanelCorner::Custom ? static_cast<f32>(custom_x)
-                                        : (right ? static_cast<f32>(tex_w) - w - margin : margin);
-  out_y = corner == PanelCorner::Custom ? static_cast<f32>(custom_y)
-                                        : (bottom ? static_cast<f32>(tex_h) - h - margin : margin);
-  if (out_x < 0.0f) out_x = 0.0f;
-  if (out_y < 0.0f) out_y = 0.0f;
+  const bool bottom = corner == PanelCorner::BottomLeft || corner == PanelCorner::BottomRight ||
+                      corner == PanelCorner::BottomCentre;
+  const bool centre = corner == PanelCorner::TopCentre || corner == PanelCorner::BottomCentre;
+  out_x = centre ? (aw - w) * 0.5f : (right ? aw - w - margin : margin);
+  out_y = bottom ? ah - h - margin : margin;
+  if (corner == PanelCorner::Custom) {
+    out_x = std::max(std::min(static_cast<f32>(custom_x), aw - w - margin), margin);
+    out_y = std::max(std::min(static_cast<f32>(custom_y), ah - h - margin), margin);
+  }
 }
 
 void measure_watches_gpu(const WatchFrame& watches, f32 fp_px, f32& out_w, f32& out_h) noexcept {
@@ -139,7 +145,7 @@ void emit_splash_and_logs_gpu(const SplashState& splash, const LogFrame& logs,
                               f32 bottom_right_offset, i32 tex_w, i32 tex_h, f32 fp_px) noexcept {
   const i32 px_h = static_cast<i32>(9.0f * fp_px + 0.5f);
   const f32 row_h = 11.5f * fp_px;
-  const f32 margin = 16.0f * fp_px;
+  const f32 margin = 8.0f * fp_px;
   f32 cur_bottom = static_cast<f32>(tex_h) - margin - bottom_right_offset;
 
   // Bottom-right on-screen log notices (no background, right-aligned, fading row by row).
@@ -257,7 +263,7 @@ f32 emit_hud_widgets_gpu(const CpuUiFrame& frame, i32 tex_w, i32 tex_h, f32 fp_p
                        frame.input_display.corner == PanelCorner::BottomLeft &&
                        frame.input_display.show_background;
   const bool stacked = attached || both_bl;
-  const f32 margin = 14.0f * fp_px;
+  const f32 margin = 8.0f * fp_px;  // panels keep this far from the picture's edges
   const f32 in_band_sc = stacked ? fp_px : input_display_scale(frame.input_display, fp_px);
 
   f32 w_w = 0.0f, w_h = 0.0f, i_w = 0.0f, i_h = 0.0f;

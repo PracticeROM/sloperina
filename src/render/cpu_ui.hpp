@@ -132,7 +132,9 @@ enum class PanelCorner : u8 {
   TopRight = 1,
   BottomLeft = 2,
   BottomRight = 3,
-  Custom = 4,
+  TopCentre = 4,
+  BottomCentre = 5,
+  Custom = 6,
 };
 
 enum class InputDisplayStyle : u8 {
