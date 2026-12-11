@@ -55,6 +55,8 @@ class SettingsVisitor {
       write(key, value.view());
     }
   }
+  // A value longer than most (watch_list).
+  void visit_long_string(std::string_view key, FixedString<320>& value) noexcept { visit_string(key, value); }
 };
 
 // A number as settings.ini's reader takes it: an optional '-', then digits up to the first

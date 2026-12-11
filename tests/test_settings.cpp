@@ -114,7 +114,7 @@ void test_old_file() {
   binds().set_bind(Command::Freecam, kBindNone);
   w.input_display_bg = false;
   w.input_display_lstick = false;
-  w.input_display_style = render::InputDisplayStyle::Row;
+  w.input_display_style = 0;
   w.watches_y = 5;
 
   assert(load_settings(fs).has_value());
@@ -125,10 +125,13 @@ void test_old_file() {
   for (const auto id : {BuiltinWatch::X, BuiltinWatch::Y, BuiltinWatch::YSpeed, BuiltinWatch::Z,
                         BuiltinWatch::Facing, BuiltinWatch::Speed, BuiltinWatch::JsHeight})
     assert(w.builtin_enabled(id));
-  assert(!w.builtin_enabled(BuiltinWatch::Frame));  // 14:0:1, hidden
+  for (usize i = 0; i < w.count(); ++i)  // 14:0:1: listed, hidden
+    if (w.entry(i)->id == static_cast<i16>(BuiltinWatch::Frame))
+      assert(w.entry(i)->hidden);
+  assert(w.builtin_enabled(BuiltinWatch::Frame));
   assert(!w.builtin_enabled(BuiltinWatch::Lag) && !w.builtin_enabled(BuiltinWatch::Map));
   assert(w.show_hud && cs.watch_box_header);
-  assert(w.watches_corner == render::PanelCorner::BottomLeft);
+  assert(w.watches_corner == 2);  // bottom-left
   assert(w.watches_x == 30 && w.watches_y == 600);
   assert(cs.menu_opacity == 100 && cs.menu_scale == 0 && cs.lang_index == 0);
   assert(!features::warp_feature().arrival_cutscenes);
@@ -141,9 +144,9 @@ void test_old_file() {
   assert(!cs.frame_advance && cs.frame_advance_in_pause && cs.pause_display);
   assert(!w.input_display_show && w.input_display_bg);
   assert(w.input_display_lstick && w.input_display_rstick && w.input_display_buttons);
-  assert(w.input_display_style == render::InputDisplayStyle::Pro);
-  assert(w.input_display_size == render::InputDisplaySize::Small);
-  assert(w.input_display_corner == render::PanelCorner::BottomLeft);
+  assert(w.input_display_style == 1);  // a controller
+  assert(w.input_display_size == 0);  // small
+  assert(w.input_display_corner == 2);
   assert(w.input_display_x == 30 && w.input_display_y == 800);
   assert(cs.hide_in_game_menus && !cs.hide_over_item_wheel && cs.hide_world_over_item_wheel);
   const auto& sb = features::savebackup_feature();
@@ -155,7 +158,7 @@ void test_old_file() {
   const auto& vm = features::voidmap_feature();
   assert(!vm.shown && !vm.show_ground && vm.show_deadly && vm.show_ring && vm.show_shift && !vm.xray &&
          vm.show_areas && vm.show_bounds);
-  assert(w.input_display_attach == features::WatchesFeature::WatchAttach::Off);
+  assert(w.input_display_attach == 0);  // off
   assert(cs.system_keyboard && features::placer_feature().take_link);
   assert(!cs.watches_while_exploring && !cs.input_display_while_exploring);
   assert(cs.remote_control);
@@ -228,8 +231,8 @@ void test_old_values() {
   auto& lev = features::levitate_feature();
   lev.move_speed = 6;
   lev.no_collision = true;
-  w.input_display_corner = render::PanelCorner::TopRight;
-  w.input_display_style = render::InputDisplayStyle::Pro;
+  w.input_display_corner = 1;  // top-right
+  w.input_display_style = 1;
   features::savebackup_feature().backup_kinds = 1;
   assert(load_settings(fs).has_value());
   assert(!cs.frame_advance);  // version 0: frame advance off, once
@@ -246,11 +249,15 @@ void test_old_values() {
   assert(w.builtin_enabled(BuiltinWatch::X) && w.builtin_enabled(BuiltinWatch::Y) &&
          w.builtin_enabled(BuiltinWatch::Z) && w.builtin_enabled(BuiltinWatch::JsHeight));
   assert(!w.builtin_enabled(BuiltinWatch::Facing) && !w.builtin_enabled(BuiltinWatch::Speed));
-  assert(w.builtin_label(BuiltinWatch::Y) == "height");
-  assert(w.watches_corner == render::PanelCorner::Custom);
+  bool labelled = false;
+  for (usize i = 0; i < w.count(); ++i)
+    if (w.entry(i)->id == static_cast<i16>(BuiltinWatch::Y))
+      labelled = w.entry(i)->label.view() == "height";
+  assert(labelled);
+  assert(w.watches_corner == 6);  // custom
   assert(w.watches_x == 30 && w.watches_y == 600);  // y out of range: neither taken
-  assert(w.input_display_corner == render::PanelCorner::TopRight);  // top-centre: none here
-  assert(w.input_display_style == render::InputDisplayStyle::Row);
+  assert(w.input_display_corner == 4);  // top-centre
+  assert(w.input_display_style == 0);  // 7: out of range, a row
   assert(features::savebackup_feature().backup_kinds == 1);
   const auto& hv = features::hitview_feature();
   // 201 = 0b11'00'10'01: attack outline, bump fill, invincible off, hurt 3 -> fill

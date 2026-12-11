@@ -2,9 +2,11 @@
 #include "features/views/drownview.hpp"
 
 #include <array>
+#include <cstdio>
 #include <cmath>
 #include <cstring>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/remote_args.hpp"
 #include "features/saves/memfile.hpp"
@@ -687,16 +689,16 @@ void DrownViewFeature::text(DrownWatch which, StringSink& out) noexcept {
   const f32 left = n.counts * n.scale;
   if (which == kDwState) {
     if (n.st == kStDrowning && in->kind == kDrownCucco && n.index == kCuccoInWater) {
-      out.cat("in the water");
+      out.append(app::tr("in the water"));
     } else if (n.st == kStDrowning && in->kind == kDrownCucco && n.index == kCuccoLook) {
-      out.cat("looking for land");
+      out.append(app::tr("looking for land"));
     } else if (n.st == kStDrowning && in->kind == kDrownCucco) {
       out.cat("jump ", g.jumps < 1 ? 1 : g.jumps > kCuccoJumps ? kCuccoJumps : g.jumps, " of ");
       out.cat(kCuccoJumps);
     } else {
       static constexpr std::array<std::string_view, 7> kWords = {
           "idle", "drowning", "fading out", "hidden", "finding a safe spot", "respawned", "jumped out"};
-      out.cat(kWords[n.st]);
+      out.append(app::tr(kWords[n.st]));
     }
     return;
   }
@@ -736,7 +738,7 @@ void DrownViewFeature::text(DrownWatch which, StringSink& out) noexcept {
       break;
     case kDwFade:
       if (in->kind == kDrownDog)
-        out.cat("no fade");
+        out.append(app::tr("no fade"));
       else if (n.st == kStDrowning)
         put_frames(out, out_len);
       else if (n.st == kStFading)
@@ -746,7 +748,7 @@ void DrownViewFeature::text(DrownWatch which, StringSink& out) noexcept {
       break;
     default:
       if (n.st == kStFinding) {
-        out.cat("finding a safe spot");
+        out.append(app::tr("finding a safe spot"));
       } else if (back < 0) {
         put_frames(out, kCuccoSinkLen * n.scale);
         out.cat(" after its jumps");

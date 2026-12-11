@@ -304,11 +304,14 @@ void log_guard(const Guard& gd) noexcept {
       static_cast<double>(gd.front_x), static_cast<double>(gd.front_z),
       static_cast<double>(gd.close));
   platform::log_printf(
-      "guard vision:   find %.1f m %.0f deg %.1f..%.1f   alert %.1f m %.0f deg %.1f..%.1f",
+      "guard vision:   find %.1f m %.0f deg %.1f..%.1f   alert %.1f m %.0f deg %.1f..%.1f   rays %s "
+      "%.1f %.1f %.1f",
       static_cast<double>(gd.find.range), static_cast<double>(gd.find.angle),
       static_cast<double>(gd.find.below), static_cast<double>(gd.find.above),
       static_cast<double>(gd.alert.range), static_cast<double>(gd.alert.angle),
-      static_cast<double>(gd.alert.below), static_cast<double>(gd.alert.above));
+      static_cast<double>(gd.alert.below), static_cast<double>(gd.alert.above),
+      gd.rays_known ? "left/mid/right" : "not yet", static_cast<double>(gd.reach[0]),
+      static_cast<double>(gd.reach[kRays / 2]), static_cast<double>(gd.reach[kRays - 1]));
 }
 
 u64 instance_of(uptr actor) noexcept {
