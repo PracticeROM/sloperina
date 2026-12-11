@@ -366,7 +366,7 @@ void RagdollFeature::on_frame(bool menu_open) noexcept {
 void RagdollFeature::on_menu(app::MenuBuilder& root) noexcept {
   root.submenu("link", [&](app::MenuBuilder& link) {
     link.submenu("actions", [&](app::MenuBuilder& sub) {
-      sub.check("ragdoll ({bind_ragdoll})", [this]() noexcept { return active(); }, on_menu_set)
+      sub.check("ragdoll ({ragdoll})", [this]() noexcept { return active(); }, on_menu_set)
           .hint("knock Link over, as a bomb does; he gets up by himself");
     });
   });

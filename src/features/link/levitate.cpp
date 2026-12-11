@@ -900,7 +900,7 @@ void LevitateFeature::on_menu(app::MenuBuilder& root) noexcept {
     settings.submenu("levitate", [&](app::MenuBuilder& sub) {
       sub.heading("levitation options")
           .setting_toggle("enabled", enabled)
-          .hint("{bind_levitate}: toggle   {bind_rise}: up   {bind_sink}: down   {bind_hover} or release: hover")
+          .hint("{levitate}: toggle   {rise}: up   {sink}: down   {hover} or release: hover")
           .setting_toggle("through walls", no_collision)
           .indent(2)
           .hint("Disable Link collision while floating; B descends through floors")
@@ -909,7 +909,7 @@ void LevitateFeature::on_menu(app::MenuBuilder& root) noexcept {
               [this](i32 i) noexcept { speed = kVertVals[static_cast<usize>(i)]; }, kVertLabels,
               mark_dirty)
           .indent(2)
-          .hint("{bind_rise}/{bind_sink} speed; legacy 0 uses 4. Release to hover")
+          .hint("{rise}/{sink} speed; legacy 0 uses 4. Release to hover")
           .choice(
               "move speed", [this]() noexcept { return index_of(kMoveVals, move_speed); },
               [this](i32 i) noexcept { move_speed = kMoveVals[static_cast<usize>(i)]; },
