@@ -124,8 +124,9 @@ int label_pad(const TextPanel& panel, usize row) noexcept {
   if (!lines_up(rm))
     return 0;
   int most = picture_lead(rm);
+  const isize rows = static_cast<isize>(std::min(panel.rows, kPanelRows));
   for (int dir = -1; dir <= 1; dir += 2) {
-    for (isize i = static_cast<isize>(row) + dir; i >= 2 && i < static_cast<isize>(panel.rows); i += dir) {
+    for (isize i = static_cast<isize>(row) + dir; i >= 2 && i < rows; i += dir) {
       const RowMeta& o = panel.row_meta[static_cast<usize>(i)];
       if (is_text_row(o) || o.indent != rm.indent)
         break;
@@ -306,7 +307,7 @@ void build_grid(const TextPanel& panel, Grid& g) noexcept {
     GRow& r = g.rows[static_cast<usize>(g.n++)];
     r.kind = kHint;
     put(r, kItemCol, g.hint, kDim);
-    g.cols = static_cast<int>(panel.cols) > 0 ? static_cast<int>(panel.cols) : width;
+    g.cols = std::min(static_cast<int>(panel.cols) > 0 ? static_cast<int>(panel.cols) : width, kCols);
     return;
   }
   for (usize row = 2; row < panel.rows && row < kPanelRows && g.n < kGridRows - 5; ++row)
@@ -1465,7 +1466,7 @@ void draw_list(const Grid& g, f32 x, f32 y, f32 w, f32 h, f32 value_right, f32 a
   gpu_fade = alpha;
   if (!cursor_still)
     cursor_leaving();
-  if (scroll_bar_shown(g) && g.scroll_row + g.scroll_rows <= g.n)
+  if (scroll_bar_shown(g) && g.scroll_row >= 0 && g.scroll_row + g.scroll_rows <= g.n)
     // the game's scroll bar left of the list (in gz's column of its ^ / v)
     scroll_bar(x + static_cast<f32>(cell_x(0)) + (kCellW - kScrollW) / 2.0f * fp_px, y, row_top.data(), g.scroll_row,
                g.scroll_rows, g.scroll_items, g.scroll_top);
