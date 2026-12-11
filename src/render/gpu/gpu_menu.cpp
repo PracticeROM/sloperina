@@ -321,11 +321,11 @@ MenuMetrics make_menu_metrics(const TextPanel& panel, f32 fp_px) noexcept {
 MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w) noexcept {
   const f32 fp_px = m.fp_px;
   // Compute stable content width from widest_label, widest_value, crumb, and controls.
-  f32 label_col_w = 130.0f * fp_px;
+  // As wide as its widest label and value (master's: no wider than what's in it).
+  f32 label_col_w = 0.0f;
   const std::string_view wlbl(panel.widest_label.data());
   if (!wlbl.empty()) {
-    const f32 w = measure_text(wlbl, FontFace::Bold, m.item_px) + m.check_shift + m.icon_col_w +
-                  m.indent_step * 2.0f;
+    const f32 w = measure_text(wlbl, FontFace::Bold, m.item_px) + m.check_shift + m.icon_col_w;
     if (w > label_col_w) label_col_w = w;
   }
   f32 val_col_w = 0.0f;
@@ -349,6 +349,13 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
   }
 
   f32 inner_w = m.scroll_gutter + label_col_w + (val_col_w > 0.0f ? (14.0f * fp_px + val_col_w) : 14.0f * fp_px);
+  // at least 0.7 of gz's width, which holds its longest hint in the rows the menu keeps for it (the
+  // game's type is narrower than gz's cells)
+  if (panel.is_menu && panel.cols > 2) {
+    const f32 least = (0.7f * static_cast<f32>(panel.cols - 2) + 2.0f) * 8.0f * fp_px;
+    if (least > inner_w)
+      inner_w = least;
+  }
   const std::string_view crumb(panel.crumb.data());
   for (usize pos = 0; pos < crumb.size();) {
     const usize nl = crumb.find('\n', pos);

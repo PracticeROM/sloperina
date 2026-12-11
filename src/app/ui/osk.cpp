@@ -221,7 +221,7 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.menu_opacity = core_settings().menu_opacity;
   panel.page_id = 0xFFFEu;
   panel.selected_item_id = nav_row_ * 16 + (nav_row_ >= 1 && nav_row_ <= 5 ? column() : 0);
-  panel.cols = 34;
+  panel.cols = 38;  // gz's width: its longest hint wrapped at 36, after the 2 cells of the scroll marks
   panel.rows = 9;
 
   const auto& bm = binds();

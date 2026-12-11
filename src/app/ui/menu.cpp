@@ -1505,6 +1505,12 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
   out.rows = row;
   if (!hint_text.empty() || bm.is_recording())
     out.set_hint(hint_text.view());
+  // gz's width in cells: the breadcrumb, the widest item, the widest hint (the game's style keeps
+  // the box at least 0.7 of it)
+  usize width = kItemCol + me.hint_w > me.items_w ? kItemCol + me.hint_w : me.items_w;
+  for (usize k = 0; k < me.title_rows && k < me.crumb.size(); ++k)
+    width = me.crumb[k].size() > width ? me.crumb[k].size() : width;
+  out.cols = width < kGfxCols ? width : kGfxCols;
 }
 
 }  // namespace gz::app
