@@ -274,4 +274,35 @@ struct RasterSize {
 };
 RasterSize rasterize_panel(const TextPanel& panel, int nvn_format, u8* dst, usize dst_bytes) noexcept;
 
+// gz's style: what the CPU draws when the GPU UI is off or failed, in gz's 8x8 font and colours.
+inline constexpr u32 kGzNormalRgb = 0xFFFFFFu;
+inline constexpr u32 kGzTitleRgb = 0xA0C8FFu;
+inline constexpr u32 kGzLogRgb = 0xC0C0C0u;
+inline constexpr u32 kGzFaintRgb = 0x505058u;
+inline constexpr u32 kGzBgRgb = 0x181820u;
+inline constexpr i32 kGzMarginFontPx = 8;  // panels keep this far (font pixels, scaled) from the edges
+inline constexpr i32 kGzMenuXPermille = 35;
+inline constexpr i32 kGzMenuYPermille = 345;
+inline constexpr i32 kGzWatchLabelW = 12;
+
+// The watches as gz's panel: a caption row, then each watch's label in 12 cells, a space, its value.
+void gz_watches_panel(const WatchFrame& watches, i32 scale, TextPanel& out) noexcept;
+// The notices: newest at the bottom, each line right-aligned.
+void gz_log_panel(const LogFrame& log, i32 scale, TextPanel& out) noexcept;
+// The input display as gz's row: the sticks (-100..100), then every button in a slot of its own,
+// shown while it's held.
+void gz_input_panel(const InputDisplayFrame& input, i32 scale, TextPanel& out) noexcept;
+// `count` pixels of one colour in an NVN format.
+void fill_pixels(u8* dst, i32 count, int nvn_format, u32 rgb) noexcept;
+// gz's pixel scale for a picture `height` lines high (1..3 pixels per font pixel).
+i32 gz_auto_scale(i32 height) noexcept;
+// The top-left of a w x h panel in a w x h area: in its corner `margin` from the edges, or (Custom)
+// at x, y thousandths of the area kept whole on screen.
+struct PanelPos {
+  i32 x = 0;
+  i32 y = 0;
+};
+PanelPos gz_place(PanelCorner corner, i32 x_permille, i32 y_permille, i32 w, i32 h, i32 area_w, i32 area_h,
+                  i32 margin) noexcept;
+
 }  // namespace gz::render

@@ -1,5 +1,6 @@
 #include "render/nvn_hook.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <string_view>
@@ -469,27 +470,100 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
     if (gpu_ui_render(&slot.cmd, target, g_cur_slot, frame, ov))
       drew_any = true;
   } else if (pixels_take()) {
+    // gz's style: each panel rasterised in gz's font into the slot's pixels and copied in, the menu
+    // last (over the rest); the pause icon as solid rectangles.
     const usize bpp = nvn_format_bpp(fmt);
+    const i32 scale = gz_auto_scale(area.h);
+    const i32 margin = kGzMarginFontPx * scale;
+    {  // the menu's rows that fit under the HUD's D-pad, in gz's cells (8 pixels, 10 a row)
+      const i32 space = area.h - area.h * kGzMenuYPermille / 1000 - margin;
+      const i32 fit = (space / scale - 8) / 10;
+      set_menu_rows_fit(std::clamp(fit, 6, 26));  // gz's least and most
+    }
     usize buf_off = 0;
-    auto emit_panel = [&](const TextPanel& panel) {
+    auto emit = [&](const TextPanel& panel, auto&& place) {
       if (!panel.visible)
-        return;
+        return RasterSize{};
       buf_off = (buf_off + 255u) & ~usize{255u};
       if (buf_off >= kPixelBufSize)
-        return;
-      const auto sz = rasterize_panel(panel, fmt, slot.pix_mem.data() + buf_off,
-                                      kPixelBufSize - buf_off);
-      if (sz.w <= 0 || sz.h <= 0 || panel.x < 0 || panel.y < 0 || panel.x + sz.w > area.w ||
-          panel.y + sz.h > area.h)
-        return;
-      const NvnRegion region{area.x + panel.x, area.y + panel.y, 0, sz.w, sz.h, 1};
+        return RasterSize{};
+      const auto sz = rasterize_panel(panel, fmt, slot.pix_mem.data() + buf_off, kPixelBufSize - buf_off);
+      if (sz.w <= 0 || sz.h <= 0)
+        return RasterSize{};
+      const PanelPos at = place(sz.w, sz.h);
+      if (at.x < 0 || at.y < 0 || at.x + sz.w > area.w || at.y + sz.h > area.h)
+        return RasterSize{};
+      const NvnRegion region{area.x + at.x, area.y + at.y, 0, sz.w, sz.h, 1};
       g_fn.cmd_copy_to_texture(&slot.cmd, slot.pix_gpu_addr + buf_off, tex, nullptr, &region, 0);
       buf_off += static_cast<usize>(sz.w) * static_cast<usize>(sz.h) * bpp;
       drew_any = true;
+      return sz;
     };
-
-    emit_panel(frame.menu);
-    emit_panel(frame.notice);
+    static constinit TextPanel panel{};
+    i32 watches_top_right = -1;  // the watches' top edge at the bottom right: the log goes above
+    i32 watches_top_left = -1;   // ... at the bottom left: the input display goes above
+    gz_watches_panel(frame.watches, scale, panel);
+    emit(panel, [&](i32 w, i32 h) {
+      const PanelPos at = gz_place(frame.watches.corner, frame.watches.x, frame.watches.y, w, h, area.w, area.h, margin);
+      if (frame.watches.corner == PanelCorner::BottomRight)
+        watches_top_right = at.y;
+      if (frame.watches.corner == PanelCorner::BottomLeft)
+        watches_top_left = at.y;
+      return at;
+    });
+    gz_input_panel(frame.input_display, scale, panel);
+    emit(panel, [&](i32 w, i32 h) {
+      PanelPos at = gz_place(frame.input_display.corner, frame.input_display.x, frame.input_display.y, w, h, area.w,
+                             area.h, margin);
+      if (frame.input_display.corner == PanelCorner::BottomLeft && watches_top_left >= 0 && at.y + h > watches_top_left)
+        at.y = watches_top_left - h;
+      return at;
+    });
+    gz_log_panel(frame.log_notices, scale, panel);
+    emit(panel, [&](i32 w, i32 h) {
+      PanelPos at = gz_place(PanelCorner::BottomRight, 0, 0, w, h, area.w, area.h, margin);
+      if (watches_top_right >= 0 && at.y + h > watches_top_right)
+        at.y = watches_top_right - h;
+      return at;
+    });
+    if (frame.menu.visible) {
+      panel = frame.menu;
+      if (panel.scale_units < kScaleOne)  // the size "auto": for the screen
+        panel.scale = scale;
+      emit(panel, [&](i32, i32) {
+        return PanelPos{area.w * kGzMenuXPermille / 1000, area.h * kGzMenuYPermille / 1000};
+      });
+    }
+    if (frame.pause_icon.visible) {  // a bar, and a second bar (paused) or a play triangle (stepping)
+      constexpr i32 kIconH = 16;
+      const i32 ox = area.w * 35 / 1000, oy = area.h * 45 / 1000;
+      auto rect = [&](i32 x, i32 y, i32 w, i32 h, u32 rgb) {
+        const i32 sw = w * scale, sh = h * scale;
+        buf_off = (buf_off + 255u) & ~usize{255u};
+        const usize bytes = static_cast<usize>(sw) * static_cast<usize>(sh) * bpp;
+        if (sw <= 0 || sh <= 0 || buf_off + bytes > kPixelBufSize)
+          return;
+        fill_pixels(slot.pix_mem.data() + buf_off, sw * sh, fmt, rgb);
+        const NvnRegion region{area.x + ox + x * scale, area.y + oy + y * scale, 0, sw, sh, 1};
+        g_fn.cmd_copy_to_texture(&slot.cmd, slot.pix_gpu_addr + buf_off, tex, nullptr, &region, 0);
+        buf_off += bytes;
+        drew_any = true;
+      };
+      constexpr u32 kEdge = 0xBFBFBFu, kFill = 0xFFFFFFu;
+      rect(0, 0, 6, kIconH, kEdge);
+      rect(1, 1, 4, kIconH - 2, kFill);
+      if (!frame.pause_icon.stepping) {
+        rect(7, 0, 6, kIconH, kEdge);
+        rect(8, 1, 4, kIconH - 2, kFill);
+      } else {
+        for (i32 row = 0; row < kIconH; ++row) {  // rows 2, 3, ... 9 wide, then back down
+          const i32 width = row < 8 ? row + 2 : 17 - row;
+          rect(7, row, width, 1, kEdge);
+          if (width > 2 && row > 0 && row < kIconH - 1)
+            rect(8, row, width - 2, 1, kFill);
+        }
+      }
+    }
   }
 
   const NvnHandle handle = g_fn.cmd_end(&slot.cmd);
