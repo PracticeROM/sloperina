@@ -104,8 +104,10 @@ void each_pair(std::span<char> text, Pair&& pair) noexcept {
   }
 }
 
-// The conversions of a format, in order ("%-12s %*d" -> "s*d"); length modifiers are skipped.
-void extract_format_specs(std::string_view fmt, FixedString<16>& out) noexcept {
+// The conversions of a format, in order ("%-12s %*d" -> "s*d"); length modifiers are skipped. false
+// for a format no argument list here fits: a numbered argument ("%2$s") or a wide string or character
+// ("%ls", "%lc").
+bool extract_format_specs(std::string_view fmt, FixedString<16>& out) noexcept {
   out.clear();
   constexpr usize kMax = 15;
   for (usize i = 0; i < fmt.size() && out.size() < kMax; ++i) {
@@ -116,14 +118,19 @@ void extract_format_specs(std::string_view fmt, FixedString<16>& out) noexcept {
       return (c >= 'a' && c <= 'z' && c != 'l' && c != 'h' && c != 'z') || c == '%' || c == 'X';
     };
     for (; i < fmt.size() && !stops(fmt[i]); ++i) {
+      if (fmt[i] == '$')
+        return false;
       if (fmt[i] == '*' && out.size() + 1 < kMax)
         out.push_back('*');
     }
     if (i >= fmt.size())
       break;
+    if ((fmt[i] == 's' || fmt[i] == 'c') && fmt[i - 1] == 'l')
+      return false;
     if (fmt[i] != '%')
       out.push_back(fmt[i]);
   }
+  return true;
 }
 
 constexpr usize kNameLen = 24;  // a language's name as the menu shows it
@@ -168,9 +175,7 @@ void set_names_to_codes() noexcept {
 
 bool format_specs_compatible(std::string_view en, std::string_view translated) noexcept {
   FixedString<16> a, b;
-  extract_format_specs(en, a);
-  extract_format_specs(translated, b);
-  return a.view() == b.view();
+  return extract_format_specs(en, a) && extract_format_specs(translated, b) && a.view() == b.view();
 }
 
 LangTable& lang_table() noexcept { return g_lang; }

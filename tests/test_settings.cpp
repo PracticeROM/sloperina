@@ -405,11 +405,17 @@ int main() {
 
   // 4. LangTable JSON loading, Latin-1 folding & format-specifier safety.
   static LangTable lt;  // 48 KiB slot table: keep it off the stack, as the real one is in .bss
-  char flat[] = R"({"hello":"caf\u00e9","fmt %d":"val %d","bad %d":"val %s"})";
+  char flat[] = R"({"hello":"caf\u00e9","fmt %d":"val %d","bad %d":"val %s","wide %s":"w %ls",)"
+                R"("wide %c":"w %lc","pos %s %d":"%1$s %2$d","long %ld":"l %ld"})";
   assert(lt.load_json(flat));
   assert(lt.translate("hello") == "cafe");
   assert(lt.translate_fmt("fmt %d") == "val %d");
   assert(lt.translate_fmt("bad %d") == "bad %d");  // rejected unsafe format mismatch
+  // a wide string or character, or numbered arguments: rejected though the letters match
+  assert(lt.translate_fmt("wide %s") == "wide %s" && lt.translate_fmt("wide %c") == "wide %c");
+  assert(lt.translate_fmt("pos %s %d") == "pos %s %d");
+  assert(lt.translate_fmt("long %ld") == "l %ld");
+  assert(!format_specs_compatible("%ls", "%ls") && format_specs_compatible("%5.2f%%", "%5.2f%%"));
   // lang/template.json layout: nested "strings" object, untranslated "" entries, UTF-8 & escapes.
   char nested[] =
       "{\n  \"language\": \"fran\xC3\xA7\x61is\",\n  \"strings\": {\n"
