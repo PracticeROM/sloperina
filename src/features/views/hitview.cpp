@@ -7,6 +7,7 @@
 #include <string_view>
 
 #include "app/remote.hpp"
+#include "app/remote_args.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "core/binary.hpp"
@@ -1050,30 +1051,48 @@ void HitViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
   }
 }
 
+namespace {
+
+// What a remote reply line may take, at most: no line is started with less room than this left.
+constexpr usize kListLineRoom = 300;
+
+bool list_room(const StringSink& out) noexcept { return out.size() + kListLineRoom <= out.capacity(); }
+
+// printf's %#x: 0, or 0x and lowercase hex digits.
+void alt_hex(StringSink& out, u64 v) noexcept {
+  if (v)
+    out.cat("0x", Hex{v, 0, false});
+  else
+    out.cat('0');
+}
+
+}  // namespace
+
 // Every body, drawn or not, of the actors whose name has `name` in it, or with "#<hex>" those whose
-// layer object has that number. Up to kListMax lines, then the count.
-static void list_bodies(std::string_view name, StringSink& out) noexcept {
-  constexpr usize kListMax = 20;
+// layer object has that number; a line each, as many as fit. Returns the lines.
+static usize list_bodies(std::string_view name, StringSink& out) noexcept {
   const auto& env = game::active_env();
   if (!env)
-    return;
+    return 0;
   const bool by_number = name.front() == '#';
-  const u32 want = by_number ? static_cast<u32>(parse_u64(sv_slice(name, 1), 16).value_or(0)) : 0;
+  u32 want = 0;
+  for (const char c : sv_slice(name, 1))
+    want = want * 16 + static_cast<u32>(c <= '9' ? c - '0' : (c | 0x20) - 'a' + 10);
   usize n = 0;
   for (u32 w = 0; w < 2; ++w) {
     const uptr world = game::phive_world_ptr(w);
-    const u32 capacity = world ? env.read_or<u32>(world + kWorldBodyCapacity) : 0;
-    if (!capacity || capacity > kMaxBodies)
+    const auto capacity = world ? env.read_opt<u32>(world + kWorldBodyCapacity) : std::nullopt;
+    if (!capacity || *capacity > kMaxBodies)
       continue;
     const uptr blocks = rd_ptr(env, world, kWorldBodyBlocks);
     if (!blocks)
       continue;
-    const u32 n_blocks = (capacity + kBodiesPerBlock - 1) / kBodiesPerBlock;
+    const u32 n_blocks = (*capacity + kBodiesPerBlock - 1) / kBodiesPerBlock;
     for (u32 bi = 0; bi < n_blocks; ++bi) {
       const uptr block = env.read_ptr(blocks + bi * 8u);
       if (!game::plausible_heap_ptr(block) || !env.mem->read_bytes(block, g.block).has_value())
         continue;
-      for (u32 i = 0; i < kBodiesPerBlock && bi * kBodiesPerBlock + i < capacity; ++i) {
+      for (u32 i = 0; i < kBodiesPerBlock && bi * kBodiesPerBlock + i < *capacity && list_room(out); ++i) {
         const u8* b = g.block.data() + i * kBodySize;
         const uptr owner = load_le<uptr>(b + kBodyOwner);
         if (!game::plausible_heap_ptr(owner))
@@ -1084,31 +1103,62 @@ static void list_bodies(std::string_view name, StringSink& out) noexcept {
         std::array<char, 72> buf{};
         const std::string_view actor_nm = actor ? actor_name(env, actor, buf) : std::string_view{};
         if (by_number) {
-          if (!lo || env.read_or<u32>(lo + kLayerNumber) != want)
+          const auto number = lo ? env.read_opt<u32>(lo + kLayerNumber) : std::nullopt;
+          if (!number || *number != want)
             continue;
         } else if (actor_nm.find(name) == std::string_view::npos) {
           continue;
         }
-        if (++n > kListMax)
-          continue;
         const uptr shape = load_le<uptr>(b + kBodyShape);
         const u32 pts = game::plausible_heap_ptr(shape) ? env.read_or<u32>(shape + kShapePoints + 4) : 0;
         const f32 r = game::plausible_heap_ptr(shape) ? env.read_or<f32>(shape + kShapeRadius, -1.0f) : -1.0f;
-        out.cat('w', w, ' ', actor_nm.empty() ? std::string_view{"(no actor)"} : actor_nm);
-        out.cat(" owner 0x", Hex{owner, 0, false}, " state 0x");
-        out.cat(Hex{env.read_or<u64>(owner + kOwnerState), 0, false}, " layer 0x");
-        out.cat(Hex{lo ? env.read_or<u64>(lo + 8) : 0, 0, false}, " mask 0x");
-        out.cat(Hex{env.read_or<u64>(owner + kOwnerHitMask), 0, false}, " contacts ");
-        out.cat(rd_ptr(env, owner, kOwnerContacts) != 0 ? 1 : 0, " on ");
+        out.cat("hitlist: w", w, ' ', actor_nm.empty() ? std::string_view{"(no actor)"} : actor_nm, " owner ");
+        alt_hex(out, owner);
+        out.cat(" state ");
+        alt_hex(out, rd_ptr(env, owner, kOwnerState));
+        out.cat(" layer ");
+        alt_hex(out, lo ? rd_ptr(env, lo, 8) : 0);
+        out.cat(" mask ");
+        alt_hex(out, rd_ptr(env, owner, kOwnerHitMask));
+        out.cat(" contacts ", rd_ptr(env, owner, kOwnerContacts) != 0 ? 1 : 0, " on ");
         out.cat(switched_on(env, owner) ? 1 : 0, " world ");
-        out.cat(is_bounded(load_le<f32>(b + kBodyAabbMax), game::kPlausibleCoord) ? 1 : 0, ", ");
+        out.cat(is_bounded(load_le<f32>(b + kBodyAabbMax), 1e7f) ? 1 : 0, ", ");
         out.cat(pts, " points r ", Fixed{r, 2}, " at ", Fixed{load_le<f32>(b + kBodyPos), 2}, ' ');
         out.cat(Fixed{load_le<f32>(b + kBodyPos + 4), 2}, ' ');
         out.cat(Fixed{load_le<f32>(b + kBodyPos + 8), 2}, '\n');
+        ++n;
       }
     }
   }
-  out.cat("hitlist: ", n, '\n');
+  return n;
+}
+
+// This frame's bodies, as drawn: a line each, as many as fit. Returns the lines.
+static usize list_found(StringSink& out) noexcept {
+  const auto& env = game::active_env();
+  if (!env)
+    return 0;
+  usize n = 0;
+  for (usize i = 0; i < g.found.size() && list_room(out); ++i) {
+    const Found& f = g.found[i];
+    const uptr owner = rd_ptr(env, f.body, kBodyOwner);
+    const uptr lo = rd_ptr(env, owner, kOwnerLayer), al = rd_ptr(env, owner, kOwnerActor);
+    const uptr actor = al ? rd_ptr(env, al, 8) : 0;
+    std::array<char, 72> buf{};
+    const std::string_view name = actor ? actor_name(env, actor, buf) : std::string_view{};
+    const u32 state = actor ? env.read_or<u32>(actor + kActorState) : 0;
+    const Vec3 p = env.read_or<Vec3>(f.body + kBodyPos);
+    out.cat("hitlist: ", kKindNames[f.kind], ' ', name.empty() ? std::string_view{"-"} : name, " state ");
+    out.cat(state, " layer ");
+    alt_hex(out, lo ? rd_ptr(env, lo, 8) : 0);
+    out.cat(" flags ");
+    alt_hex(out, env.read_or<u32>(f.body + 0x50));
+    out.cat(" owner ");
+    alt_hex(out, owner);
+    out.cat(' ', Fixed{f.distance, 1}, " m at ", Fixed{p.x, 2}, ' ', Fixed{p.y, 2}, ' ', Fixed{p.z, 2}, '\n');
+    ++n;
+  }
+  return n;
 }
 
 bool HitViewFeature::remote_hitview(std::string_view args, StringSink& out) noexcept {
@@ -1136,24 +1186,10 @@ bool HitViewFeature::remote_hitparts(std::string_view args, StringSink& out) noe
 }
 
 bool HitViewFeature::remote_hitlist(std::string_view args, StringSink& out) noexcept {
-  if (!args.empty()) {
-    list_bodies(args, out);
-    return true;
-  }
-  const auto& env = game::active_env();
-  if (!env)
-    return true;
-  for (usize i = 0; i < g.found.size(); ++i) {
-    const Found& f = g.found[i];
-    const uptr owner = env.read_ptr(f.body + kBodyOwner);
-    const uptr al = rd_ptr(env, owner, kOwnerActor);
-    const uptr actor = al ? rd_ptr(env, al, 8) : 0;
-    std::array<char, 72> buf{};
-    const std::string_view name = actor ? actor_name(env, actor, buf) : std::string_view{};
-    out.cat(kKindNames[f.kind], ' ', name.empty() ? std::string_view{"-"} : name, ' ');
-    out.cat(Fixed{f.distance, 1}, " m at ", Fixed{f.m[12], 2}, ' ', Fixed{f.m[13], 2}, ' ');
-    out.cat(Fixed{f.m[14], 2}, '\n');
-  }
+  app::ArgReader r(args);
+  const std::string_view name = r.word();
+  const usize n = name.empty() ? list_found(out) : list_bodies(name, out);
+  out.cat("hitlist: ", n, '\n');
   return true;
 }
 
