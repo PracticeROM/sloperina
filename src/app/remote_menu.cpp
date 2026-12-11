@@ -1,5 +1,6 @@
 #include "app/remote_menu.hpp"
 
+#include <limits>
 #include <variant>
 
 #include "app/binds.hpp"
@@ -54,8 +55,10 @@ std::string_view kind_name(const MenuItem& it) noexcept {
                         [](const IntRangeData&) -> std::string_view { return "number"; },
                         [](const BackData&) -> std::string_view { return "back"; },
                         [](const BindData&) -> std::string_view { return "action"; },
+                        [](const NumberData&) -> std::string_view { return "number"; },
+                        [](const ButtonsData&) -> std::string_view { return "action"; },
                         [](const DynamicValueData& dv) -> std::string_view {
-                          return is_number_row(dv) ? "number" : "text";
+                          return is_number_row(dv) ? "number" : dv.selectable ? "action" : "text";
                         },
                         [](const auto&) -> std::string_view { return "text"; },
                     },
@@ -232,6 +235,22 @@ void item_value(const MenuItem& it, StringSink& out) noexcept {
                    if (ir.ptr)
                      out.cat(*ir.ptr);
                  },
+                 [&](const NumberData& nd) noexcept {
+                   if (!nd.get)
+                     return;
+                   if (const i32 v = nd.get(); v == kNumUnknown)
+                     out.cat("unknown");
+                   else
+                     out.cat(v);
+                 },
+                 [&](const ButtonsData& b) noexcept {
+                   if (!b.text)
+                     return;
+                   FixedString<160> shown;
+                   auto s = shown.sink();
+                   b.text(s);
+                   plain_name(shown.view(), out);
+                 },
                  [&](const HeadingData&) noexcept { shown_label(it, out); },
                  [&](const LabelData&) noexcept { shown_label(it, out); },
                  [&](const BindData& bd) noexcept {
@@ -277,6 +296,18 @@ std::string_view choose(MenuItem& it) noexcept {
             if (!ir.on_fill)
               return "nothing to do on it";
             ir.on_fill();
+            return {};
+          },
+          [](NumberData& nd) noexcept -> std::string_view {
+            if (!nd.fill)
+              return "nothing to do on it";
+            nd.fill();
+            return {};
+          },
+          [](ButtonsData& b) noexcept -> std::string_view {
+            if (!b.press)
+              return "nothing to do on it";
+            b.press(0);  // as a list's scroll arrow: its first part
             return {};
           },
           [](ToggleData& t) noexcept -> std::string_view {
@@ -359,6 +390,15 @@ std::string_view assign(MenuItem& it, std::string_view value) noexcept {
               return "out of its range";
             *ir.ptr = *number;
             ir.on_change();
+            return {};
+          },
+          [&](NumberData& nd) noexcept -> std::string_view {
+            if (!nd.set || !number)
+              return "a number";
+            const i32 max = nd.max ? nd.max() : std::numeric_limits<i32>::max();
+            if (*number < nd.min_val || (max != kNumUnknown && *number > max))
+              return "out of its range";
+            nd.set(*number);
             return {};
           },
           [&](DynamicValueData& dv) noexcept -> std::string_view {
@@ -453,6 +493,33 @@ void item_line(const MenuItem& it, StringSink& out) noexcept {
                      out.cat(shown.view());
                    else
                      out.cat(label.view(), "  ", shown.view());
+                 },
+                 [&](const NumberData& nd) noexcept {
+                   const i32 v = nd.get ? nd.get() : kNumUnknown;
+                   out.cat(label.view(), "  < ");
+                   if (v == kNumUnknown)
+                     out.cat('-');
+                   else if (nd.format)
+                     nd.format(v, out);
+                   else
+                     out.cat(v);
+                   out.cat(" >");
+                   const i32 max = nd.max ? nd.max() : kNumUnknown;
+                   if (max != kNumUnknown && v != kNumUnknown && !nd.format)
+                     out.cat(" / ", max);
+                 },
+                 [&](const ButtonsData& b) noexcept {
+                   if (b.text)
+                     b.text(out);
+                   else
+                     out.cat(label.view());
+                 },
+                 [&](const ActionData& a) noexcept {
+                   out.cat(label.view());
+                   if (a.text) {
+                     out.cat("  ");
+                     a.text(out);
+                   }
                  },
                  [&](const BindData& bd) noexcept {
                    out.cat(label.view(), "  < ");
