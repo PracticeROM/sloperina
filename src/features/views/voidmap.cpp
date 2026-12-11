@@ -308,10 +308,20 @@ bool open_chunk(uptr addr, Chunk& c) noexcept {
   return true;
 }
 
-// `width` bits of record `index`, lowest first.
+// The ground map's node words and fields are packed: they sit at any byte address, and a typed
+// read refuses one that isn't aligned (the game reads them as they come).
+template <typename T>
+std::optional<T> read_packed(uptr addr) noexcept {
+  T v{};
+  if (!g.mem->read_bytes(addr, bytes_of(v)).has_value())
+    return std::nullopt;
+  return v;
+}
+
+// `width` bits of record `index`, lowest first (a field is short: it's in two bytes).
 u32 field_bits(const Field& f, u32 index, u32 width) noexcept {
   const u64 bit = static_cast<u64>(index) * f.bits + static_cast<u32>(f.first);
-  const auto two = game::read_opt<u16>(g.mem, f.data + static_cast<uptr>(bit >> 3));
+  const auto two = read_packed<u16>(f.data + static_cast<uptr>(bit >> 3));
   if (!two)
     return 0;
   return (static_cast<u32>(*two) >> (bit & 7u)) & ((1u << width) - 1u);
@@ -382,7 +392,7 @@ void walk(const Chunk& c, int level, u32 index, const std::array<int, 3>& at,
           std::array<u32, kLevels>& path) noexcept {
   if (!c.nodes[level])
     return;
-  const auto word = game::read_opt<u32>(g.mem, c.nodes[level] + static_cast<uptr>(index) * sizeof(u32));
+  const auto word = read_packed<u32>(c.nodes[level] + static_cast<uptr>(index) * sizeof(u32));
   if (!word)
     return;
   const u32 mask = *word & kNodeChildMask, first = *word >> kNodeFirstShift;
