@@ -250,16 +250,43 @@ i32 life_step(i32 max) noexcept {
   return (max + kMaxSegments - 1) / kMaxSegments;
 }
 
+// The game's gauge pictures for the bars (else, without them, plain bars in their colours).
+bool bar_pictures() noexcept {
+  return game_pic_ready(GamePic::GaugeBase) && game_pic_ready(GamePic::GaugeFill) &&
+         game_pic_ready(GamePic::GaugeFrame) && game_pic_ready(GamePic::Plate) &&
+         game_pic_ready(GamePic::PlateRim);
+}
+
+// MpGaugeCenter (1024 x 43) is 16 segments of 64 texels: a light edge (their first 4), the body, a
+// dark divider (their last 7).
+constexpr f32 kFillTexW = 1024.0f, kFillTexH = 43.0f, kSegTex = 64.0f, kSegEdge = 4.0f, kSegDivider = 7.0f;
+constexpr f32 kSegBodyFrom = 8.0f, kSegBodyTo = 52.0f;  // a body's even middle
+
+// A part of the fill's picture (s0..s1 across) at x, w wide, cut to lo..hi across; mapped (the lost
+// part) or tinted.
+void fill_piece(f32 x, f32 y, f32 w, f32 h, f32 s0, f32 s1, f32 lo, f32 hi, GpuColor tint,
+                const GpuColor* map) noexcept {
+  const f32 a = x > lo ? x : lo, b = x + w < hi ? x + w : hi;
+  if (w <= 0.0f || b - a < 0.01f)
+    return;
+  const f32 crop[4] = {s0 + (s1 - s0) * (a - x) / w, 0.0f, s0 + (s1 - s0) * (b - x) / w, 1.0f};
+  if (map)
+    push_game_pic_mapped(GamePic::GaugeFill, a, y, b - a, h, crop, map[0], map[1], tint.a);
+  else
+    push_game_pic(GamePic::GaugeFill, a, y, b - a, h, crop, tint);
+}
+
 // The fill's segments over the shares lo..hi of the meter (fx, fy, fw x fh), each a step of the
-// most's life, a darker line closing each.
-void segments(f32 fx, f32 fy, f32 fw, f32 fh, i32 max, f32 lo, f32 hi, GpuColor tint) noexcept {
+// most's life: from the gauge's picture (an edge, its body in tiles of the picture's bodies' even
+// middles, a divider), else plain with a darker line closing each.
+void segments(f32 fx, f32 fy, f32 fw, f32 fh, i32 max, f32 lo, f32 hi, GpuColor tint, const GpuColor* map,
+              bool pictures) noexcept {
   if (max <= 0 || hi <= lo)
     return;
   const i32 step = life_step(max);
   const i32 n = (max + step - 1) / step;
-  const f32 k = fh / 43.0f;  // the game's fill picture is 43 high: a 4 edge, a 7 divider a segment
+  const f32 k = fh / kFillTexH;
   const f32 cut_lo = fx + fw * lo, cut_hi = fx + fw * hi;
-  const GpuColor dark{tint.r * 0.45f, tint.g * 0.45f, tint.b * 0.45f, tint.a};
   for (i32 i = 0; i < n; ++i) {
     const i32 end = (i + 1) * step < max ? (i + 1) * step : max;
     const f32 s0 = fx + fw * static_cast<f32>(i * step) / static_cast<f32>(max);
@@ -267,17 +294,49 @@ void segments(f32 fx, f32 fy, f32 fw, f32 fh, i32 max, f32 lo, f32 hi, GpuColor 
     const f32 sw = s1 - s0;
     if (s1 <= cut_lo || s0 >= cut_hi)
       continue;
-    f32 e = 4.0f * k, d = 7.0f * k;
+    f32 e = kSegEdge * k, d = kSegDivider * k;
     if (e + d > sw * 0.6f) {  // a narrow segment keeps its body
       const f32 f = sw * 0.6f / (e + d);
+      e *= f;
       d *= f;
     }
-    const f32 a = s0 > cut_lo ? s0 : cut_lo;
-    const f32 b = s1 - d < cut_hi ? s1 - d : cut_hi;
-    if (b > a)
-      push_rect(a, fy, b - a, fh, tint);
-    if (s1 - d < cut_hi)
-      push_rect(s1 - d, fy, (s1 < cut_hi ? s1 : cut_hi) - (s1 - d), fh, dark);
+    if (!pictures) {
+      const GpuColor dark{tint.r * 0.45f, tint.g * 0.45f, tint.b * 0.45f, tint.a};
+      const f32 a = s0 > cut_lo ? s0 : cut_lo;
+      const f32 b = s1 - d < cut_hi ? s1 - d : cut_hi;
+      if (b > a)
+        push_rect(a, fy, b - a, fh, tint);
+      if (s1 - d < cut_hi)
+        push_rect(s1 - d, fy, (s1 < cut_hi ? s1 : cut_hi) - (s1 - d), fh, dark);
+      continue;
+    }
+    const f32 t0 = static_cast<f32>(1 + i % 14) * kSegTex;  // one of the picture's inner segments
+    fill_piece(s0, fy, e, fh, t0 / kFillTexW, (t0 + kSegEdge) / kFillTexW, cut_lo, cut_hi, tint, map);
+    const f32 tile = (kSegBodyTo - kSegBodyFrom) * k, body = sw - e - d;
+    const i32 tiles = body > 0.0f ? static_cast<i32>(body / tile + 0.999f) : 0;
+    for (i32 j = 0; j < tiles; ++j) {  // each from another of the picture's segments, the last one cut
+      const f32 tx = s0 + e + static_cast<f32>(j) * tile;
+      const f32 tw = j + 1 < tiles ? tile : body - static_cast<f32>(j) * tile;
+      const f32 u0 = static_cast<f32>(1 + (i * 5 + j) % 14) * kSegTex + kSegBodyFrom;
+      fill_piece(tx, fy, tw, fh, u0 / kFillTexW, (u0 + (kSegBodyTo - kSegBodyFrom) * tw / tile) / kFillTexW,
+                 cut_lo, cut_hi, tint, map);
+    }
+    fill_piece(s1 - d, fy, d, fh, (t0 + kSegTex - kSegDivider) / kFillTexW, (t0 + kSegTex) / kFillTexW, cut_lo,
+               cut_hi, tint, map);
+  }
+}
+
+// A picture stretched across, its first and last `cap` of it (as fractions of its width) kept at
+// its height's scale (aspect: the picture's height to its width).
+void stretched(GamePic pic, f32 x, f32 y, f32 w, f32 h, f32 cap, f32 aspect, GpuColor colour) noexcept {
+  f32 end = cap * h / aspect;
+  if (2.0f * end > w)
+    end = w / 2.0f;
+  const f32 xs[4] = {x, x + end, x + w - end, x + w}, ss[4] = {0.0f, cap, 1.0f - cap, 1.0f};
+  for (int i = 0; i < 3; ++i) {
+    const f32 crop[4] = {ss[i], 0.0f, ss[i + 1], 1.0f};
+    if (xs[i + 1] > xs[i])
+      push_game_pic(pic, xs[i], y, xs[i + 1] - xs[i], h, crop, colour);
   }
 }
 
@@ -303,18 +362,45 @@ void draw_bar(const View& v, const ProjectedBar& pb, f32 occ, f32 low_glow) noex
   const f32 x = static_cast<f32>(static_cast<i32>(cx - bw * 0.5f + 0.5f));
   const f32 y = static_cast<f32>(static_cast<i32>(pb.sy * v.sh - bh + 0.5f));
 
-  push_rect(x, y, bw, bh, GpuColor{0.16f, 0.13f, 0.11f, 0.92f * occ});
+  const bool pictures = bar_pictures();
+  if (pictures && game_pic_ready(GamePic::GaugeShadow)) {
+    // MpGaugeSh is the shadow's left end, 160 x 80, soft all round: drawn at the meter's scale, its
+    // left end and the same mirrored for the right with its plain middle stretched between, so it
+    // reaches as far past the meter's ends as past its top and bottom.
+    const f32 k = bh / 21.0f, sh = 80.0f * k, sy = y + bh / 2.0f - sh / 2.0f, end = 40.0f * k;
+    const f32 sx = x - 23.5f * k, sw = bw + 2.0f * 23.5f * k;
+    static constexpr f32 kLeft[4] = {0.0f, 0.0f, 0.25f, 1.0f}, kMid[4] = {0.5f, 0.0f, 0.9f, 1.0f},
+                         kRight[4] = {0.25f, 0.0f, 0.0f, 1.0f};
+    const GpuColor shadow{0.0f, 0.0f, 0.0f, 0.35f * occ};
+    push_game_pic(GamePic::GaugeShadow, sx, sy, end, sh, kLeft, shadow);
+    push_game_pic(GamePic::GaugeShadow, sx + end, sy, sw - 2.0f * end, sh, kMid, shadow);
+    push_game_pic(GamePic::GaugeShadow, sx + sw - end, sy, end, sh, kRight, shadow);
+  }
+  static constexpr f32 kAll[4] = {0.0f, 0.0f, 1.0f, 1.0f};
+  const GpuColor track{0.16f, 0.13f, 0.11f, 0.92f * occ}, rim{0.93f, 0.88f, 0.76f, occ};
+  if (pictures)
+    push_game_pic(GamePic::GaugeBase, x, y, bw, bh, kAll, track);
+  else
+    push_rect(x, y, bw, bh, track);
   const f32 inset = bh * 0.16f;
   const f32 fx = x + inset, fy = y + inset, fw = bw - 2.0f * inset, fh = bh - 2.0f * inset;
   const f32 share = std::clamp(bar.hp_frac, 0.0f, 1.0f);
   const f32 lost = std::clamp(bar.trail_frac, 0.0f, 1.0f);
-  if (lost > share)
-    segments(fx, fy, fw, fh, bar.max_hp, share, lost, GpuColor{0.96f, 0.86f, 0.62f, occ});
+  if (lost > share) {  // the lost part, pale gold, draining
+    const GpuColor pale[2] = {{0.86f, 0.70f, 0.42f, 0.0f}, {1.0f, 0.95f, 0.78f, 1.0f}};
+    segments(fx, fy, fw, fh, bar.max_hp, share, lost, GpuColor{0.96f, 0.86f, 0.62f, occ}, pale, pictures);
+  }
   if (share > 0.0f) {
     const f32 g = share < 0.25f ? low_glow : 1.0f;
-    segments(fx, fy, fw, fh, bar.max_hp, 0.0f, share, GpuColor{0.82f * g, 0.17f * g, 0.13f * g, occ});
+    // the magic meter's green, red and green swapped, its blue taken out too, for the hearts' red
+    const GpuColor red = pictures ? GpuColor{1.25f * g, 0.85f * g, 0.38f * g, occ}
+                                  : GpuColor{0.82f * g, 0.17f * g, 0.13f * g, occ};
+    segments(fx, fy, fw, fh, bar.max_hp, 0.0f, share, red, nullptr, pictures);
   }
-  push_rect_outline(x, y, bw, bh, inset * 0.6f > 1.0f ? inset * 0.6f : 1.0f, GpuColor{0.93f, 0.88f, 0.76f, occ});
+  if (pictures)
+    push_game_pic(GamePic::GaugeFrame, x, y, bw, bh, kAll, rim);
+  else
+    push_rect_outline(x, y, bw, bh, inset * 0.6f > 1.0f ? inset * 0.6f : 1.0f, rim);
 
   // the life over the most, on the counters' plate
   if (bar.label.empty())
@@ -325,7 +411,13 @@ void draw_bar(const View& v, const ProjectedBar& pb, f32 occ, f32 low_glow) noex
   const f32 ph = 24.0f * px, pw = tw + ph * 1.6f;
   const f32 ply = static_cast<f32>(static_cast<i32>(y - 3.0f * px - ph + 0.5f));
   const f32 plx = static_cast<f32>(static_cast<i32>(cx - pw * 0.5f + 0.5f));
-  push_rect(plx, ply, pw, ph, GpuColor{0.07f, 0.06f, 0.05f, 0.88f * occ});
+  const GpuColor plate{0.07f, 0.06f, 0.05f, 0.88f * occ};
+  if (pictures) {
+    stretched(GamePic::Plate, plx, ply, pw, ph, 0.2f, 80.0f / 280.0f, plate);
+    stretched(GamePic::PlateRim, plx, ply, pw, ph, 0.2f, 80.0f / 280.0f, GpuColor{0.93f, 0.84f, 0.58f, 0.9f * occ});
+  } else {
+    push_rect(plx, ply, pw, ph, plate);
+  }
   // the digits centred on the plate; the type's slash reaches below them, so it's lifted to their
   // middle, as a font's forms for figures have it
   const auto* digit = game_font_glyph(FontFace::Bold, '0', em);
@@ -363,7 +455,7 @@ void emit_bars(const View& v) noexcept {
 
   // The nearest kMaxBarsDrawn (the last of the list), farthest first.
   for (usize i = n > kMaxBarsDrawn ? n - kMaxBarsDrawn : 0; i < n; ++i) {
-    if (quad_count() + 24u >= g_quad_end)
+    if (quad_count() + kBarQuads >= g_quad_end)
       break;
     const auto& bar = v.ov.bars[bars[i].idx];
     const uptr bar_id = bar.id != 0 ? bar.id : static_cast<uptr>(bar.probe_slot + 1);
