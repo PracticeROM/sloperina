@@ -40,7 +40,6 @@ class PlacerFeature final : public app::Feature {
 
   std::string_view name() const noexcept override { return "placer"; }
   void on_frame(bool menu_open) noexcept override;
-  void on_input(platform::InputArbitrator& arb) noexcept override;
   void on_overlay(render::Overlay3D& ov) noexcept override;
   void on_ui_frame(render::CpuUiFrame& ui) noexcept override;
   bool wants_world_freeze() const noexcept override { return mode != PlacerMode::Off; }
@@ -62,13 +61,14 @@ class PlacerFeature final : public app::Feature {
   PlacerMode mode = PlacerMode::Off;
   // Exploring: going to a dungeon room takes Link into it, which wakes its actors.
   bool take_link = true;
-  bool hide_ui = false;
+  // debug > actors > look at: the kind browsing starts with.
   int look_kind = kPlacerAll;
   FixedString<64> spawn_actor{};
 
  private:
   struct PanelText;
 
+  const char* mode_text() const noexcept;
   bool press_frame(u32 pressed) noexcept;
   bool move_frame(const platform::StickState& st, u32 held, u32 pressed) noexcept;
   void aim_frame(u32 pressed, bool moved) noexcept;

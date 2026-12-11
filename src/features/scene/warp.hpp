@@ -1,11 +1,9 @@
 #pragma once
 
 #include <string_view>
-#include <variant>
 
 #include "app/feature.hpp"
 #include "core/math.hpp"
-#include "core/state_machine.hpp"
 #include "core/string.hpp"
 
 namespace gz::features {
@@ -21,18 +19,29 @@ class WarpFeature final : public app::Feature {
   std::span<const app::FeatureVerb> remote_verbs() const noexcept override;
   bool remote_warp(std::string_view args, StringSink& out) noexcept;
 
-  void start_warp(std::string_view map, std::string_view spawn, bool has_starter = true,
+  // Requests the exit's own event to `map` / `spawn` (instant); if the game refuses it, the next
+  // exit Link takes leads there instead (unless `silent`). A spawn of the warp list takes its own
+  // starter and arrival event from the list; `has_starter` / `custom_event` are for other spawns.
+  // `silent` (memfile loads): no arrival event or starter, and no fallback: false at once if the
+  // game refused the request.
+  bool start_warp(std::string_view map, std::string_view spawn, bool has_starter = true,
                   std::string_view custom_event = {}, bool silent = false) noexcept;
   void cancel() noexcept;
 
-  bool pending() const noexcept { return !std::holds_alternative<Idle>(state_); }
-  bool requested() const noexcept { return last_requested_; }
-  bool abandoned() const noexcept { return last_abandoned_; }
+  // Requested or armed, not yet happened.
+  bool pending() const noexcept { return state_ == State::Armed || state_ == State::Requested; }
+  // The last warp went through the game's event (instant), not the exit fallback.
+  bool requested() const noexcept { return state_ == State::Requested || state_ == State::Done; }
+  // Cancelled or timed out before Link left the map.
+  bool abandoned() const noexcept {
+    return state_ == State::Cancelled || state_ == State::TimedOut;
+  }
   bool event_running() const noexcept;
 
-  std::string_view last_target_map() const noexcept { return last_map_.view(); }
-  std::string_view last_target_spawn() const noexcept { return last_spawn_.view(); }
-  // "none", or "<starting|armed|done|cancelled|timed out>: <map label>".
+  // Where the last accepted or armed warp led (empty: none yet).
+  std::string_view last_target_map() const noexcept { return target_.map.view(); }
+  std::string_view last_target_spawn() const noexcept { return target_.spawn.view(); }
+  // "none", or "<starting|armed|done|skipped (dungeon door)|cancelled|timed out>: <map label>".
   void format_state(StringSink& out) const noexcept;
 
   bool request_event(std::string_view event_name) noexcept;
@@ -42,23 +51,25 @@ class WarpFeature final : public app::Feature {
   bool arrival_cutscenes = false;
 
  private:
-  struct Idle {};
-  struct Route {
-    FixedString<64> map;
-    FixedString<64> spawn;
-    bool has_starter = true;
-    bool silent = false;
-    FrameTimer timeout;
+  enum class State : u8 { None, Armed, Done, Skipped, Cancelled, TimedOut, Requested };
+  struct Target {
+    FixedString<64> map{};
+    FixedString<64> spawn{};
+    FixedString<64> event{};  // the spawn's own arrival
+    bool starter = false;
   };
-  struct Requested : Route {};
-  struct ArmedFallback : Route {};
 
-  std::variant<Idle, Requested, ArmedFallback> state_{Idle{}};
-  FixedString<64> last_map_{};
-  FixedString<64> last_spawn_{};
-  bool last_requested_ = false;
-  bool last_abandoned_ = false;
-  bool last_timed_out_ = false;
+  void arm_exit_swap(const Target& t) noexcept;
+  void wait_for_reservation() noexcept;
+  void swap_exit_destination() noexcept;
+  void fix_reservation() noexcept;
+  std::string_view arrival_event(const Target& t) const noexcept;
+  bool deadline_passed() const noexcept;
+
+  State state_ = State::None;
+  bool silent_arrival_ = false;
+  u32 deadline_frame_ = 0;
+  Target target_{};
 };
 
 extern constinit WarpFeature g_warp;

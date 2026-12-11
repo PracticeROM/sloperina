@@ -61,6 +61,8 @@ class MemViewFeature final : public app::Feature {
   u32 dpad_repeat(u32 held, u32 pressed) noexcept;
 
   uptr base_addr_ = 0;
+  bool shown_ = false;  // main's start shown once
+
   uptr edit_addr_ = 0;
   u16 page_id_ = 0xFFFFu;
   usize header_item_ = 0;

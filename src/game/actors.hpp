@@ -32,7 +32,7 @@ struct ActorInfo {
   u32 id = 0;
   u32 state = 0;
   Vec3 pos{};
-  FixedString<48> name{};
+  FixedString<64> name{};
   i32 hp = 0;
   i32 max_hp = 0;
   bool has_life = false;
@@ -44,7 +44,7 @@ struct ActorNear {
   uptr ptr = 0;
   Vec3 pos{};
   f32 distance = 0.0f;
-  FixedString<48> name{};
+  FixedString<64> name{};
   i32 hp = 0;
   i32 max_hp = 0;
   bool has_life = false;
@@ -79,10 +79,11 @@ usize for_each_actor(Fn&& fn) noexcept {
   }));
 }
 
-// Finds running actors whose name matches `name` (exact).
+// Finds actors in any state whose name matches `name` (exact), in the game's tree order.
 usize actors_named(std::string_view name, std::span<uptr> out) noexcept;
 
-// Finds running actors within `radius` of Link or an explicit world point, sorted by distance.
+// Finds running actors other than Link within `radius` of Link or an explicit world point, nearest
+// first.
 usize actors_near(f32 radius, std::span<ActorNear> out) noexcept;
 usize actors_near_point(Vec3 center, f32 radius, std::span<ActorNear> out) noexcept;
 

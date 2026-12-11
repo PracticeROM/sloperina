@@ -29,22 +29,28 @@ void set_hour() noexcept {
     render::post_notice("time of day: no clock now");
 }
 
-// Moves the clock's hour (Minute false) or minute by `delta`, by 10 with L held, wrapping within
-// the day or the hour.
+// A number moved by `step`: single steps wrap round; big steps (L held, the menu gives +-10) stop
+// at the ends, and wrap only when already at one.
+i32 stepped(i32 value, i32 step, i32 max) noexcept {
+  if (step < -1)
+    return value == 0 ? max : (value + step < 0 ? 0 : value + step);
+  if (step > 1)
+    return value == max ? 0 : (value + step > max ? max : value + step);
+  value += step;
+  return value < 0 ? max : value > max ? 0 : value;
+}
+
+// Moves the clock's hour (Minute false) or minute by `delta`.
 template <bool Minute>
 void shift_part(int delta) noexcept {
   const auto mins = clock_minutes();
-  if (!mins) {
-    render::post_notice("time of day: no clock now");
+  if (!mins)  // unknown: nothing to step from
     return;
-  }
-  if (platform::npad_input().held() & app::btn::L)
-    delta *= 10;
   i32 hour = *mins / 60, minute = *mins % 60;
   if (Minute)
-    minute = ((minute + delta) % 60 + 60) % 60;
+    minute = stepped(minute, delta, 59);
   else
-    hour = ((hour + delta) % 24 + 24) % 24;
+    hour = stepped(hour, delta, 23);
   (void)g_tod.set_seconds(static_cast<f32>(hour * 3600 + minute * 60));
 }
 
@@ -113,7 +119,7 @@ void TimeOfDayFeature::on_menu(app::MenuBuilder& root) noexcept {
                 if (const auto mins = clock_minutes())
                   out.cat(*mins / 60);
                 else
-                  out.cat("?");
+                  out.cat("-");
               },
               true)
           .on_change(shift_part<false>)
@@ -124,7 +130,7 @@ void TimeOfDayFeature::on_menu(app::MenuBuilder& root) noexcept {
                 if (const auto mins = clock_minutes())
                   out.cat(*mins % 60);
                 else
-                  out.cat("?");
+                  out.cat("-");
               },
               true)
           .on_change(shift_part<true>)

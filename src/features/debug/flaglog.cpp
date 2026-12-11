@@ -145,7 +145,8 @@ struct State {
 };
 constinit State g{};
 
-u32 frame_now() noexcept { return app::runtime_state().frames_run; }
+// The game's own frame counter (the CSV's frame column, and every gap counted in frames).
+u32 frame_now() noexcept { return game::frame_counter(); }
 
 usize kind_index(game::GdKind k) noexcept { return static_cast<usize>(k); }
 
@@ -425,7 +426,8 @@ void keep_flag_line(u32 hash, std::string_view old_text, std::string_view new_te
 }
 
 // The NPC an event belongs to: "Npc_Kokiri_Mido_Child_C1_N" -> "Npc_Kokiri_Mido_Child" (cut at the
-// first part after the second with capitals or digits but no small letters). Empty if not an NPC's.
+// first part after the second with capitals but no small letters; digits count as neither).
+// Empty if not an NPC's.
 std::string_view npc_of_event(std::string_view event) noexcept {
   if (!event.starts_with("Npc_"))
     return {};
@@ -436,7 +438,7 @@ std::string_view npc_of_event(std::string_view event) noexcept {
     while (i < event.size() && event[i] != '_') {
       if (event[i] >= 'a' && event[i] <= 'z')
         lower = true;
-      else if ((event[i] >= 'A' && event[i] <= 'Z') || (event[i] >= '0' && event[i] <= '9'))
+      else if (event[i] >= 'A' && event[i] <= 'Z')
         code = true;
       ++i;
     }
@@ -711,7 +713,7 @@ void compare(const game::GameEnv& env, bool by_module) noexcept {
     Tracked& f = g.fields[g.changed[static_cast<usize>(c)]];
     const u32 old = g.changed_old[static_cast<usize>(c)];
     Sink& out = f.status ? g.status : g.flags;
-    std::array<char, 48> old_buf{}, new_buf{};
+    std::array<char, 24> old_buf{}, new_buf{};
     StringSink old_text(old_buf), new_text(new_buf);
     format_value(old_text, f.kind, f.hash, old);
     format_value(new_text, f.kind, f.hash, f.last);

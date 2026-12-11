@@ -271,7 +271,7 @@ bool MemViewFeature::address_edit(u32 held, u32 pressed) noexcept {
     edit_addr_ = static_cast<uptr>(step_digit(edit_addr_, shift, (fired & app::btn::DUp) ? 1 : -1));
   } else if (pressed & app::btn::L) {
     goto_addr(edit_addr_);
-    platform::log_printf("memory %0*llx", kAddrDigits, static_cast<unsigned long long>(base_addr_));
+    render::post_noticef("memory %0*llx", kAddrDigits, static_cast<unsigned long long>(base_addr_));
     edit_ = Edit::None;
     return false;
   }
@@ -341,10 +341,10 @@ void MemViewFeature::watch_row(uptr row) noexcept {
     }
   }
   if (!w.add_watch(row, kViewWatch[static_cast<usize>(format)], "")) {
-    render::post_notice("no room for another watch");
+    render::post_notice("that address is already watched");
     return;
   }
-  platform::log_printf("added watch %0*llx", kAddrDigits, static_cast<unsigned long long>(row));
+  render::post_noticef("added watch %0*llx", kAddrDigits, static_cast<unsigned long long>(row));
   auto& ms = app::menu_system();
   const u16 watches = app::MenuBuilder(ms, ms.root_page()).submenu("watches").page_id();
   if (watches != app::MenuBuilder::kNoPage)
@@ -359,7 +359,7 @@ void MemViewFeature::follow_pointer(uptr row) noexcept {
   if (read_cell(row + static_cast<uptr>(cell * 8), 8, target) && env.valid() &&
       env.mem->is_mapped(static_cast<uptr>(target), 1, platform::MemPerm::Read)) {
     goto_addr(static_cast<uptr>(target));
-    platform::log_printf("memory %0*llx", kAddrDigits, static_cast<unsigned long long>(base_addr_));
+    render::post_noticef("memory %0*llx", kAddrDigits, static_cast<unsigned long long>(base_addr_));
   } else {
     render::post_notice("that doesn't point anywhere readable");
   }
@@ -430,9 +430,11 @@ void MemViewFeature::on_menu(app::MenuBuilder& root) noexcept {
       auto* pg = app::menu_system().page(page_id_);
       if (!pg)
         return;
+      // main's start the first time; then wherever it was left (0 included).
       pg->on_enter = [this]() noexcept {
-        if (base_addr_ == 0)
+        if (!shown_)
           goto_addr(at_main());
+        shown_ = true;
       };
       m.dynamic_value(
            "", [this](StringSink& out) noexcept { format_address(out); }, true,

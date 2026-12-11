@@ -17,7 +17,8 @@ inline bool event_running() noexcept { return read_event_running().value_or(fals
 // Whether the event manager has an event or is still busy winding one down.
 bool event_active_or_busy() noexcept;
 
-// Name of the running event's current flow, or empty.
+// Name of the running event's current flow ("?" when its name is empty), or empty when no event
+// runs or its current flow has no name.
 FixedString<64> current_event_flow_name() noexcept;
 
 enum class EventSkip : u8 {

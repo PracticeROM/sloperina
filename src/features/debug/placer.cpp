@@ -119,7 +119,7 @@ struct State {
   u32 held_before = 0;
   int made = 0;
   Vec3 focus{};
-  bool keep_camera = false;
+  int show = kPlacerAll;  // the kind browsed: the menu's choice at the start, then L / R
 
   uptr target = 0;
   FixedString<64> target_name{};
@@ -187,12 +187,11 @@ void settle(f32 x, f32 y, f32 z) noexcept {
 void view() noexcept {
   const f32 k = g.target || g.place_at >= 0 ? kFollow : kGlide;
   g.focus += (g.spot - g.focus) * k;
-  game::CameraPose pose{};
-  pose.at = {g.focus.x, g.focus.y + kLookAbove, g.focus.z};
+  const std::array<f64, 3> at{g.focus.x, g.focus.y + kLookAbove, g.focus.z};
   const f32 level = std::cos(g.tilt) * g.dist;
-  pose.eye = {pose.at[0] - std::sin(g.yaw) * level, pose.at[1] + std::sin(g.tilt) * g.dist,
-              pose.at[2] - std::cos(g.yaw) * level};
-  game::camera_steer().set_pose(pose);
+  const std::array<f64, 3> eye{at[0] - std::sin(g.yaw) * level, at[1] + std::sin(g.tilt) * g.dist,
+                               at[2] - std::cos(g.yaw) * level};
+  freecam_feature().steer(eye, at);
 }
 
 // --- the actors near the spot ---
@@ -210,7 +209,7 @@ bool kind_of(std::string_view n, int kind) noexcept {
 }
 
 int listed() noexcept {
-  return g_placer.mode == PlacerMode::Look ? g_placer.look_kind : kPlacerAll;
+  return g_placer.mode == PlacerMode::Look ? g.show : kPlacerAll;
 }
 
 void find_hover() noexcept {
@@ -238,12 +237,21 @@ void make_cycle() noexcept {
       g.cycle[g.n_cycle++] = g.cycle_read[i];
   g.cycle_at = -1;
   g.cycle_made = true;
-  platform::log_printf("placer: %u actors (%.*s) to step through", static_cast<unsigned>(g.n_cycle),
+  platform::log_printf("placer: %u actors (%.*s) to step through within %.0f m (of %u running)",
+                       static_cast<unsigned>(g.n_cycle),
                        static_cast<int>(kPlacerKindNames[static_cast<usize>(listed())].size()),
-                       kPlacerKindNames[static_cast<usize>(listed())].data());
+                       kPlacerKindNames[static_cast<usize>(listed())].data(),
+                       static_cast<double>(kCycleRadius), static_cast<unsigned>(n));
+  for (usize i = 0; i < g.n_cycle; ++i)
+    platform::log_printf("placer:   %u %s %.1f m", static_cast<unsigned>(i + 1), g.cycle[i].name.c_str(),
+                         static_cast<double>(g.cycle[i].distance));
 }
 
-void let_go() noexcept { g.target = 0; }
+void let_go() noexcept {
+  if (g.target)
+    platform::log_printf("placer: let go of %s", g.target_name.c_str());
+  g.target = 0;
+}
 
 // The next (dir 1) or previous (-1) actor of the list that's still running, locked on to.
 void step(int dir) noexcept {
@@ -266,6 +274,9 @@ void step(int dir) noexcept {
     g.normal = {0.0f, 1.0f, 0.0f};
     g.grounded = true;
     g.hover = 0;
+    platform::log_printf("placer: locked on to %s %#lx at %.2f %.2f %.2f", g.target_name.c_str(),
+                         static_cast<unsigned long>(g.target), static_cast<double>(a.pos.x),
+                         static_cast<double>(a.pos.y), static_cast<double>(a.pos.z));
     return;
   }
   let_go();
@@ -678,7 +689,7 @@ void open_options(uptr actor) noexcept {
                out.cat(interactview_feature().door_is_open(g_opts.actor) == 1 ? "close door" : "open door");
              },
              true, []() noexcept { act_door(g_opts.actor); })
-            .hint("A: it opens by itself, or it shuts at once, even with link holding it open");
+            .hint("L: it opens by itself, or it shuts at once, even with link holding it open");
     }
     b.back("return");
   });
@@ -692,6 +703,12 @@ void open_options(uptr actor) noexcept {
 
 constinit PlacerFeature g_placer{};
 
+const char* PlacerFeature::mode_text() const noexcept {
+  return mode == PlacerMode::Explore ? "exploring"
+         : mode == PlacerMode::Look  ? "looking"
+                                     : spawn_actor.c_str();
+}
+
 uptr PlacerFeature::selected() const noexcept {
   return mode == PlacerMode::Look ? (g.target ? g.target : g.hover) : 0;
 }
@@ -701,26 +718,19 @@ std::optional<Vec3> PlacerFeature::spot() const noexcept {
 }
 
 bool PlacerFeature::start(PlacerMode m, std::string_view actor_name) noexcept {
-  if (mode != PlacerMode::Off)
+  if (mode != PlacerMode::Off)  // from one mode straight to the other: the camera stays
     stop();
   const bool flying = freecam_feature().enabled;
-  const auto pose = game::CameraSteer::read_pose();
-  if (!pose) {
-    render::post_notice("no camera to look through");
+  std::array<f64, 3> eye_now{}, at_now{};
+  if (!freecam_feature().steer_begin(eye_now, at_now))  // says why
     return false;
-  }
-  if (!game::camera_steer().attached() && !game::camera_steer().attach(*pose)) {
-    render::post_notice("the camera can't be steered");
-    return false;
-  }
-  g.keep_camera = flying;
   mode = m;
   spawn_actor.assign(actor_name);
 
-  const Vec3 eye{static_cast<f32>(pose->eye[0]), static_cast<f32>(pose->eye[1]),
-                 static_cast<f32>(pose->eye[2])};
-  Vec3 d{static_cast<f32>(pose->at[0] - pose->eye[0]), static_cast<f32>(pose->at[1] - pose->eye[1]),
-         static_cast<f32>(pose->at[2] - pose->eye[2])};
+  const Vec3 eye{static_cast<f32>(eye_now[0]), static_cast<f32>(eye_now[1]),
+                 static_cast<f32>(eye_now[2])};
+  Vec3 d{static_cast<f32>(at_now[0] - eye_now[0]), static_cast<f32>(at_now[1] - eye_now[1]),
+         static_cast<f32>(at_now[2] - eye_now[2])};
   f32 len = d.length();
   if (len < 1e-4f) {
     d = {0.0f, -1.0f, 0.0f};
@@ -764,8 +774,12 @@ bool PlacerFeature::start(PlacerMode m, std::string_view actor_name) noexcept {
   g.places_made = false;
   g.n_cycle = 0;
   g.focus = g.spot;
-  hide_ui = false;
+  freecam_feature().ui_hidden = false;  // everything shown at first
   view();
+  platform::log_printf("placer: %s at %.2f %.2f %.2f (%s), camera %.1f m away", mode_text(),
+                       static_cast<double>(g.spot.x), static_cast<double>(g.spot.y),
+                       static_cast<double>(g.spot.z), g.grounded ? "on the ground" : "no ground",
+                       static_cast<double>(g.dist));
   return true;
 }
 
@@ -780,21 +794,18 @@ bool PlacerFeature::explore() noexcept {
 }
 
 bool PlacerFeature::look(int kind) noexcept {
-  look_kind = kind >= 0 && kind < kPlacerKinds ? kind : kPlacerAll;
+  // The menu's choice each time, not the last one's.
+  g.show = kind >= 0 && kind < kPlacerKinds ? kind : kPlacerAll;
   return start(PlacerMode::Look);
 }
 
 void PlacerFeature::stop() noexcept {
   if (mode == PlacerMode::Off)
     return;
+  const char* what = mode_text();
   mode = PlacerMode::Off;
-  if (!g.keep_camera || !freecam_feature().enabled)
-    game::camera_steer().detach();
-}
-
-void PlacerFeature::on_input(platform::InputArbitrator& arb) noexcept {
-  if (mode != PlacerMode::Off)
-    arb.freecam_game = true;
+  freecam_feature().steer_end();
+  platform::log_printf("placer: done %s (%d made)", what, g.made);
 }
 
 // The buttons pressed this frame; false when B ended the placer.
@@ -862,7 +873,7 @@ bool PlacerFeature::press_frame(u32 pressed) noexcept {
     place_step(1);
   }
   if (mode == PlacerMode::Look && (pressed & (btn::L | btn::R))) {
-    look_kind = (look_kind + ((pressed & btn::R) ? 1 : kPlacerKinds - 1)) % kPlacerKinds;
+    g.show = (g.show + ((pressed & btn::R) ? 1 : kPlacerKinds - 1)) % kPlacerKinds;
     let_go();
     g.cycle_made = false;
     step(1);
@@ -892,7 +903,7 @@ bool PlacerFeature::move_frame(const platform::StickState& st, u32 held, u32 pre
     g.normal = {0.0f, 1.0f, 0.0f};
   }
   if (pressed & btn::R3)
-    hide_ui = !hide_ui;
+    freecam_feature().ui_hidden = !freecam_feature().ui_hidden;
   if (pressed & btn::L3)
     if (const auto link = game::link_drawn_pos()) {
       let_go();
@@ -974,8 +985,9 @@ void PlacerFeature::aim_frame(u32 pressed, bool moved) noexcept {
 void PlacerFeature::on_frame(bool menu_open) noexcept {
   if (mode == PlacerMode::Off)
     return;
-  if (!game::camera_steer().attached()) {
+  if (!freecam_feature().steering()) {  // the free camera was turned off (its bind or the menu)
     mode = PlacerMode::Off;
+    platform::log_printf("placer: the free camera was turned off (%d made)", g.made);
     return;
   }
   if (!game::link_drawn_pos()) {
@@ -985,7 +997,6 @@ void PlacerFeature::on_frame(bool menu_open) noexcept {
   if (menu_open) {
     g.held_before = ~0u;
     view();
-    game::camera_steer().tick_frozen();
     return;
   }
 
@@ -1010,11 +1021,10 @@ void PlacerFeature::on_frame(bool menu_open) noexcept {
   const bool moved = move_frame(st, held, pressed);
   aim_frame(pressed, moved);
   view();
-  game::camera_steer().tick_frozen();
 }
 
 void PlacerFeature::on_overlay(render::Overlay3D& ov) noexcept {
-  if (mode == PlacerMode::Off || hide_ui)
+  if (mode == PlacerMode::Off || freecam_feature().ui_hidden)
     return;
   const u32 colour = g.target || g.hover ? kColourTarget : g.grounded ? kColour : kColourAir;
   for (int i = 0; i < 3; ++i) {
@@ -1146,15 +1156,16 @@ usize PlacerFeature::fill_panel(render::CpuUiFrame& ui, const PanelText& t, uptr
   usize row = 0;
   panel_row(p, row++, render::RowKind::Title, t.title.view(), true);
   panel_row(p, row++, render::RowKind::Gap, {}, true);
-  panel_row(p, row++, render::RowKind::Line, t.under.view(), at != 0 || mode == PlacerMode::Explore);
-  if (!t.stats.empty() || t.holds.empty())
+  panel_row(p, row++, render::RowKind::Line, t.under.view(), at != 0);
+  std::array<Opt, kMaxOpts> opts{};
+  const usize n_opts = mode == PlacerMode::Look ? options_of(at, opts) : 0;
+  // Its stats (an empty line kept for one with none and no switches: the panel doesn't jump).
+  if (!t.stats.empty() || (n_opts == 0 && t.holds.empty()))
     panel_row(p, row++, render::RowKind::Line, t.stats.empty() ? std::string_view(" ") : t.stats.view(), true);
   if (!t.holds.empty())
     panel_row(p, row++, render::RowKind::Line, t.holds.view(), true);
   if (!t.instead.empty())
     panel_row(p, row++, render::RowKind::Line, t.instead.view(), false);
-  std::array<Opt, kMaxOpts> opts{};
-  const usize n_opts = mode == PlacerMode::Look ? options_of(at, opts) : 0;
   for (usize i = 0; i < n_opts; ++i) {
     FixedString<40> label;
     auto sink = label.sink();
@@ -1169,14 +1180,26 @@ usize PlacerFeature::fill_panel(render::CpuUiFrame& ui, const PanelText& t, uptr
   game::ActorInfo pa{};
   const bool on_actor = mode != PlacerMode::Explore && at && game::actor_read(at, pa);
   const Vec3 where = on_actor ? pa.pos : g.spot;
-  panel_row(p, row++, render::RowKind::Line, on_actor ? "position" : "cursor", false);
-  FixedString<64> xyz;
-  xyz.sink().cat(Fixed{where.x, 2});
-  xyz.cat("  ");
-  xyz.sink().cat(Fixed{where.y, 2});
-  xyz.cat("  ");
-  xyz.sink().cat(Fixed{where.z, 2});
-  panel_row(p, row++, render::RowKind::Line, xyz.view(), true);
+  // Where it is, under a heading of its own: x, y, z one width each, so the panel doesn't jump.
+  const std::string_view heading = on_actor ? "position" : "cursor";
+  p.put_text(0, row, heading, 0x9A968Cu);
+  p.set_row_meta(row, render::RowKind::Heading, 0, false, heading);
+  ++row;
+  const f32 axes[3] = {where.x, where.y, where.z};
+  for (usize i = 0; i < 3; ++i) {
+    FixedString<24> num;
+    num.sink().cat(Fixed{axes[i], 2});
+    FixedString<32> line;
+    line.push_back("xyz"[i]);
+    line.push_back(' ');
+    for (usize w = num.size(); w < 9; ++w)
+      line.push_back(' ');
+    line.cat(num.view());
+    p.put_text(0, row, line.view(), 0xFFFFFFu);
+    p.set_row_meta(row, render::RowKind::Line, 2, false, line.view());
+    p.row_meta[row].plain = true;
+    ++row;
+  }
   p.rows = row;
   return n_opts;
 }
@@ -1203,7 +1226,7 @@ void PlacerFeature::fill_guide(render::CpuUiFrame& ui, bool has_opts) const noex
 }
 
 void PlacerFeature::on_ui_frame(render::CpuUiFrame& ui) noexcept {
-  if (mode == PlacerMode::Off || hide_ui || app::menu_system().is_open())
+  if (mode == PlacerMode::Off || freecam_feature().ui_hidden || app::menu_system().is_open())
     return;
 
   PanelText t;

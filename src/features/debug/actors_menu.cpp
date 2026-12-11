@@ -35,7 +35,7 @@ constexpr i32 kCalmFrames = 60;
 constexpr usize kFilterMax = 31;
 constexpr usize kAllRows = 5;
 constexpr usize kMatchMax = 1024;
-constexpr u32 kRepeatDelay = 15;
+constexpr u32 kRepeatDelay = 12;  // held: repeats on the 13th frame, then every 3rd (binds)
 constexpr u32 kRepeatRate = 3;
 
 constexpr std::array<std::string_view, 2> kSpawnWhereNames = {

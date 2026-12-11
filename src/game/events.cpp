@@ -90,7 +90,7 @@ constexpr u32 kMgrFlags = 0xB8;
 constexpr u32 kMgrBusy = 1u << 14;
 constexpr isize kFlowCountOff = -8;
 constexpr u32 kFlowIndexOff = 0x60;
-constexpr u32 kFlowNameOff = 0x28;
+constexpr u32 kFlowNameOff = 0x8;
 constexpr u32 kFlowPlayer = 0x220;
 constexpr u32 kFlowFlags = 0x3B8;
 constexpr u64 kFlowTimeline = 1ull << 25;
@@ -118,7 +118,9 @@ struct FlowTable {
   }
 };
 
-std::optional<FlowTable> read_flow_table(const GameEnv& env) noexcept {
+// `need_current`: the current index must name one of the flows (the name and the end read it; the
+// skip walks every flow and doesn't).
+std::optional<FlowTable> read_flow_table(const GameEnv& env, bool need_current = true) noexcept {
   const uptr mgr = event_manager(env);
   if (!mgr)
     return std::nullopt;
@@ -131,7 +133,7 @@ std::optional<FlowTable> read_flow_table(const GameEnv& env) noexcept {
   auto count = mem.read<i32>(static_cast<uptr>(static_cast<isize>(flows_at) + kFlowCountOff));
   auto cur = mem.read<u32>(flows_at + kFlowIndexOff);
   if (!flows || *flows < 0x1000u || !count || *count < 1 || *count > 64 || !cur ||
-      *cur >= static_cast<u32>(*count)) {
+      (need_current && *cur >= static_cast<u32>(*count))) {
     return std::nullopt;
   }
   return FlowTable{*ev, *flows, *count, *cur};
@@ -173,14 +175,17 @@ FixedString<64> current_event_flow_name() noexcept {
   if (!flow)
     return {};
   const auto name = env.mem->read_ptr(flow + kFlowNameOff);
-  if (!name || *name < 0x1000u)
+  if (!name || *name == 0)
     return {};
-  return env.read_cstr<64>(*name).value_or(FixedString<64>{});
+  auto text = env.read_cstr<64>(*name).value_or(FixedString<64>{});
+  if (text.empty())
+    text.assign("?");
+  return text;
 }
 
 EventSkip skip_event_timelines() noexcept {
   const auto& env = active_env();
-  const auto table = read_flow_table(env);
+  const auto table = read_flow_table(env, false);
   if (!table)
     return EventSkip::None;
   EventSkip best = EventSkip::None;

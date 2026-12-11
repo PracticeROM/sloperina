@@ -10,6 +10,7 @@
 #include "game/events.hpp"
 #include "game/gamedata.hpp"
 #include "game/generated/data.h"
+#include "game/link.hpp"
 #include "platform/log.hpp"
 #include "render/cpu_ui.hpp"
 
@@ -19,8 +20,8 @@ namespace {
 
 constexpr std::string_view kStandardArrival = "Dm_SY_BancChangeArrive";
 constexpr std::string_view kNoStarterArrival = "OcarinaWarp_Arrive";
-constexpr u32 kRequestTimeoutFrames = 3 * kGameFps;
-constexpr u32 kArmedTimeoutFrames = 300 * kGameFps;
+constexpr u32 kWarpTimeoutFrames = 300 * kGameFps;    // how long an armed fallback waits for an exit
+constexpr u32 kRequestTimeoutFrames = 3 * kGameFps;   // the event reserves the map within this
 
 bool is_dungeon_map(std::string_view map_name) noexcept {
   for (int i = 0; i < data_n_warp_maps; ++i) {
@@ -30,16 +31,35 @@ bool is_dungeon_map(std::string_view map_name) noexcept {
   return false;
 }
 
+const spawn_t* find_spawn(std::string_view map, std::string_view spawn) noexcept {
+  for (int i = 0; i < data_n_warp_maps; ++i) {
+    const auto& m = data_warp_maps[i];
+    if (map != m.name)
+      continue;
+    for (int k = 0; k < m.n; ++k)
+      if (spawn == data_spawns[m.first + k].pos)
+        return &data_spawns[m.first + k];
+  }
+  return nullptr;
+}
+
 void trigger_spawn_warp(int map_idx, int spawn_idx) noexcept {
   if (map_idx < 0 || map_idx >= data_n_warp_maps || spawn_idx < 0 || spawn_idx >= data_n_spawns)
     return;
   const auto& m = data_warp_maps[map_idx];
   const auto& s = data_spawns[spawn_idx];
-  platform::log_printf("warp to %s", static_cast<const char*>(m.label));
+  render::post_noticef("warp to %s", static_cast<const char*>(m.label));
   age_feature().prepare_warp();
-  g_warp.start_warp(m.name, s.pos, s.starter != 0,
-                    s.event ? std::string_view(s.event) : std::string_view{}, false);
+  (void)g_warp.start_warp(m.name, s.pos, s.starter != 0,
+                          s.event ? std::string_view(s.event) : std::string_view{}, false);
   app::menu_system().set_open(false);
+}
+
+std::optional<game::GameData> gamedata() noexcept { return game::active_gamedata(); }
+
+bool set_str(u32 hash, std::string_view value) noexcept {
+  auto gd = gamedata();
+  return gd.has_value() && gd->set_str(hash, value);
 }
 
 }  // namespace
@@ -58,131 +78,164 @@ bool WarpFeature::request_event_from(std::string_view event_name, const Mat34& s
 }
 
 void WarpFeature::format_state(StringSink& out) const noexcept {
-  std::string_view state;
-  if (std::holds_alternative<Requested>(state_))
-    state = "starting";
-  else if (std::holds_alternative<ArmedFallback>(state_))
-    state = "armed";
-  else if (last_abandoned_)
-    state = last_timed_out_ ? "timed out" : "cancelled";
-  else if (last_requested_)
-    state = "done";
-  if (state.empty() || last_map_.empty()) {
+  static constexpr std::array<std::string_view, 7> kNames{
+      "none", "armed", "done", "skipped (dungeon door)", "cancelled", "timed out", "starting"};
+  if (state_ == State::None) {
     out.cat("none");
     return;
   }
-  out.cat(state, ": ");
+  out.cat(kNames[static_cast<usize>(state_)], ": ");
   for (int i = 0; i < data_n_warp_maps; ++i) {
-    if (last_map_.view() == data_warp_maps[i].name) {
+    if (target_.map.view() == data_warp_maps[i].name) {
       out.cat(data_warp_maps[i].label);
       return;
     }
   }
-  out.cat(last_map_.view());
+  out.cat(target_.map.view());
 }
 
-void WarpFeature::start_warp(std::string_view map, std::string_view spawn, bool has_starter,
-                             std::string_view custom_event, bool silent) noexcept {
-  last_map_.assign(map);
-  last_spawn_.assign(spawn);
-  last_requested_ = false;
-  last_abandoned_ = false;
-  last_timed_out_ = false;
+bool WarpFeature::deadline_passed() const noexcept {
+  return static_cast<i32>(game::frame_counter() - deadline_frame_) > 0;
+}
 
-  std::string_view arrival = kStandardArrival;
-  if (!has_starter)
-    arrival = kNoStarterArrival;
-  else if (arrival_cutscenes && !custom_event.empty())
-    arrival = custom_event;
+std::string_view WarpFeature::arrival_event(const Target& t) const noexcept {
+  if (!t.starter)
+    return kNoStarterArrival;
+  return arrival_cutscenes && !t.event.empty() ? t.event.view() : kStandardArrival;
+}
 
-  Route route{};
-  route.map.assign(map);
-  route.spawn.assign(spawn);
-  route.has_starter = has_starter;
-  route.silent = silent;
-  if (game::request_banc_change(map, spawn, arrival)) {
-    Requested r{route};
-    r.timeout.start(kRequestTimeoutFrames);
-    state_ = r;
-  } else {
-    if (auto gd = game::active_gamedata(); gd.has_value())
-      (void)gd->set_str(game::field::kReservedNextMap, "");
-    ArmedFallback a{route};
-    a.timeout.start(kArmedTimeoutFrames);
-    state_ = a;
-    if (!silent)
-      render::post_notice("warp ready: walk through any exit or loading zone");
+// After the game has reserved our map: what the event's own reservation got wrong for spawns
+// without a starter (Dm_SY_BancChangeGo always names the spawn as the starter), or a silent
+// arrival (no arrival event or camera).
+void WarpFeature::fix_reservation() noexcept {
+  if (silent_arrival_) {
+    (void)set_str(game::field::kReservedStarter.hash, "");
+    (void)set_str(game::field::kReservedEvent.hash, "");
+    return;
   }
+  if (target_.starter)
+    return;
+  (void)set_str(game::field::kReservedStarter.hash, "");
+  (void)set_str(game::field::kReservedEvent.hash, kNoStarterArrival);
+}
+
+// Fallback: clear the reserved map and wait for an exit to fill it in.
+void WarpFeature::arm_exit_swap(const Target& t) noexcept {
+  if (!set_str(game::field::kReservedNextMap.hash, "")) {
+    render::post_notice("can't warp: game data not found");
+    return;
+  }
+  target_ = t;
+  state_ = State::Armed;
+  deadline_frame_ = game::frame_counter() + kWarpTimeoutFrames;
+  platform::log_printf("warp armed: %s / %s", t.map.c_str(), t.spawn.c_str());
+  render::post_notice("warp ready: walk through any exit or loading zone");
+}
+
+bool WarpFeature::start_warp(std::string_view map, std::string_view spawn, bool has_starter,
+                             std::string_view custom_event, bool silent) noexcept {
+  Target t{};
+  t.map.assign(map);
+  t.spawn.assign(spawn);
+  if (const spawn_t* listed = find_spawn(map, spawn)) {
+    t.starter = listed->starter != 0;
+    t.event.assign(listed->event ? std::string_view(listed->event) : kStandardArrival);
+  } else {
+    t.starter = has_starter;
+    t.event.assign(custom_event.empty() ? kStandardArrival : custom_event);
+  }
+  if (state_ == State::Armed)
+    state_ = State::Cancelled;
+  silent_arrival_ = silent;
+  if (game::request_banc_change(map, spawn, arrival_event(t))) {
+    (void)set_str(game::field::kReservedNextMap.hash, "");
+    target_ = t;
+    state_ = State::Requested;
+    deadline_frame_ = game::frame_counter() + kRequestTimeoutFrames;
+    platform::log_printf("warp: requested Dm_SY_BancChangeGo to %s / %s%s", t.map.c_str(),
+                         t.spawn.c_str(), silent ? " (silent)" : "");
+    return true;
+  }
+  if (silent) {
+    silent_arrival_ = false;
+    return false;
+  }
+  platform::log_printf("warp: the game refused the event request; falling back to the next exit");
+  arm_exit_swap(t);
+  return state_ == State::Armed;
 }
 
 void WarpFeature::cancel() noexcept {
-  if (pending()) {
-    last_abandoned_ = true;
+  if (state_ == State::Armed || state_ == State::Requested) {
+    state_ = State::Cancelled;
+    silent_arrival_ = false;
     render::post_notice("warp cancelled");
   } else {
     render::post_notice("no warp armed");
   }
-  state_ = Idle{};
+}
+
+// Instant warp: wait for the event's EventReserveBancChange to write our map into
+// Sequence_ReservedNextBanc.
+void WarpFeature::wait_for_reservation() noexcept {
+  auto gd = gamedata();
+  const auto next = gd ? gd->get_str(game::field::kReservedNextMap.hash) : std::nullopt;
+  if (next && next->view() == target_.map.view()) {
+    fix_reservation();
+    state_ = State::Done;
+    platform::log_printf("warp: the game reserved %s%s", next->c_str(),
+                         silent_arrival_     ? " (silent arrival)"
+                         : target_.starter ? ""
+                                           : " (no starter: warp-song arrival)");
+    silent_arrival_ = false;
+  } else if (deadline_passed()) {
+    if (silent_arrival_) {
+      silent_arrival_ = false;
+      state_ = State::TimedOut;
+      platform::log_printf("warp: silent reservation timed out");
+    } else {
+      platform::log_printf("warp: the event didn't start; falling back to the next exit");
+      const Target t = target_;
+      arm_exit_swap(t);
+    }
+  }
+}
+
+// Fallback: once Link takes an exit (the game fills the next map in), put our destination there.
+// Exits into a dungeon are left alone: swapping the map under their door transition left the
+// screen black for good.
+void WarpFeature::swap_exit_destination() noexcept {
+  if (deadline_passed()) {
+    state_ = State::TimedOut;
+    render::post_notice("warp timed out");
+    return;
+  }
+  auto gd = gamedata();
+  const auto next = gd ? gd->get_str(game::field::kReservedNextMap.hash) : std::nullopt;
+  if (!next || next->empty())
+    return;
+  if (is_dungeon_map(next->view())) {
+    state_ = State::Skipped;
+    platform::log_printf("warp skipped: the exit leads into %s", next->c_str());
+    render::post_notice("warp skipped: that exit is a dungeon door; warp again from there");
+    return;
+  }
+  const FixedString<64> was = *next;
+  (void)set_str(game::field::kReservedNextMap.hash, target_.map.view());
+  (void)set_str(game::field::kReservedSpawn.hash, target_.spawn.view());
+  (void)set_str(game::field::kReservedStarter.hash,
+                target_.starter ? target_.spawn.view() : std::string_view{});
+  (void)set_str(game::field::kReservedEvent.hash, arrival_event(target_));
+  state_ = State::Done;
+  platform::log_printf("warp: %s replaced by %s / %s", was.c_str(), target_.map.c_str(),
+                       target_.spawn.c_str());
 }
 
 void WarpFeature::on_frame(bool /*menu_open*/) noexcept {
-  auto gd = game::active_gamedata();
-  if (!gd.has_value())
-    return;
-
-  auto fix_reservation = [&](bool has_starter, bool silent) {
-    if (silent) {
-      (void)gd->set_str(game::field::kReservedStarter, "");
-      (void)gd->set_str(game::field::kReservedEvent, "");
-      return;
-    }
-    if (!has_starter) {
-      (void)gd->set_str(game::field::kReservedStarter, "");
-      (void)gd->set_str(game::field::kReservedEvent, kNoStarterArrival);
-    }
-  };
-
-  std::visit(
-      Overloaded{
-          [](Idle&) {},
-          [&](Requested& req) {
-            auto reserved = gd->get_str(game::field::kReservedNextMap);
-            if (reserved.has_value() && *reserved == req.map.view()) {
-              fix_reservation(req.has_starter, req.silent);
-              last_requested_ = true;
-              state_ = Idle{};
-              return;
-            }
-            if (req.timeout.tick()) {
-              (void)gd->set_str(game::field::kReservedNextMap, "");
-              ArmedFallback a{req};
-              a.timeout.start(kArmedTimeoutFrames);
-              state_ = a;
-            }
-          },
-          [&](ArmedFallback& armed) {
-            auto reserved = gd->get_str(game::field::kReservedNextMap);
-            if (reserved.has_value() && !reserved->empty()) {
-              // Skip dungeon entrance transitions.
-              if (is_dungeon_map(reserved->view()))
-                return;
-              (void)gd->set_str(game::field::kReservedNextMap, armed.map.view());
-              (void)gd->set_str(game::field::kReservedSpawn, armed.spawn.view());
-              fix_reservation(armed.has_starter, armed.silent);
-              last_requested_ = true;
-              state_ = Idle{};
-              return;
-            }
-            if (armed.timeout.tick()) {
-              last_abandoned_ = true;
-              last_timed_out_ = true;
-              state_ = Idle{};
-              if (!armed.silent)
-                render::post_notice("warp timed out");
-            }
-          },
-      },
-      state_);
+  if (state_ == State::Requested)
+    wait_for_reservation();
+  else if (state_ == State::Armed)
+    swap_exit_destination();
 }
 
 void WarpFeature::on_menu(app::MenuBuilder& root) noexcept {
@@ -236,7 +289,7 @@ bool WarpFeature::remote_warp(std::string_view args, StringSink& out) noexcept {
   const std::string_view map = sv_slice(args, 0, sp);
   const std::string_view spawn = trim_ascii(sv_slice(args, sp + 1));
   age_feature().prepare_warp();
-  start_warp(map, spawn, true, {}, false);
+  (void)start_warp(map, spawn, true, {}, false);
   out.cat("warp ", map, " ", spawn, "\n");
   return true;
 }
