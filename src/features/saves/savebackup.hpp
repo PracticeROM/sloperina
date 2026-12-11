@@ -225,7 +225,6 @@ class SaveBackupFeature final : public app::Feature {
 
   CaptionReloader reloader_{};
   const char* hook_error_ = "not hooked yet";
-  u32 (*commit_)(const char* mount) noexcept = nullptr;
 
   i32 next_number_ = 0;  // archive now's next number; 0: not looked for yet (shared with saving)
   u32 reported_ = 0;
