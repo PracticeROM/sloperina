@@ -12,6 +12,7 @@ class EnemyHpFeature final : public app::Feature {
   constexpr EnemyHpFeature() noexcept = default;
 
   std::string_view name() const noexcept override { return "enemyhp"; }
+  void on_frame(bool menu_open) noexcept override;
   void on_overlay(render::Overlay3D& ov) noexcept override;
   void on_menu(app::MenuBuilder& root) noexcept override;
   void on_settings(app::SettingsVisitor& s) noexcept override;

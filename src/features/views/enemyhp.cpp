@@ -30,6 +30,7 @@ struct NearEnemy {
 };
 
 constinit std::array<NearEnemy, kMaxEnemies> g_near{};
+constinit usize g_n_near = 0;  // this frame's, in g_near
 
 // Last frame's enemies and their life, for the log of hits.
 struct Seen {
@@ -175,13 +176,12 @@ f32 EnemyHpFeature::drained(uptr actor, i32 life, i32 max_life, f32 share, u64 n
   return eased(slot->shown, share);
 }
 
-void EnemyHpFeature::on_overlay(render::Overlay3D& ov) noexcept {
+// Each frame, the game paused too (as the C build's): this frame's enemies near Link, their hits
+// in the log, and now and then a summary.
+void EnemyHpFeature::on_frame(bool /*menu_open*/) noexcept {
+  g_n_near = 0;
   if (!shown) {
     g_n_seen = 0;
-    return;
-  }
-  if (auto gd = game::active_gamedata();
-      gd.has_value() && (gd->game_paused() || gd->game_menu_screen())) {
     return;
   }
 
@@ -192,7 +192,6 @@ void EnemyHpFeature::on_overlay(render::Overlay3D& ov) noexcept {
     return;
   }
   constexpr f32 kRangeSq = 30.0f * 30.0f;
-  constexpr f32 kBarHeight = 1.8f;
 
   usize n_near = 0;
   WalkCounts counts{};
@@ -239,8 +238,15 @@ void EnemyHpFeature::on_overlay(render::Overlay3D& ov) noexcept {
     g_near[slot].dist_sq = dist_sq;
   }));
   report(counts, n_near, link);
-
+  g_n_near = n_near;
   log_hits(n_near);
+}
+
+void EnemyHpFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  if (!shown)
+    return;
+  constexpr f32 kBarHeight = 1.8f;
+  const usize n_near = g_n_near;
   const u64 now = platform::monotonic_ticks();
   for (usize n = 0; n < n_near; ++n) {
     const game::ActorInfo& a = g_near[n].info;
