@@ -239,7 +239,7 @@ void CuccoTestFeature::frame(Grab& g) noexcept {
   }
   why.cat("cucco test: caught but not drowning (A at y ", Fixed{g.grab_y, 2}, "; ", s.view());
   why.cat("): again");
-  platform::log_raw(why.view());
+  platform::log_printf("%s", why.c_str());
   go(Start{});
 }
 
