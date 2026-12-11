@@ -79,7 +79,6 @@ struct CoreSettings {
   bool watches_while_exploring = false;
   bool input_display_while_exploring = false;
   bool watch_box_header = true;
-  bool dirty = false;
 };
 
 CoreSettings& core_settings() noexcept;

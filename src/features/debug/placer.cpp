@@ -854,7 +854,6 @@ bool PlacerFeature::press_frame(u32 pressed) noexcept {
   if (mode == PlacerMode::Explore && (pressed & btn::Y)) {
     take_link = !take_link;
     platform::log_printf("placer: take Link into rooms %s", take_link ? "on" : "off");
-    app::core_settings().dirty = true;
     if (take_link && g.place_at >= 0 && data_places[g.place_at].kind == PLACE_ROOM) {
       wake_room();
     } else if (!take_link) {

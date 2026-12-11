@@ -1600,7 +1600,6 @@ void WatchesFeature::start_move(bool input) noexcept {
   }
   (input ? input_moving : watches_moving) = true;
   move_held_ = 0;
-  app::core_settings().dirty = true;
   app::menu_system().start_edit(
       [this, input](u32 held, u32, u32) noexcept { return move_panel(input, held); },
       input ? "input display: d-pad moves it   L: done" : "watches: d-pad moves them   L: done", true);
@@ -1633,8 +1632,6 @@ bool WatchesFeature::move_panel(bool input, u32 held) noexcept {
   const i32 step = glide_step(move_held_);
   x = std::clamp(x + dx * step, 0, kPosMax);
   y = std::clamp(y + dy * step, 0, kPosMax);
-  if (dx || dy)
-    app::core_settings().dirty = true;
   return true;
 }
 
@@ -1674,15 +1671,9 @@ void WatchesFeature::build_page(app::MenuBuilder& m) noexcept {
   const i32 n_watches = static_cast<i32>(store().list.size());
   const auto at = [&]() noexcept { return app::menu_system().page(page_id_)->items.size(); };
   m.check("show on screen", [this]() noexcept { return show_hud; },
-          [this](bool on) noexcept {
-            show_hud = on;
-            app::core_settings().dirty = true;
-          })
+          [this](bool on) noexcept { show_hud = on; })
       .check("show in free camera", [this]() noexcept { return freecam_show_watches; },
-             [this](bool on) noexcept {
-               freecam_show_watches = on;
-               app::core_settings().dirty = true;
-             })
+             [this](bool on) noexcept { freecam_show_watches = on; })
       .hint("keep the watches on screen while the free camera is on")
       .log_label("watches in free camera:")
       .heading("watches box")

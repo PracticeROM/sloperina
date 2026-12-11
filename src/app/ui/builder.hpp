@@ -91,13 +91,10 @@ class MenuBuilder {
     return *this;
   }
 
-  // A toggle backed by a persisted setting: also marks the settings file dirty on change.
+  // A toggle backed by a setting in settings.ini.
   MenuBuilder& setting_toggle(std::string_view text, bool& bound,
                               SmallAction<16> on_change = {}) noexcept {
-    return toggle(text, bound, [on_change]() noexcept {
-      core_settings().dirty = true;
-      on_change();
-    });
+    return toggle(text, bound, [on_change]() noexcept { on_change(); });
   }
 
   MenuBuilder& check(std::string_view text, SmallFn<bool(), 16> get,
@@ -146,16 +143,13 @@ class MenuBuilder {
     return *this;
   }
 
-  // Choices backed by a persisted setting: also mark the settings file dirty on change.
+  // Choices backed by a setting in settings.ini.
   template <typename T>
     requires(std::same_as<T, i32> || std::is_enum_v<T>)
   MenuBuilder& setting_choice(std::string_view text, T& bound,
                               std::span<const std::string_view> options,
                               SmallAction<16> on_change = {}) noexcept {
-    return choice(text, bound, options, [on_change]() noexcept {
-      core_settings().dirty = true;
-      on_change();
-    });
+    return choice(text, bound, options, [on_change]() noexcept { on_change(); });
   }
 
   MenuBuilder& action(std::string_view text, SmallAction<> fn) noexcept {
@@ -402,8 +396,6 @@ class MenuBuilder {
   }
 
  private:
-  static void mark_dirty() noexcept { core_settings().dirty = true; }
-
   MenuPage* page() const noexcept { return sys_.page(page_id_); }
 
   MenuItem item(std::string_view text, MenuItemPayload data) const noexcept {
