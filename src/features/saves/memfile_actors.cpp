@@ -1809,6 +1809,12 @@ bool restore_bb_blob(uptr bb, std::span<const u8> src) noexcept {
 
 // --- scene actors -------------------------------------------------------------------------------
 
+// The capture's three arrays come from the game scratch, each 16-aligned: all must fit, or a save in a
+// scene with cuccos would index an empty span.
+static_assert(kMemfileBbPoolMax + 15 + sizeof(MemfileActor) * kMemfileActorsMax + 15 +
+                  sizeof(MemfileCucco) * kMemfileCuccosMax <=
+              kGameScratchBytes);
+
 bool capture_actors(MemfileSlot& slot, MemfilePool& pool) noexcept {
   if (!game::active_env().valid() || !actor_mgr())
     return true;
