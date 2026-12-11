@@ -196,6 +196,12 @@ void test_life_and_invincibility() {
   // actors_near leaves Link out.
   std::array<ActorNear, 4> near{};
   assert(actors_near_point({}, 10.0f, near) == 1 && near[0].ptr == kEnemy);
+  // Within radius 0 when exactly at the point; one whose position isn't a number is left out.
+  const Vec3 at = *mem.read<Vec3>(kEnemy + off::kActorPos);
+  assert(actors_near_point(at, 0.0f, near) == 1 && near[0].ptr == kEnemy);
+  assert(actors_near_point({at.x + 0.5f, at.y, at.z}, 0.0f, near) == 0);
+  assert(mem.write<Vec3>(kEnemy + off::kActorPos, {__builtin_nanf(""), 0.0f, 0.0f}).has_value());
+  assert(actors_near_point({}, 10.0f, near) == 0);
   set_active_env({});
 }
 

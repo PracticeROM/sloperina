@@ -370,9 +370,8 @@ usize actors_named(std::string_view name, std::span<uptr> out) noexcept {
 
 usize actors_near_point(Vec3 center, f32 radius, std::span<ActorNear> out) noexcept {
   const auto& env = active_env();
-  if (!env || out.empty() || radius <= 0.0f)
+  if (!env || out.empty())
     return 0;
-  const f32 r2 = radius * radius;
   const uptr link = link_actor();
   usize count = 0;
   // Running actors with a name, Link left out.
@@ -385,9 +384,8 @@ usize actors_near_point(Vec3 center, f32 radius, std::span<ActorNear> out) noexc
     auto pos = actor.read_at<Vec3>(off::kActorPos);
     if (!pos.has_value())
       return true;
-    const Vec3 d = *pos - center;
-    const f32 d2 = d.len_sq();
-    if (d2 > r2)
+    const f32 distance = (*pos - center).length();
+    if (!(distance <= radius))  // (a position that isn't a number: left out)
       return true;
 
     ActorInfo info{};
@@ -396,7 +394,7 @@ usize actors_near_point(Vec3 center, f32 radius, std::span<ActorNear> out) noexc
     const ActorNear entry{
         .ptr = actor.addr(),
         .pos = info.pos,
-        .distance = fast_sqrtf(d2),
+        .distance = distance,
         .name = info.name,
         .hp = info.hp,
         .max_hp = info.max_hp,
