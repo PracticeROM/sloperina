@@ -108,7 +108,7 @@ render::GamePic effective_icon(const MenuItem& it) noexcept {
   return it.icon;
 }
 
-// Translates `raw` and expands its "{bind_*}" placeholders.
+// Translates `raw` and expands its "{key}" placeholders.
 template <usize N>
 FixedString<N> expand_tr(std::string_view raw) noexcept {
   FixedString<N> out;

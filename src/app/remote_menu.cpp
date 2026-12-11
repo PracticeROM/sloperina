@@ -87,7 +87,7 @@ bool has_name(const MenuItem& it) noexcept {
          !std::holds_alternative<LabelData>(it.data);
 }
 
-// A label as the menu shows it: its binds' buttons in place of their {bind_<key>}.
+// A label as the menu shows it: its binds' buttons in place of their {key}.
 void shown_label(const MenuItem& it, StringSink& out) noexcept {
   FixedString<160> text;
   auto ts = text.sink();
