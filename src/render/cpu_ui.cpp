@@ -88,7 +88,8 @@ void TextPanel::clear(u32 bg) noexcept {
   cols = rows = 0;
   scroll_first = scroll_visible = scroll_total = scroll_top = 0;
   inner_first = inner_visible = inner_total = inner_top = 0;
-  crumb[0] = hint[0] = widest_label[0] = widest_value[0] = widest_hint[0] = '\0';
+  crumb[0] = hint[0] = widest_label[0] = widest_value[0] = widest_hint[0] = inner_widest[0] = '\0';
+  inner_indent = 0;
   for (auto& rm : row_meta) {
     rm = RowMeta{};
     rm.cursor_start = -1;

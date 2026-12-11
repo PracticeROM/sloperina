@@ -126,6 +126,57 @@ render::GamePic effective_icon(const MenuItem& it) noexcept {
   return it.icon;
 }
 
+// In a run of items (between two lines of text, at one indent) the labels line up round the game's
+// pictures of items: each item starts as far in as the run's pictures push the labels after them, less
+// its own. A checkbox doesn't push the others in. Not "return", nor rows laid out by their own text (an
+// icon first, gz's grid, no label).
+bool selectable(const MenuItem& it) noexcept {
+  if (std::holds_alternative<LabelData>(it.data) || std::holds_alternative<HeadingData>(it.data))
+    return false;
+  const auto* dv = std::get_if<DynamicValueData>(&it.data);
+  return !dv || dv->selectable;
+}
+
+bool lines_up(const MenuItem& it) noexcept {
+  return selectable(it) && !std::holds_alternative<BackData>(it.data) && it.gfx_icon == 0 &&
+         !it.grid && !it.label.empty();
+}
+
+usize picture_lead(const MenuItem& it) noexcept { return picture_shown(it) ? kPictureCells : 0; }
+
+usize label_pad(const MenuPage& p, usize index) noexcept {
+  const MenuItem& it = p.items[index];
+  if (!lines_up(it))
+    return 0;
+  usize most = picture_lead(it);
+  for (int dir = -1; dir <= 1; dir += 2) {
+    for (isize i = static_cast<isize>(index) + dir; i >= 0 && i < static_cast<isize>(p.items.size()); i += dir) {
+      const MenuItem& o = p.items[static_cast<usize>(i)];
+      if (!selectable(o) || o.indent != it.indent)
+        break;
+      if (lines_up(o) && picture_lead(o) > most)
+        most = picture_lead(o);
+    }
+  }
+  return most - picture_lead(it);
+}
+
+// The characters more a number's value can take than it does now (its maximum's).
+usize number_reserve(const MenuItem& it) noexcept {
+  FixedString<24> now, most;
+  if (const auto* ir = std::get_if<IntRangeData>(&it.data); ir && ir->ptr && !ir->format) {
+    now.cat(*ir->ptr);
+    most.cat(ir->max_val);
+  } else if (const auto* nd = std::get_if<NumberData>(&it.data); nd && nd->max && !nd->format && nd->get) {
+    const i32 v = nd->get(), max = nd->max();
+    if (v == kNumUnknown || max == kNumUnknown)
+      return 0;
+    now.cat(v);
+    most.cat(max);
+  }
+  return most.size() > now.size() ? most.size() - now.size() : 0;
+}
+
 // Translates `raw` and expands its "{key}" placeholders.
 template <usize N>
 FixedString<N> expand_tr(std::string_view raw) noexcept {
@@ -456,15 +507,20 @@ usize MenuSystem::effective_visible_rows() const noexcept {
 }
 
 void MenuSystem::item_line(const MenuItem& it, StringSink& out) noexcept {
-  const auto label = expand_tr<128>(it.label);
-  if (it.gfx_icon != 0)
-    out.append("# ");
+  // as long as gz's line on its grid: an icon (two cells for a folder or a floppy) and a space before the
+  // whole line, a checkbox's two cells, the game's picture (two cells) and a space before the label
+  FixedString<128> label;
   if (picture_shown(it))
-    out.append("## ");
+    label.append("## ");
+  label.append(expand_tr<128>(it.label).view());
+  if (const u8 k = it.gfx_icon; k != 0)
+    out.append(k == render::gfx_icon::kFolder || (k >= render::gfx_icon::kFolderAdd && k <= render::gfx_icon::kSaveAdd)
+                   ? "#. "
+                   : "# ");
   std::visit(Overloaded{
                  [&](const SubmenuData&) noexcept { out.cat(label.view(), " >"); },
                  [&](const ToggleData& t) noexcept {
-                   out.append(t.has_binding() && t.read() ? "[x]" : "[ ]");
+                   out.append(t.has_binding() && t.read() ? "[x" : "[ ");
                    if (t.text) {
                      FixedString<64> v;
                      auto vs = v.sink();
@@ -553,11 +609,13 @@ MenuSystem::Measured MenuSystem::measure(const MenuPage& p) const noexcept {
   me.title_rows = 1;
   me.hint_rows = 1;
   // The widest item line (from column 0), and a list inside's longest line.
-  for (const MenuItem& it : p.items) {
+  for (usize i = 0; i < p.items.size(); ++i) {
+    const MenuItem& it = p.items[i];
     FixedString<kGfxCols * 2> line;
     auto sink = line.sink();
     item_line(it, sink);
-    usize w = kItemCol + static_cast<usize>(it.indent) * kMenuIndent + line.size();
+    usize w = kItemCol + static_cast<usize>(it.indent) * kMenuIndent + label_pad(p, i) + line.size() +
+              number_reserve(it);
     if (const auto* ch = std::get_if<ChoiceData>(&it.data)) {  // room for its longest choice
       usize longest = 0;
       for (const auto opt : ch->options)
@@ -642,6 +700,9 @@ void MenuSystem::ensure_valid_cursor(MenuPage& p) noexcept {
       if ((found = is_selectable(p.items[i])))
         p.cursor = i;
     }
+    // a row of buttons reached from a line that isn't one: on its first button, as gz's move does
+    if (auto* b = found ? std::get_if<ButtonsData>(&p.items[p.cursor].data) : nullptr; b && b->n_parts > 1)
+      b->part = 0;
   }
   update_scroll(p);
 }
@@ -1307,6 +1368,8 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
   out.hint_rows = static_cast<u8>(out.has_any_hint ? me.hint_rows : 0);
   out.has_any_check = any_check;
   out.set_widest(widest_lbl.view(), widest_val.view(), widest_hint.view());
+  copy_to_array(out.inner_widest, p.inner_widest);
+  out.inner_indent = p.inner_indent;
 
   usize row = 2;
   auto emit_item = [&](usize i) {
@@ -1374,6 +1437,11 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                 append_max(num, ir.max_val);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), num.view());
               out.row_meta[row].is_choice = true;
+              if (!ir.format) {  // the value column keeps room for its maximum
+                FixedString<24> w;
+                w.cat(ir.max_val);
+                copy_to_array(out.row_meta[row].widest, w.view());
+              }
             },
             [&](const NumberData& nd) noexcept {
               FixedString<40> num;
@@ -1393,6 +1461,11 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                 append_max(num, max);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), num.view());
               out.row_meta[row].is_choice = true;
+              if (const i32 max = nd.max ? nd.max() : kNumUnknown; max != kNumUnknown && v != kNumUnknown && !nd.format) {
+                FixedString<24> w;
+                w.cat(max);
+                copy_to_array(out.row_meta[row].widest, w.view());
+              }
             },
             [&](const BindData& bd) noexcept {
               if (bd.cmd >= Command::Count) {
@@ -1403,6 +1476,7 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                   bm.is_recording(bd.cmd) ? bm.record_text() : format_bind(bm.bind(bd.cmd));
               out.put_text(28, row, btxt.view(), fg);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), btxt.view());
+              out.row_meta[row].is_choice = true;  // "< bind >"
             },
             [&](const ChoiceData& ch) noexcept {
               std::string_view val = "-";  // unknown
@@ -1414,6 +1488,10 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
               out.put_text(28, row, val, fg);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), val);
               out.row_meta[row].is_choice = true;
+              std::string_view longest;
+              for (const auto opt : ch.options)
+                longest = tr(opt).size() > longest.size() ? tr(opt) : longest;
+              copy_to_array(out.row_meta[row].widest, longest);
             },
             [&](const DynamicValueData& dv) noexcept {
               FixedString<64> val;

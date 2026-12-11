@@ -72,6 +72,7 @@ struct RowMeta {
   u8 gfx_icon = 0;
   std::array<char, 64> label{};
   std::array<char, 40> value{};
+  std::array<char, 24> widest{};  // the widest the value can be (a number's maximum, the longest choice)
 };
 
 struct TextPanel {
@@ -110,6 +111,8 @@ struct TextPanel {
   std::array<char, 64> widest_label{};
   std::array<char, 40> widest_value{};
   std::array<char, 256> widest_hint{};
+  std::array<char, 64> inner_widest{};  // a list inside: its longest line (on screen or not) ...
+  u8 inner_indent = 0;                  // ... at this indent
   std::array<RowMeta, kPanelRows> row_meta{};
   std::array<TextCell, kPanelCols * kPanelRows> cells{};
 

@@ -60,7 +60,23 @@ bool ctrl_tex_ready(int dev) noexcept {
   return dev >= 0 && dev < 3 && g_ctrl_ok[dev];
 }
 
+namespace {
+constinit f32 g_quad_scale = 1.0f, g_scale_x = 0.0f, g_scale_y = 0.0f;
+}  // namespace
+
+void set_quad_scale(f32 s, f32 ox, f32 oy) noexcept {
+  g_quad_scale = s;
+  g_scale_x = ox;
+  g_scale_y = oy;
+}
+
 Quad make_quad(f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept {
+  if (g_quad_scale != 1.0f) {
+    x = g_scale_x + (x - g_scale_x) * g_quad_scale;
+    y = g_scale_y + (y - g_scale_y) * g_quad_scale;
+    w *= g_quad_scale;
+    h *= g_quad_scale;
+  }
   Quad q{};
   q.x = x;
   q.y = y;

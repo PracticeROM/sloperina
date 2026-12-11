@@ -456,6 +456,12 @@ u32 shape_key(u32 kind, i32 a, i32 b = 0) noexcept {
   return kind | (static_cast<u32>(a) & 0xFFu) << 8 | (static_cast<u32>(b) & 0xFFu);
 }
 
+// A shape at (x, y), pixel-aligned as gz's atlas draws its shapes.
+void push_shape(const AtlasEntry* ae, f32 x, f32 y, f32 w, f32 h, GpuColor col) noexcept {
+  push_atlas_entry(ae, static_cast<f32>(static_cast<i32>(x + 0.5f)), static_cast<f32>(static_cast<i32>(y + 0.5f)), w,
+                   h, col);
+}
+
 // A chevron of height h (pointing across) or width h (up or down) with its middle at (x, y).
 void chevron_dir(int dir, f32 h, f32 x, f32 y, GpuColor col) noexcept {
   const i32 big = static_cast<i32>(h + 0.5f), small = static_cast<i32>(h * 0.56f + 0.5f);
@@ -465,7 +471,7 @@ void chevron_dir(int dir, f32 h, f32 x, f32 y, GpuColor col) noexcept {
   const i32 w = across ? small : big, hh = across ? big : small;
   const auto* ae = get_or_paint_shape_arg(kKeyChevron | static_cast<u32>(dir) << 16 | shape_key(0, w, hh), w,
                                           hh, paint_chevron_dir, &kDirs[dir]);
-  push_atlas_entry(ae, x - static_cast<f32>(w) / 2.0f, y - static_cast<f32>(hh) / 2.0f, static_cast<f32>(w),
+  push_shape(ae, x - static_cast<f32>(w) / 2.0f, y - static_cast<f32>(hh) / 2.0f, static_cast<f32>(w),
                    static_cast<f32>(hh), col);
 }
 
@@ -474,7 +480,7 @@ void cross_shape(bool plus, i32 size, f32 cx, f32 cy, GpuColor col) noexcept {
     return;
   const auto* ae = get_or_paint_shape_arg(shape_key(plus ? kKeyPlus : kKeyCross, size, size), size, size,
                                           paint_cross, plus ? &kDirs[0] : nullptr);
-  push_atlas_entry(ae, cx - static_cast<f32>(size) / 2.0f, cy - static_cast<f32>(size) / 2.0f,
+  push_shape(ae, cx - static_cast<f32>(size) / 2.0f, cy - static_cast<f32>(size) / 2.0f,
                    static_cast<f32>(size), static_cast<f32>(size), col);
 }
 
@@ -492,17 +498,17 @@ void boxed_icon(u8 c, f32 x, f32 y, f32 w, f32 h, GpuColor col) noexcept {
     if (s < 3)
       return;
     const f32 fx = x + (w - static_cast<f32>(s)) / 2.0f, fy = y + (h - static_cast<f32>(s)) / 2.0f;
-    push_atlas_entry(get_or_paint_shape(shape_key(kKeyFloppy, s, s), s, s, paint_floppy), fx, fy,
+    push_shape(get_or_paint_shape(shape_key(kKeyFloppy, s, s), s, s, paint_floppy), fx, fy,
                      static_cast<f32>(s), static_cast<f32>(s), col);
     if (c == gfx_icon::kSaveHere) {
       const i32 size = static_cast<i32>(static_cast<f32>(s) * 0.8f + 0.5f);
       const i32 outline = static_cast<i32>(static_cast<f32>(s) * 1.05f + 0.5f);
       const f32 bx = fx + static_cast<f32>(s) - static_cast<f32>(size) * 0.35f;
       const f32 by = fy + static_cast<f32>(s) - static_cast<f32>(size) * 0.4f;
-      push_atlas_entry(get_or_paint_shape(shape_key(kKeyTick, outline, outline), outline, outline, paint_tick),
+      push_shape(get_or_paint_shape(shape_key(kKeyTick, outline, outline), outline, outline, paint_tick),
                        bx - static_cast<f32>(outline) / 2.0f, by - static_cast<f32>(outline) / 2.0f,
                        static_cast<f32>(outline), static_cast<f32>(outline), shade);
-      push_atlas_entry(get_or_paint_shape(shape_key(kKeyTick, size, size), size, size, paint_tick),
+      push_shape(get_or_paint_shape(shape_key(kKeyTick, size, size), size, size, paint_tick),
                        bx - static_cast<f32>(size) / 2.0f, by - static_cast<f32>(size) / 2.0f,
                        static_cast<f32>(size), static_cast<f32>(size), green);
     }
@@ -531,7 +537,7 @@ void boxed_icon(u8 c, f32 x, f32 y, f32 w, f32 h, GpuColor col) noexcept {
       folder ? get_or_paint_shape(shape_key(kKeyFolder, sw, sh), sw, sh, paint_folder)
              : get_or_paint_shape_arg(shape_key(c == gfx_icon::kLock ? kKeyLock : kKeyUnlock, sw, sh), sw, sh,
                                       paint_lock, c == gfx_icon::kUnlock ? &kDirs[1] : nullptr);
-  push_atlas_entry(ae, fx, fy, static_cast<f32>(sw), static_cast<f32>(sh), col);
+  push_shape(ae, fx, fy, static_cast<f32>(sw), static_cast<f32>(sh), col);
   if (c == gfx_icon::kFolderUp) {  // a green ^ on its lower right corner, on a dark one a little bigger
     const f32 size = static_cast<f32>(sh) * 0.7f;
     const f32 bx = fx + static_cast<f32>(sw) - size * 0.5f, by = fy + static_cast<f32>(sh) - size * 0.4f;
@@ -549,7 +555,68 @@ void boxed_icon(u8 c, f32 x, f32 y, f32 w, f32 h, GpuColor col) noexcept {
   }
 }
 
+// gz's checkbox, rounded: its outline, or (arg set) filled.
+f32 box_distance(f32 px, f32 py, f32 s, f32 radius) noexcept {
+  const f32 half = s / 2.0f - 0.5f;
+  const f32 qx = (px - s / 2.0f < 0 ? s / 2.0f - px : px - s / 2.0f) - (half - radius);
+  const f32 qy = (py - s / 2.0f < 0 ? s / 2.0f - py : py - s / 2.0f) - (half - radius);
+  const f32 ox = qx > 0 ? qx : 0.0f, oy = qy > 0 ? qy : 0.0f;
+  return fast_sqrtf(ox * ox + oy * oy) + (qx > qy ? (qx < 0 ? qx : 0.0f) : (qy < 0 ? qy : 0.0f)) - radius;
+}
+
+void paint_box(u8* base, i32 ax, i32 ay, i32 w, i32 h, const void* arg) noexcept {
+  const f32 s = static_cast<f32>(w), line = s / 8.0f > 1.2f ? s / 8.0f : 1.2f;
+  paint_rg8(base, ax, ay, w, h, [&](f32 px, f32 py) noexcept {
+    const f32 d = box_distance(px, py, s, s * 0.24f);
+    const f32 edge = d + line / 2.0f < 0 ? -(d + line / 2.0f) : d + line / 2.0f;
+    return Rg8{255u, cov8(std::clamp(arg ? 0.5f - d : line / 2.0f + 0.5f - edge, 0.0f, 1.0f))};
+  });
+}
+
+constexpr u32 kKeyBox = 0xF12B0000u;
+constexpr u32 kKeyBoxFilled = 0xF12C0000u;
+
 }  // namespace
+
+void draw_gz_chevron(int dir, f32 h, f32 cx, f32 cy, GpuColor col) noexcept { chevron_dir(dir, h, cx, cy, col); }
+
+void draw_gz_cross(bool plus, i32 size, f32 cx, f32 cy, GpuColor col) noexcept {
+  cross_shape(plus, size, cx, cy, col);
+}
+
+void draw_gz_boxed_icon(u8 c, f32 x, f32 y, f32 w, f32 h, GpuColor col) noexcept { boxed_icon(c, x, y, w, h, col); }
+
+void draw_gz_checkbox(f32 x, f32 y, i32 size, bool on, GpuColor col) noexcept {
+  if (size < 4)
+    return;
+  const f32 sz = static_cast<f32>(size);
+  const f32 sx = static_cast<f32>(static_cast<i32>(x + 0.5f)), sy = static_cast<f32>(static_cast<i32>(y + 0.5f));
+  if (on) {
+    push_atlas_entry(get_or_paint_shape_arg(shape_key(kKeyBoxFilled, size, size), size, size, paint_box, &kDirs[0]),
+                     sx, sy, sz, sz, rgb_to_gpu(kCheckOnRgb, col.a));
+    push_atlas_entry(get_or_paint_shape(shape_key(kKeyTick, size, size), size, size, paint_tick), sx, sy, sz, sz,
+                     rgb_to_gpu(kBandDarkRgb, col.a));
+  } else {
+    push_atlas_entry(get_or_paint_shape_arg(shape_key(kKeyBox, size, size), size, size, paint_box, nullptr), sx, sy,
+                     sz, sz, GpuColor{col.r, col.g, col.b, 0.9f * col.a});
+  }
+}
+
+void draw_gz_centred_glyph(u32 cp, i32 gem, f32 cx, f32 cy, GpuColor col) noexcept {
+  const RasterGlyph* rg = game_font_glyph(FontFace::Glyphs, cp, gem);
+  if (!rg)
+    return;
+  const AtlasEntry* ae = get_atlas_glyph_plain(*rg);
+  if (!ae)
+    return;
+  // the pen and baseline that put its middle there, the glyph pixel-aligned on the pen as gz draws it
+  const f32 pen = cx - static_cast<f32>(rg->w) / 2.0f - static_cast<f32>(rg->xoff);
+  const f32 top = cy - static_cast<f32>(rg->h) / 2.0f;
+  const auto at = [&](f32 p) noexcept { return static_cast<f32>(static_cast<i32>(p + 0.5f) + rg->xoff); };
+  push_atlas_entry(ae, at(pen + 1.0f), top + 1.0f, static_cast<f32>(ae->w), static_cast<f32>(ae->h),
+                   GpuColor{0, 0, 0, 0.5f * col.a});
+  push_atlas_entry(ae, at(pen), top, static_cast<f32>(ae->w), static_cast<f32>(ae->h), col);
+}
 
 bool is_text_icon(u8 k) noexcept {
   return (k >= kCheckOff && k <= 0x09 && k != kWideRest) || k == gfx_icon::kRight || k == gfx_icon::kLeft ||

@@ -60,6 +60,7 @@ struct RasterGlyph {
   i32 xoff = 0;
   i32 yoff = 0;
   i32 advance = 0;
+  i32 advance64 = 0;  // in 1/64 pixel, as the pen moves
   u32 key = 0;
 };
 
@@ -77,5 +78,10 @@ void game_font_begin_draw() noexcept;
 bool game_font_draw_complete() noexcept;
 i32 game_font_ascent(FontFace face, i32 pixel_height) noexcept;
 i32 game_font_kern(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept;
+// The kerning between two characters in 1/64 pixel.
+i32 game_font_kern64(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept;
+// The size to draw text `height` pixels high (ascent plus descent) in, as gz picks it: a whole em, then
+// in this API's pixel heights (the same number for these faces, whose ascent plus descent is an em).
+i32 game_font_em_for_height(FontFace face, i32 height) noexcept;
 
 }  // namespace gz::render
