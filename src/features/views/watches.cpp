@@ -1,4 +1,5 @@
 #include "features/views/watches.hpp"
+#include "features/debug/menu_keys.hpp"
 
 #include <algorithm>
 #include <array>
@@ -161,9 +162,6 @@ constexpr char kIconAdd = '\x09';
 constexpr char kIconLock = static_cast<char>(0x80);
 constexpr char kIconUnlock = static_cast<char>(0x81);
 
-constexpr u32 kDpad = app::btn::DLeft | app::btn::DRight | app::btn::DUp | app::btn::DDown;
-constexpr u32 kRepeatDelay = 15;
-constexpr u32 kRepeatRate = 4;
 
 constexpr std::array<std::pair<u32, std::string_view>, 16> kButtonNames = {{
     {app::btn::A, "A"},       {app::btn::B, "B"},         {app::btn::X, "X"},
@@ -1152,10 +1150,12 @@ void WatchesFeature::on_ui_frame(render::CpuUiFrame& ui) noexcept {
   wf.x = watches_x;
   wf.y = watches_y;
   wf.corner = panel_corner(watches_corner);
+  // gz's panel has 26 rows; the header, over the first watch, takes one.
+  const usize fit = wf.rows.size() - (app::core_settings().watch_box_header ? 1 : 0);
   for (const WatchEntry& e : store().list) {
     if (e.hidden)
       continue;
-    if (wf.count >= wf.rows.size())
+    if (wf.count >= fit)
       break;
     auto& row = wf.rows[wf.count++];
     row = render::WatchRow{};
@@ -1467,35 +1467,20 @@ void WatchesFeature::scroll(int dir) noexcept {
   }
 }
 
-// gz's arrows: one row at once, then on while L is held.
+// gz's arrows: one row at once, then on with menu select's repeat while it is held.
 void WatchesFeature::start_scroll(int dir) noexcept {
   scroll(dir);
-  repeat_frames_ = 0;
   if (!app::menu_system().is_open())  // (a remote script's press)
     return;
   app::menu_system().start_edit(
       [this, dir](u32 held, u32, u32) noexcept {
-        if (!(held & app::btn::L))
+        if (!menu_select_held(held))
           return false;
-        ++repeat_frames_;
-        if (repeat_frames_ >= kRepeatDelay && (repeat_frames_ - kRepeatDelay) % kRepeatRate == 0)
+        if (menu_select_repeated())
           scroll(dir);
         return true;
       },
       dir < 0 ? "L: scroll the list up (held: keeps going)" : "L: scroll the list down (held: keeps going)");
-}
-
-u32 WatchesFeature::dpad_repeat(u32 held, u32 pressed) noexcept {
-  if (pressed & kDpad) {
-    repeat_frames_ = 0;
-    return pressed & kDpad;
-  }
-  if (!(held & kDpad))
-    return 0;
-  ++repeat_frames_;
-  if (repeat_frames_ >= kRepeatDelay && (repeat_frames_ - kRepeatDelay) % kRepeatRate == 0)
-    return held & kDpad;
-  return 0;
 }
 
 void WatchesFeature::tools_text(StringSink& out) const noexcept {
@@ -1521,10 +1506,9 @@ void WatchesFeature::start_custom_watch() noexcept {
     }
   custom_digit_ = kCustomDigits - 1;
   custom_editing_ = true;
-  repeat_frames_ = 0;
   app::menu_system().start_edit(
-      [this](u32 held, u32 pressed, u32) noexcept {
-        const bool go_on = custom_watch_edit(held, pressed);
+      [this](u32, u32, u32) noexcept {
+        const bool go_on = custom_watch_edit();
         if (!go_on)
           custom_editing_ = false;
         return go_on;
@@ -1534,16 +1518,16 @@ void WatchesFeature::start_custom_watch() noexcept {
 
 // d-left/right picks a digit (left of the first: the x), d-up/down changes it, L adds the watch
 // (on the x: gives it up).
-bool WatchesFeature::custom_watch_edit(u32 held, u32 pressed) noexcept {
+bool WatchesFeature::custom_watch_edit() noexcept {
   if (!custom_editing_)
     return false;
-  const u32 fired = dpad_repeat(held, pressed);
+  const u32 fired = menu_dirs_fired();
   const bool was_cancel = custom_digit_ == kCustomCancel;
   if (fired & app::btn::DLeft) {
     custom_digit_ = custom_digit_ > kCustomCancel ? custom_digit_ - 1 : kCustomCancel;
   } else if (fired & app::btn::DRight) {
     custom_digit_ = custom_digit_ < kCustomDigits - 1 ? custom_digit_ + 1 : kCustomDigits - 1;
-  } else if (custom_digit_ == kCustomCancel && (pressed & app::btn::L)) {
+  } else if (custom_digit_ == kCustomCancel && menu_select_pressed()) {
     render::post_notice("custom watch cancelled");
     return false;
   } else if (custom_digit_ == kCustomCancel) {
@@ -1553,7 +1537,7 @@ bool WatchesFeature::custom_watch_edit(u32 held, u32 pressed) noexcept {
     const uptr dir = (fired & app::btn::DUp) ? 1u : 15u;  // the digit goes round, without a carry
     const uptr digit = ((custom_addr_ >> shift & 0xFu) + dir) & 0xFu;
     custom_addr_ = (custom_addr_ & ~(uptr{0xF} << shift)) | digit << shift;
-  } else if (pressed & app::btn::L) {
+  } else if (menu_select_pressed()) {
     if (add_memory(custom_addr_, custom_type_))
       render::post_noticef("added watch %0*lx", kCustomDigits, static_cast<unsigned long>(custom_addr_));
     else
@@ -1562,8 +1546,8 @@ bool WatchesFeature::custom_watch_edit(u32 held, u32 pressed) noexcept {
   }
   if (was_cancel != (custom_digit_ == kCustomCancel))
     app::menu_system().start_edit(
-        [this](u32 h, u32 p, u32) noexcept {
-          const bool go_on = custom_watch_edit(h, p);
+        [this](u32, u32, u32) noexcept {
+          const bool go_on = custom_watch_edit();
           if (!go_on)
             custom_editing_ = false;
           return go_on;
@@ -1604,28 +1588,42 @@ void WatchesFeature::start_move(bool input) noexcept {
     x = kCornerStart[c][0];
     y = kCornerStart[c][1];
     corner = kPlaceCustom;
+    render::reset_panel_drawn_at(input ? render::MovedPanel::InputDisplay
+                                       : render::MovedPanel::Watches);
   }
   (input ? input_moving : watches_moving) = true;
   move_held_ = 0;
   app::core_settings().dirty = true;
   app::menu_system().start_edit(
-      [this, input](u32 held, u32 pressed, u32) noexcept { return move_panel(input, held, pressed); },
+      [this, input](u32 held, u32, u32) noexcept { return move_panel(input, held); },
       input ? "input display: d-pad moves it   L: done" : "watches: d-pad moves them   L: done", true);
 }
 
-bool WatchesFeature::move_panel(bool input, u32 held, u32 pressed) noexcept {
+bool WatchesFeature::move_panel(bool input, u32 held) noexcept {
   (input ? input_moving : watches_moving) = true;
-  if (pressed & app::btn::L) {
+  i32& x = input ? input_display_x : watches_x;
+  i32& y = input ? input_display_y : watches_y;
+  // The renderer keeps it whole on screen: follow that only when it really pushed it back (its
+  // value is rounded, so taking it every frame would make it creep).
+  constexpr i32 kRounding = 3;
+  const auto drawn = render::panel_drawn_at(input ? render::MovedPanel::InputDisplay
+                                                  : render::MovedPanel::Watches);
+  if (drawn.x >= 0 && (drawn.x - x > kRounding || x - drawn.x > kRounding))
+    x = drawn.x;
+  if (drawn.y >= 0 && (drawn.y - y > kRounding || y - drawn.y > kRounding))
+    y = drawn.y;
+  if (menu_select_pressed()) {
     move_held_ = 0;
     render::post_notice(input ? "input display moved" : "watches moved");
     return false;
   }
-  const i32 dx = ((held & app::btn::DRight) ? 1 : 0) - ((held & app::btn::DLeft) ? 1 : 0);
-  const i32 dy = ((held & app::btn::DDown) ? 1 : 0) - ((held & app::btn::DUp) ? 1 : 0);
+  const auto& b = app::binds();
+  const i32 dx = (b.held(app::Command::MenuRight, held) ? 1 : 0) -
+                 (b.held(app::Command::MenuLeft, held) ? 1 : 0);
+  const i32 dy = (b.held(app::Command::MenuDown, held) ? 1 : 0) -
+                 (b.held(app::Command::MenuUp, held) ? 1 : 0);
   move_held_ = dx || dy ? move_held_ + 1 : 0;
   const i32 step = glide_step(move_held_);
-  i32& x = input ? input_display_x : watches_x;
-  i32& y = input ? input_display_y : watches_y;
   x = std::clamp(x + dx * step, 0, kPosMax);
   y = std::clamp(y + dy * step, 0, kPosMax);
   if (dx || dy)
@@ -1901,8 +1899,11 @@ void WatchesFeature::on_settings(app::SettingsVisitor& v) noexcept {
       }
       if (id < static_cast<i64>(kBuiltinWatchCount)) {
         ids[n_ids++] = static_cast<i32>(id);
-        store().types[static_cast<usize>(id)] =
-            static_cast<u8>(type < 0 || type > kWatchTypeMax ? 0 : type);
+        // reduced by its types' count, as the menu steps it (none: left as it is)
+        const i64 n = static_cast<i64>(type_names(static_cast<i32>(id)).size());
+        if (n > 0)
+          store().types[static_cast<usize>(id)] =
+              static_cast<u8>((type < 0 || type > kWatchTypeMax ? 0 : type) % n);
         hidden[static_cast<usize>(id)] = hide != 0;
       }
       if (!p.empty() && p.front() == ',')

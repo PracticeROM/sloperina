@@ -157,7 +157,7 @@ enum class InputDisplayAttach : u8 {
 
 struct WatchRow {
   std::array<char, 16> label{};
-  std::array<char, 40> value{};
+  std::array<char, 41> value{};  // 40 characters, as gz's "%.40s"
   u32 rgb = 0;
   bool locked = false;
 };
@@ -169,7 +169,7 @@ struct WatchFrame {
   i32 x = 0;
   i32 y = 0;
   usize count = 0;
-  std::array<WatchRow, 24> rows{};
+  std::array<WatchRow, 26> rows{};  // gz's 26 rows, the header taking the first
 };
 
 struct LogNoticeEntry {
@@ -265,6 +265,18 @@ i32 menu_rows_fit() noexcept;
 bool drawn_on_screen() noexcept;
 void set_drawn_on_screen() noexcept;
 void set_menu_rows_fit(i32 rows) noexcept;
+
+// Where the renderer really drew a panel placed by hand (PanelCorner::Custom), in thousandths of
+// the visible area, after keeping it whole on screen; -1 until it has drawn it there since the
+// reset. The renderer sets it, moving the panel in the menu follows it.
+enum class MovedPanel : u8 { Watches, InputDisplay };
+struct PanelPlace {
+  i32 x = -1;
+  i32 y = -1;
+};
+PanelPlace panel_drawn_at(MovedPanel panel) noexcept;
+void set_panel_drawn_at(MovedPanel panel, i32 x, i32 y) noexcept;
+void reset_panel_drawn_at(MovedPanel panel) noexcept;
 
 // Rasterizes `panel` into `dst` (sized >= pixel_w * pixel_h * bpp) in the given NVN format.
 // Returns {pixel_w, pixel_h} or {0, 0} if unsupported/empty.
