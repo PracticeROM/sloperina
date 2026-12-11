@@ -220,13 +220,17 @@ bool read_actor_info(const GameEnv& env, platform::GamePtr<void> actor, ActorInf
   // game's, with a vtable in main.
   auto& mem = *env.mem;
   const uptr addr = actor.addr();
-  const uptr comps = readable(env, addr + off::kActorComponents, 8)
-                         ? mem.read_ptr(addr + off::kActorComponents).value_or(0)
-                         : 0;
-  const uptr life = readable(env, comps + off::kCompBase, 8)
-                        ? mem.read_ptr(comps + off::kCompBase).value_or(0)
-                        : 0;
-  if (life && readable(env, life, kLifeMax + 8)) {
+  const bool comps_ok = readable(env, addr + off::kActorComponents, 8);
+  const uptr comps = comps_ok ? mem.read_ptr(addr + off::kActorComponents).value_or(0) : 0;
+  const bool slot_ok = comps_ok && readable(env, comps + off::kCompBase, 8);
+  const uptr life = slot_ok ? mem.read_ptr(comps + off::kCompBase).value_or(0) : 0;
+  if (!slot_ok) {
+    info.life_read = LifeRead::NoComponents;
+  } else if (!life) {
+    info.life_read = LifeRead::NoLifeComponent;
+  } else if (!readable(env, life, kLifeMax + 8)) {
+    info.life_read = LifeRead::Unreadable;
+  } else {
     const uptr cur = mem.read_ptr(life + kLifeCurrent).value_or(0);
     const uptr top = mem.read_ptr(life + kLifeMax).value_or(0);
     if (readable(env, cur, kParamValue + 4) && readable(env, top, kParamValue + 4) &&
@@ -234,6 +238,9 @@ bool read_actor_info(const GameEnv& env, platform::GamePtr<void> actor, ActorInf
       info.hp = mem.read<i32>(cur + kParamValue).value_or(0);
       info.max_hp = mem.read<i32>(top + kParamValue).value_or(0);
       info.has_life = true;
+      info.life_read = LifeRead::Ok;
+    } else {
+      info.life_read = LifeRead::NoValues;
     }
   }
   if (info.has_life) {
@@ -437,17 +444,23 @@ bool actor_read(uptr target, ActorInfo& out) noexcept {
 bool actor_pack_name(uptr actor, FixedString<64>& out) noexcept {
   out.clear();
   const auto& env = active_env();
-  const auto name_p = env ? env.ptr(actor).follow(kActorPackName) : platform::GamePtr<void>{};
-  const auto name = name_p ? env.read_cstr<64>(name_p->addr()) : std::nullopt;
-  // A pack name is [A-Za-z0-9_]+ and must end within 63 characters.
-  if (!name || name->empty() || name->size() >= 63)
+  const auto name_p = env && actor ? env.ptr(actor).follow(kActorPackName) : platform::GamePtr<void>{};
+  std::array<u8, 64> raw{};
+  if (!name_p || !env.mem->read_bytes(name_p->addr(), raw).has_value())
     return false;
-  for (const char c : name->view()) {
+  // A pack name is [A-Za-z0-9_]+, ended within its 64 bytes.
+  for (usize i = 0; i < raw.size(); ++i) {
+    const char c = static_cast<char>(raw[i]);
+    if (!c) {
+      if (!i)
+        return false;
+      out.assign({reinterpret_cast<const char*>(raw.data()), i});
+      return true;
+    }
     if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'))
       return false;
   }
-  out = *name;
-  return true;
+  return false;
 }
 
 std::optional<u64> actor_instance_id(uptr actor) noexcept {
