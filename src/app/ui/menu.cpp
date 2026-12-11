@@ -1038,7 +1038,8 @@ void MenuSystem::activate_item() noexcept {
   MenuPage* p = page(current_page());
   if (!p || p->cursor >= p->items.size())
     return;
-  MenuItem& it = p->items[p->cursor];
+  // run from a copy: a handler that builds its page again overwrites the item (and its closure)
+  MenuItem it = p->items[p->cursor];
   std::visit(Overloaded{
                  [this](const SubmenuData& sm) noexcept { goto_page(sm.target_page); },
                  [](ToggleData& t) noexcept {

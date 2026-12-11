@@ -685,11 +685,11 @@ bool verb_do(std::string_view args, StringSink& out) noexcept {
   MenuItem* it = resolve_item(args, t, ps);
   if (!it)
     return fail(out, "do", problem.view());
-  const MenuItem before = *it;  // the action may build its page again
-  if (const auto p = choose(*it); !p.empty())
+  MenuItem item = *it;  // run from a copy: the action may build its page again over it
+  if (const auto p = choose(item); !p.empty())
     return fail(out, "do", p);
   const MenuItem* now = t.item();
-  kind_and_value(now ? *now : before, out, false);
+  kind_and_value(now ? *now : item, out, false);
   return true;
 }
 
@@ -703,11 +703,11 @@ bool verb_set(std::string_view args, StringSink& out) noexcept {
   MenuItem* it = resolve_item(trim_ascii(sv_slice(args, 0, eq)), t, ps);
   if (!it)
     return fail(out, "set", problem.view());
-  const MenuItem before = *it;  // the setter may build its page again
-  if (const auto p = assign(*it, trim_ascii(sv_slice(args, eq + 1))); !p.empty())
+  MenuItem item = *it;  // run from a copy: the setter may build its page again over it
+  if (const auto p = assign(item, trim_ascii(sv_slice(args, eq + 1))); !p.empty())
     return fail(out, "set", p);
   const MenuItem* now = t.item();
-  kind_and_value(now ? *now : before, out, true);
+  kind_and_value(now ? *now : item, out, true);
   return true;
 }
 
