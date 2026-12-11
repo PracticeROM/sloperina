@@ -196,6 +196,7 @@ bool pouch_button(usize slot, std::string_view choice, u32* prev_out) noexcept {
     return false;
   if (prev_out)
     *prev_out = *cur;
+  // true once the slot was read (*prev_out is good): a write that fails leaves the button as it was
   if (!choice.empty())
     (void)gd->set_enum(kButtonSlotHashes[slot], murmur3(choice));  // the caller redraws the HUD
   return true;
