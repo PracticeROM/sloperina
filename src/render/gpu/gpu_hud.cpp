@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "core/string.hpp"
+#include "render/gpu/ui_text.hpp"
 
 namespace gz::render::gpu {
 
@@ -69,7 +70,7 @@ void draw_watches_at_gpu(const WatchFrame& watches, f32 x, f32 y, f32 band_w, f3
   const f32 rx = x + band_w - fr - pad_x;
   f32 cy = y + pad_y;
   if (watches.show_header) {
-    push_text(cx, cy + (cap_h - static_cast<f32>(cap_px)) * 0.38f, "watches", FontFace::Bold,
+    push_text(cx, cy + (cap_h - static_cast<f32>(cap_px)) * 0.38f, ui_tr("watches"), FontFace::Bold,
               cap_px, rgb_to_gpu(kTitleRgb, 0.92f));
     draw_faded_strip(cx, rx, cy + cap_h - 2.5f * fp_px, 1.0f * fp_px, 0.02f, 0.35f, kTitleRgb,
                      0.55f);
@@ -79,7 +80,7 @@ void draw_watches_at_gpu(const WatchFrame& watches, f32 x, f32 y, f32 band_w, f3
     const auto& r = watches.rows[i];
     const f32 ty = cy + (row_h - static_cast<f32>(row_px)) * 0.5f;
     push_text(cx, ty, r.label.data(), FontFace::Regular, row_px, rgb_to_gpu(kDimRgb, 1.0f));
-    const u32 vcol = r.locked ? kNoticeRgb : (r.rgb ? r.rgb : kNormalRgb);
+    const u32 vcol = r.rgb ? r.rgb : kNormalRgb;
     const f32 vw = measure_text(r.value.data(), FontFace::Regular, row_px);
     push_text(rx - vw, ty, r.value.data(), FontFace::Regular, row_px, rgb_to_gpu(vcol, 1.0f));
     cy += row_h;

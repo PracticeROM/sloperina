@@ -7,6 +7,8 @@
 #include "core/state_machine.hpp"
 #include "core/string.hpp"
 #include "platform/log.hpp"
+#include "render/gpu/ui_text.hpp"
+#include "render/scene_depth.hpp"
 
 namespace gz::app {
 
@@ -85,6 +87,14 @@ void format_int_value(const IntRangeData& ir, i32 val, StringSink& out) noexcept
     ir.format(val, out);
   else
     out.cat(val);
+}
+
+// A number's "/ max", drawn after its value's chevrons.
+void append_max(FixedString<40>& value, i32 max) noexcept {
+  FixedString<16> after;
+  after.cat("/ ", max);
+  value.push_back(render::gpu::kValueAfter);
+  value.append(after.view());
 }
 
 render::GamePic effective_icon(const MenuItem& it) noexcept {
@@ -357,6 +367,7 @@ void MenuItems::reset_pool() noexcept {
 }
 
 void MenuSystem::reset() noexcept {
+  render::gpu::set_ui_translator([](std::string_view en) noexcept { return tr(en); });
   pages_.clear();
   MenuItems::reset_pool();
   stack_.clear();
@@ -1113,6 +1124,9 @@ void MenuSystem::handle_binds(BindManager& bm, u32 held, u32 pressed) noexcept {
 }
 
 void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
+  // the render thread's notices, shown from the game's thread (each frame, the menu open or not)
+  if (const char* later = render::scene_depth_take_notice())
+    render::post_notice(later);
   render_rows(out, scale);
   log_menu(out.visible ? &out : nullptr);
 }
@@ -1215,16 +1229,20 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
           widest_val.assign(topt);
       }
     } else if (const auto* ir = std::get_if<IntRangeData>(&it.data)) {
-      FixedString<32> tmp;
+      FixedString<40> tmp;
       auto s = tmp.sink();
       format_int_value(*ir, ir->max_val, s);
+      if (!ir->format)
+        append_max(tmp, ir->max_val);
       if (tmp.size() > widest_val.size())
         widest_val.assign(tmp.view());
     } else if (const auto* nd = std::get_if<NumberData>(&it.data); nd && nd->max && !nd->format) {
-      FixedString<32> tmp;
+      FixedString<40> tmp;
       const i32 max = nd->max();
-      if (max != kNumUnknown)
+      if (max != kNumUnknown) {
         tmp.cat(max);
+        append_max(tmp, max);
+      }
       if (tmp.size() > widest_val.size())
         widest_val.assign(tmp.view());
     } else if (const auto* bd = std::get_if<BindData>(&it.data)) {
@@ -1301,15 +1319,17 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                 out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view());
                 return;
               }
-              FixedString<32> num;
+              FixedString<40> num;
               auto sink = num.sink();
               format_int_value(ir, *ir.ptr, sink);
               out.put_text(30, row, num.view(), fg);
+              if (!ir.format)  // "< v > / max"
+                append_max(num, ir.max_val);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), num.view());
               out.row_meta[row].is_choice = true;
             },
             [&](const NumberData& nd) noexcept {
-              FixedString<32> num;
+              FixedString<40> num;
               const i32 v = nd.get ? nd.get() : kNumUnknown;
               if (v == kNumUnknown) {
                 num.append("-");
@@ -1320,6 +1340,10 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                 num.cat(v);
               }
               out.put_text(30, row, num.view(), fg);
+              // "/ max" only for a plain number whose maximum is known
+              if (const i32 max = nd.max ? nd.max() : kNumUnknown;
+                  nd.max && max != kNumUnknown && v != kNumUnknown && !nd.format)
+                append_max(num, max);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), num.view());
               out.row_meta[row].is_choice = true;
             },

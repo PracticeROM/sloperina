@@ -5,6 +5,7 @@
 
 #include "core/string.hpp"
 #include "platform/time.hpp"
+#include "render/gpu/ui_text.hpp"
 
 namespace gz::render::gpu {
 
@@ -158,6 +159,78 @@ int wrap_and_draw_hint(f32 x, f32 y, f32 max_w, f32 line_h, std::string_view tex
   return lines;
 }
 
+// A row's value and what follows its chevrons (kValueAfter: a number's "/ max").
+struct ValueParts {
+  std::string_view shown, after;
+};
+ValueParts value_parts(std::string_view v) noexcept {
+  const usize k = v.find(kValueAfter);
+  if (k == std::string_view::npos)
+    return {v, {}};
+  return {sv_slice(v, 0, k), sv_slice(v, k + 1)};
+}
+
+f32 value_width(std::string_view v, FontFace face, i32 px) noexcept {
+  const ValueParts p = value_parts(v);
+  f32 w = measure_text(p.shown, face, px);
+  if (!p.after.empty())
+    w += measure_text(" ", face, px) + measure_text(p.after, face, px);
+  return w;
+}
+
+// A number as gz's columns have them: digits, with . , - + : % / x.
+bool numeric_word(std::string_view w) noexcept {
+  bool digit = false;
+  for (const char c : w) {
+    if (c >= '0' && c <= '9')
+      digit = true;
+    else if (c != '.' && c != ',' && c != '-' && c != '+' && c != ':' && c != '%' && c != '/' && c != 'x')
+      return false;
+  }
+  return digit;
+}
+
+// A line laid out on gz's cells: each run of text (up to two spaces) starts at its cell, its words a
+// space apart, and a number that padding puts in a column ends at its cell (gz's right-aligned
+// columns: x, y and z one width each). Returns its width.
+f32 draw_or_measure_cells(f32 x, f32 y, std::string_view s, FontFace face, i32 px, GpuColor col,
+                          bool draw) noexcept {
+  const f32 cw = text_cell_w(px);
+  const f32 sp = measure_text(" ", face, px);
+  f32 end = x;
+  usize c = 0;
+  while (c < s.size()) {
+    if (s[c] == ' ') {
+      ++c;
+      continue;
+    }
+    usize run = c;
+    while (run < s.size() && !(s[run] == ' ' && (run + 1 >= s.size() || s[run + 1] == ' ')))
+      ++run;
+    const bool padded = c >= 2 && s[c - 1] == ' ' && s[c - 2] == ' ';
+    f32 pen = x + static_cast<f32>(c) * cw;
+    for (usize w = c; w < run;) {
+      usize we = w;
+      while (we < run && s[we] != ' ')
+        ++we;
+      const std::string_view word = sv_slice(s, w, we - w);
+      const f32 ww = measure_text(word, face, px);
+      f32 wx = w == c ? pen : pen + sp;
+      if (w == c && padded && numeric_word(word))
+        wx = x + static_cast<f32>(we) * cw - ww;
+      if (draw)
+        push_text(wx, y, word, face, px, col);
+      pen = wx + ww;
+      w = we < run ? we + 1 : we;
+    }
+    end = pen > end ? pen : end;
+    c = run;
+  }
+  return end - x;
+}
+
+bool has_cells(std::string_view s) noexcept { return s.find("  ") != std::string_view::npos; }
+
 // Scaled pixel sizes, row heights and paddings for one panel (all derived from fp_px).
 struct MenuMetrics {
   f32 fp_px;
@@ -220,7 +293,10 @@ MenuMetrics make_menu_metrics(const TextPanel& panel, f32 fp_px) noexcept {
   m.scroll_gutter = 10.0f * fp_px;
   m.indent_step = 10.0f * fp_px;
   m.check_size = 8.2f * fp_px;
-  m.check_shift = panel.has_any_check ? (m.check_size + 5.0f * fp_px) : 0.0f;
+  bool any_check = panel.has_any_check;
+  for (usize r = 2; r < panel.rows && r < kPanelRows && !any_check; ++r)
+    any_check = panel.row_meta[r].kind == RowKind::ToggleOn || panel.row_meta[r].kind == RowKind::ToggleOff;
+  m.check_shift = any_check ? (m.check_size + 5.0f * fp_px) : 0.0f;
   m.select_over = 4.5f * fp_px;
 
   bool any_icon = false;
@@ -248,17 +324,19 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
   f32 val_col_w = 0.0f;
   const std::string_view wval(panel.widest_value.data());
   if (!wval.empty()) {
-    val_col_w = measure_text(wval, FontFace::Bold, m.item_px) + 22.0f * fp_px;
+    val_col_w = value_width(wval, FontFace::Bold, m.item_px) + 22.0f * fp_px;
   }
   for (usize r = 2; r < panel.rows && r < kPanelRows; ++r) {
     const auto& rm = panel.row_meta[r];
     if (rm.label[0] == '\0')
       continue;
-    const f32 lw = measure_text(rm.label.data(), FontFace::Bold, m.item_px) + m.check_shift +
-                   m.icon_col_w + static_cast<f32>(rm.indent) * m.indent_step;
+    const std::string_view lbl(rm.label.data());
+    const f32 lw = (has_cells(lbl) ? draw_or_measure_cells(0.0f, 0.0f, lbl, FontFace::Bold, m.item_px, {}, false)
+                                   : measure_text(lbl, FontFace::Bold, m.item_px)) +
+                   m.check_shift + m.icon_col_w + static_cast<f32>(rm.indent) * m.indent_step;
     if (lw > label_col_w) label_col_w = lw;
     if (rm.value[0] != '\0') {
-      const f32 vw = measure_text(rm.value.data(), FontFace::Bold, m.item_px) + 22.0f * fp_px;
+      const f32 vw = value_width(rm.value.data(), FontFace::Bold, m.item_px) + 22.0f * fp_px;
       if (vw > val_col_w) val_col_w = vw;
     }
   }
@@ -427,8 +505,11 @@ void draw_row_line(const RowCtx& c, const RowMeta& rm, f32 ry) noexcept {
   const f32 ly = ry + (m.line_row_h - static_cast<f32>(m.line_px)) * 0.5f;
   const u32 lcol = rm.plain ? kNormalRgb : kDimRgb;
   const f32 lx = c.list_x + static_cast<f32>(rm.indent) * m.indent_step;
-  if (rm.label[0] != '\0')
-    push_text(lx, ly, rm.label.data(), FontFace::Regular, m.line_px, rgb_to_gpu(lcol, c.content_alpha));
+  const std::string_view lbl(rm.label.data());
+  if (has_cells(lbl))
+    (void)draw_or_measure_cells(lx, ly, lbl, FontFace::Regular, m.line_px, rgb_to_gpu(lcol, c.content_alpha), true);
+  else if (!lbl.empty())
+    push_text(lx, ly, lbl, FontFace::Regular, m.line_px, rgb_to_gpu(lcol, c.content_alpha));
   if (rm.value[0] != '\0') {
     const f32 vw = measure_text(rm.value.data(), FontFace::Regular, m.line_px);
     push_text(c.val_right - vw, ly, rm.value.data(), FontFace::Regular, m.line_px,
@@ -548,106 +629,17 @@ void draw_row_game_icon(const RowCtx& c, const RowMeta& rm, f32 ry, f32 icon_x) 
   }
 }
 
-// Vector UI glyph (folder, folder+, folder-, folder-up, save, save+, remove, lock).
+// The item's icon (render::gfx_icon) in the icon column, as gz's icon characters are drawn.
 void draw_row_gfx_icon(const RowCtx& c, const RowMeta& rm, f32 ry, f32 icon_x,
                        u32 text_rgb) noexcept {
   const MenuMetrics& m = c.m;
-  const f32 content_alpha = c.content_alpha;
-  const f32 sz = m.item_row_h * 0.72f;
-  const f32 gx = icon_x + (m.icon_col_w - 2.5f * m.fp_px - sz) * 0.5f;
-  const f32 gy = ry + (m.item_row_h - sz) * 0.5f;
-  const f32 st = sz * 0.12f > 1.0f ? sz * 0.12f : 1.0f;
-  const GpuColor ic = rgb_to_gpu(text_rgb, content_alpha * 0.92f);
-  // gz's accents: green for adding and up, red for removing.
-  const GpuColor accent = rgb_to_gpu(0x5CD65Cu, content_alpha);
-  auto draw_folder_base = [&]() {
-    // Folder tab (top-left) + outline body.
-    push_rect(gx, gy + sz * 0.12f, sz * 0.42f, sz * 0.18f, ic);
-    push_rect(gx, gy + sz * 0.26f, sz, st, ic);
-    push_rect(gx, gy + sz * 0.86f - st, sz, st, ic);
-    push_rect(gx, gy + sz * 0.26f, st, sz * 0.60f, ic);
-    push_rect(gx + sz - st, gy + sz * 0.26f, st, sz * 0.60f, ic);
-  };
-  auto draw_save_base = [&]() {
-    // Floppy / save card outline + shutter + label slot.
-    push_rect_outline(gx + sz * 0.08f, gy + sz * 0.08f, sz * 0.84f, sz * 0.84f, st, ic);
-    push_rect(gx + sz * 0.26f, gy + sz * 0.14f, sz * 0.42f, sz * 0.24f, ic);
-    push_rect(gx + sz * 0.24f, gy + sz * 0.58f, sz * 0.52f, sz * 0.24f,
-              rgb_to_gpu(text_rgb, content_alpha * 0.45f));
-  };
-  switch (rm.gfx_icon) {
-    case gfx_icon::kFolder:
-      draw_folder_base();
-      break;
-    case gfx_icon::kFolderAdd:
-      draw_folder_base();
-      push_rect(gx + sz * 0.34f, gy + sz * 0.52f, sz * 0.32f, st, accent);
-      push_rect(gx + sz * 0.50f - st * 0.5f, gy + sz * 0.38f, st, sz * 0.32f, accent);
-      break;
-    case gfx_icon::kFolderRemove: {
-      draw_folder_base();
-      const GpuColor red = rgb_to_gpu(0xF04A4Au, content_alpha);
-      push_rect(gx + sz * 0.32f, gy + sz * 0.52f, sz * 0.36f, st, red);
-      break;
-    }
-    case gfx_icon::kFolderUp:
-      draw_folder_base();
-      push_rect(gx + sz * 0.50f - st * 0.5f, gy + sz * 0.42f, st, sz * 0.32f, accent);
-      push_rect(gx + sz * 0.34f, gy + sz * 0.44f, sz * 0.32f, st, accent);
-      break;
-    case gfx_icon::kSave:
-      draw_save_base();
-      break;
-    case gfx_icon::kSaveHere:
-    case gfx_icon::kSaveAdd:
-      draw_save_base();
-      push_rect(gx + sz * 0.34f, gy + sz * 0.66f, sz * 0.32f, st, accent);
-      push_rect(gx + sz * 0.50f - st * 0.5f, gy + sz * 0.52f, st, sz * 0.32f, accent);
-      break;
-    case gfx_icon::kRemove: {
-      const GpuColor red = rgb_to_gpu(0xF04A4Au, content_alpha);
-      push_rect(gx + sz * 0.18f, gy + sz * 0.46f, sz * 0.64f, st * 1.2f, red);
-      break;
-    }
-    case gfx_icon::kLock:
-      push_rect(gx + sz * 0.18f, gy + sz * 0.44f, sz * 0.64f, sz * 0.46f, ic);
-      push_rect(gx + sz * 0.28f, gy + sz * 0.14f, sz * 0.44f, st, ic);
-      push_rect(gx + sz * 0.28f, gy + sz * 0.14f, st, sz * 0.30f, ic);
-      push_rect(gx + sz * 0.72f - st, gy + sz * 0.14f, st, sz * 0.30f, ic);
-      break;
-    case gfx_icon::kUnlock:  // the shackle swung open
-      push_rect(gx + sz * 0.18f, gy + sz * 0.44f, sz * 0.64f, sz * 0.46f, ic);
-      push_rect(gx + sz * 0.50f, gy + sz * 0.06f, sz * 0.44f, st, ic);
-      push_rect(gx + sz * 0.50f, gy + sz * 0.06f, st, sz * 0.38f, ic);
-      push_rect(gx + sz * 0.94f - st, gy + sz * 0.06f, st, sz * 0.16f, ic);
-      break;
-    case gfx_icon::kAdd:
-      push_rect_outline(gx + sz * 0.08f, gy + sz * 0.08f, sz * 0.84f, sz * 0.84f, st, ic);
-      push_rect(gx + sz * 0.26f, gy + sz * 0.50f - st * 0.5f, sz * 0.48f, st, accent);
-      push_rect(gx + sz * 0.50f - st * 0.5f, gy + sz * 0.26f, st, sz * 0.48f, accent);
-      break;
-    case gfx_icon::kUp:
-      push_tri_2d(gx + sz * 0.5f, gy + sz * 0.22f, gx + sz * 0.86f, gy + sz * 0.72f,
-                  gx + sz * 0.14f, gy + sz * 0.72f, accent);
-      break;
-    case gfx_icon::kDown:
-      push_tri_2d(gx + sz * 0.14f, gy + sz * 0.28f, gx + sz * 0.86f, gy + sz * 0.28f,
-                  gx + sz * 0.5f, gy + sz * 0.78f, ic);
-      break;
-    case gfx_icon::kLeft:
-      draw_chevron(gx + sz * 0.25f, gy + sz * 0.15f, sz * 0.7f, false, ic);
-      break;
-    case gfx_icon::kRight:
-      draw_chevron(gx + sz * 0.35f, gy + sz * 0.15f, sz * 0.7f, true, ic);
-      break;
-    case gfx_icon::kWrench:  // a handle and an open jaw
-      push_line(gx + sz * 0.22f, gy + sz * 0.80f, gx + sz * 0.62f, gy + sz * 0.40f, st * 1.6f, ic);
-      draw_disc(gx + sz * 0.68f, gy + sz * 0.32f, sz * 0.22f, ic);
-      draw_disc(gx + sz * 0.78f, gy + sz * 0.22f, sz * 0.10f, rgb_to_gpu(kBandDarkRgb, content_alpha));
-      break;
-    default:
-      break;
-  }
+  const u8 k = rm.gfx_icon;
+  const bool wide = k == gfx_icon::kFolder || (k >= gfx_icon::kFolderAdd && k <= gfx_icon::kSaveAdd);
+  const int cells = wide ? 2 : 1;
+  const f32 col_w = m.icon_col_w - 2.5f * m.fp_px;
+  const f32 w = static_cast<f32>(cells) * text_cell_w(m.item_px);
+  (void)draw_text_icon(k, cells, icon_x + (col_w - w) * 0.5f, ry + m.item_row_h * 0.5f, m.item_px,
+                       rgb_to_gpu(text_rgb, c.content_alpha), true);
 }
 
 // Right-hand value / submenu chevron / < value > choice chevrons.
@@ -664,26 +656,28 @@ void draw_row_value(const RowCtx& c, const RowMeta& rm, f32 ry, f32 text_y, Font
                  rgb_to_gpu(rm.selected ? kSelectedRgb : kNormalRgb,
                             (rm.selected ? 1.0f : 0.55f) * content_alpha));
   } else if (rm.value[0] != '\0') {
-    const std::string_view val(rm.value.data());
-    const f32 vw = draw_or_measure_rich_text(0.0f, text_y, val, face, item_px,
-                                             rgb_to_gpu(text_rgb, content_alpha),
-                                             rgb_to_gpu(text_rgb, content_alpha), false);
+    const ValueParts parts = value_parts(rm.value.data());
+    const std::string_view val = parts.shown;
+    const GpuColor tcol = rgb_to_gpu(text_rgb, content_alpha);
+    const f32 vw = draw_or_measure_rich_text(0.0f, text_y, val, face, item_px, tcol, tcol, false);
     if (rm.is_choice && !is_toggle) {
+      f32 right = val_right;
+      if (!parts.after.empty()) {  // "< v > / max"
+        const f32 aw = measure_text(parts.after, face, item_px);
+        push_text(right - aw, text_y, parts.after, face, item_px, tcol);
+        right -= aw + measure_text(" ", face, item_px);
+      }
       const f32 ch_h = static_cast<f32>(item_px) * 0.72f;
       const f32 ch_w = ch_h * 0.65f;
       const f32 ch_gap = 3.5f * fp_px;
       const f32 ch_y = ry + (m.item_row_h - ch_h) * 0.5f;
       const GpuColor ch_col = rgb_to_gpu(rm.selected ? kSelectedRgb : kNormalRgb,
                                          (rm.selected ? 0.95f : 0.50f) * content_alpha);
-      draw_chevron(val_right - ch_w, ch_y, ch_h, true, ch_col);
-      draw_or_measure_rich_text(val_right - ch_w - ch_gap - vw, text_y, val, face, item_px,
-                                rgb_to_gpu(text_rgb, content_alpha),
-                                rgb_to_gpu(text_rgb, content_alpha), true);
-      draw_chevron(val_right - ch_w - ch_gap - vw - ch_gap - ch_w, ch_y, ch_h, false, ch_col);
+      draw_chevron(right - ch_w, ch_y, ch_h, true, ch_col);
+      draw_or_measure_rich_text(right - ch_w - ch_gap - vw, text_y, val, face, item_px, tcol, tcol, true);
+      draw_chevron(right - ch_w - ch_gap - vw - ch_gap - ch_w, ch_y, ch_h, false, ch_col);
     } else {
-      draw_or_measure_rich_text(val_right - vw, text_y, val, face, item_px,
-                                rgb_to_gpu(text_rgb, content_alpha),
-                                rgb_to_gpu(text_rgb, content_alpha), true);
+      draw_or_measure_rich_text(val_right - vw, text_y, val, face, item_px, tcol, tcol, true);
     }
   }
 }
