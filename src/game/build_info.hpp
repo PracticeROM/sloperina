@@ -185,6 +185,18 @@ struct BuildOffsets {
   ReqOff bsa_set_action_verb;
   ReqOff aal_system_ptr;
 
+  ReqOff gd_getint;             // GameData GetInt(mgr, &out, hash)
+  ReqOff vt_int_field;          // the Int type's objects vtable (GameData ready)
+  ReqOff equip_slot_fn;         // equips one item slot (the ocarina's)
+  ReqOff ragdoll_controller;    // (link object): Link's ragdoll controller, null if none
+  ReqOff voxel_mgr_ptr;         // the ground map's owner slot (void check)
+  ReqOff caption_update;        // (CaptionMgr): its per-frame update
+  ReqOff player_camera_holder;  // [[main+this]+0x38]: the player camera's actor handle
+  ReqOff player_camera_arrive;  // (camera component): a map arrival's camera rebuild + snap
+  ReqOff actor_request_delete;  // requestDelete(actor, reason)
+  ReqOff lifter_drop;           // LifterComponent drop
+  ReqOff ai_controller_update;  // AIController::update(ctrl, dt0, dt1)
+
   std::array<LinkPath, 5> link_paths;
 };
 
