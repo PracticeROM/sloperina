@@ -931,7 +931,7 @@ bool SaveBackupFeature::make_backup(platform::IFileSystem& fs, std::string_view 
   if (fs.open_scoped_dir(to.view(), platform::OpenDirMode::All).has_value())
     fail_code("couldn't make", to.view(), kPathAlreadyExists);  // not menu text
   else if (auto made = fs.create_dir(to.view()); !made.has_value())
-    fail_code("couldn't make", to.view(), fs.last_result());
+    fail_code("couldn't make", to.view(), fs.last_result());  // not menu text
   else
     copy_tree(fs, root.view(), to.view(), 0);
   if (trim)
