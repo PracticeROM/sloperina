@@ -16,7 +16,9 @@ typedef enum {
   W_DROWN_STATE, /* "drown state": ... idle, drowning, fading out, hidden, respawned... */
   W_RESPAWN_X, W_RESPAWN_Y, W_RESPAWN_Z, /* "respawn x/y/z": ... where it's put back (its respawn point ring's
                                           * centre; drownview_respawn_point) */
-  W_VOID_PHASE, /* "void phase": the void check's 10-frame ray counter (0-9; void_phase_address) */
+  W_VOID_PHASE, /* "void phase": the void check's 10-frame ray counter (0-9; voidmap_phase_address) */
+  W_VOIDED_PHASE, /* "voided phase": the void phase the frame Link last voided far from the ground
+                   * (voidmap_void_phase; - before any) */
   W_COUNT /* append only: built-in IDs are saved in settings.ini */
 } watch_t;
 
@@ -67,8 +69,6 @@ bool watch_entry_is_locked(const watch_entry_t *e);
 bool watch_toggle_lock(int index);
 /* JS Height's f32: [[link_actor() + 0x270] + 0x358] + 0x18E8 (false while a pointer is missing) */
 bool js_height_address(uintptr_t *addr);
-/* the void phase's s32: [[link_actor() + 0x270] + 0x460] + 0x1160 (false while a pointer is missing) */
-bool void_phase_address(uintptr_t *addr);
 bool watch_entry_address(const watch_entry_t *e, uintptr_t *addr, int *mw_type);
 void watch_move(int index, int dir);              /* up (-1) or down (+1) the list */
 void watch_set_label(int index, const char *label); /* "" = its own name again */

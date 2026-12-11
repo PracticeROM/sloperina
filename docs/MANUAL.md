@@ -308,6 +308,7 @@ is a deadly one, or when nothing is underneath and that nearest cell is 8 units 
 | **deadly cells** | **Red**: columns over the cells that void Link at once. A column runs from its cell (including deep cells more than 48 units below Link) up to the next mapped ground over it, and expands 0.6 units outward into adjacent unmapped air to match the game's 3×3 downward probe. On by default. |
 | **8 unit fence** | **Orange**: a ring 8 units round the ground cell the game is holding for Link now. With nothing underfoot, Link voids on leaving it; it turns **red** when that happens. The rule only measures sideways, so the real boundary has no top or bottom: 4 units of it are drawn at Link's height. A line runs from Link to the cell while Link is off the map. On by default. |
 | **where the fence moves** | Translucent ground shading around Link showing whether standing there will shift the 8-unit fence's anchor point: **green** where one of the game's 64 ground-map rays finds a closer mapped surface in 3D (moving the fence safely), **red** where the check fails and the fence stays frozen (or would snap ≥ 8 units sideways while off the map). On by default. |
+| **phase rays** | The rays the game casts this frame to look for a nearer ground cell. It has 64 of them, all round Link, and casts a tenth of them each frame (6 or 7, chosen by the **void phase**, 0 to 9: rays phase, phase + 10, … up to 63), or all 64 at once while it holds no cell. They're drawn from Link's middle out to the distance of the held cell (a ray only counts if it hits nearer), 24 units at most: **green** to where one hits the ground map (the held cell moves there), **red** where it misses, **orange** until the ground map round Link has been read. Off by default. |
 | **void areas** | **Purple**: the areas placed in the map that void whatever is inside them, **red** while Link is in one. The holes down into grottos are made the same way and are drawn too (thin discs at the hole). On by default. |
 | **map's outer box** | **Cyan**: the sides and bottom floor 5 units outside the ground map's outer bounding box (`VolumeStatsAABB`), shown when Link is within 28 units of a wall or floor; turns **red** if Link crosses outside and voids. On by default. |
 | **through the scenery** | Also draw all of it where the scenery is in front (otherwise it's hidden behind the scenery, in the game's style). |
@@ -404,7 +405,7 @@ Under the list:
 
 - **📁 (known watches)**: the built-in watches: x, y, z, facing, move angle, speed, y speed, camera angle /
   pitch / distance, input, stick, lag, timer, frame, map, air wall, jump height, safety, safety flags, time of
-  day, door closes, drown timer, fade timer, respawn in, drown state, respawn x / y / z, void phase. Each can be in the list once. **door closes** is for the
+  day, door closes, drown timer, fade timer, respawn in, drown state, respawn x / y / z, void phase, voided phase. Each can be in the list once. **door closes** is for the
   door chosen in the actor browser (its **close timer watch**), and **drown state**, **drown timer**, **fade timer**
   **respawn in** and **respawn x** / **y** / **z** for the animal chosen there (its **drown timer watches**): added from here, they show
   **-** until one is. They're not kept for the next start, since that door or animal will be gone by then.
@@ -414,7 +415,10 @@ Under the list:
   **time of day** is the game's clock: **24h** as a gossip stone tells it (`21:05`, the default), **12h**
   (`9:05 PM`) or **sec**, the seconds into the day (0 to 86399). **N/A** while there's no clock (not in play).
   **void phase** is the void check's 10-frame counter (0 to 9), which picks the rays its far ground probe casts
-  that frame.
+  that frame (**phase rays** in the void out menu draws them); **N/A** while there's no Link. It can be locked (0 to
+  9), which pins the probe to one set of rays: the one after the locked phase (phase + 1, 0 after 9), as the game
+  counts on before it casts. **voided phase** is the void phase of the frame
+  Link last voided for being too far from the ground (the fence, not a deadly cell), **-** until he has.
 - **+ (custom watch)**: a watch of any memory address. Type the address (D-pad left / right: digit, up / down:
   change it), **L** to add. It starts from your last memory watch, as in gz. One watch per address. Changed your
   mind? **B**, or D-pad left past the first digit to the **x** that takes the folder's place and **L**: no watch is
