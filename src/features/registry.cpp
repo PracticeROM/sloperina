@@ -95,7 +95,8 @@ using K = FrameStepKind;
 // before the air walls draw what they found; levitate before position (a position load's settle
 // hold is counted from the next frame) and both before the locks; return to title right after the
 // warp, before event skip and the memfiles; cheats and the inventory after every feature; the
-// settings, the log and the flag log's second pass after them. The last four have no frame work.
+// settings, the log and the flag log's second pass after them. Of the last four only the memory
+// viewer has frame work (its arrow kept on its row).
 // Only the cucco test and the flag log have end-of-frame work.
 constinit const std::array<FrameStep, 44> kFrameOrder{{
     {K::Frame, &features::g_actors_menu},

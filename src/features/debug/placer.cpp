@@ -747,7 +747,9 @@ std::optional<Vec3> PlacerFeature::spot() const noexcept {
 }
 
 bool PlacerFeature::start(PlacerMode m, std::string_view actor_name) noexcept {
-  if (mode != PlacerMode::Off)  // from one mode straight to the other: the camera stays
+  // From one mode straight to the other: the first is stopped (the view back on Link, unless the free
+  // camera was flying before it), and the second starts from there.
+  if (mode != PlacerMode::Off)
     stop();
   const bool flying = freecam_feature().enabled;
   std::array<f64, 3> eye_now{}, at_now{};
