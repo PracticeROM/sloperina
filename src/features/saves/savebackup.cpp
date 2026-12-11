@@ -195,7 +195,12 @@ void copy_file(platform::IFileSystem& fs, std::string_view from, std::string_vie
     fail_code("couldn't open", from, fs.last_result());  // not menu text
     return;
   }
-  const i64 size = in->size().value_or(0);
+  const auto got_size = in->size();
+  if (!got_size.has_value()) {  // not copied as an empty file
+    fail_code("couldn't read", from, fs.last_result());  // not menu text
+    return;
+  }
+  const i64 size = *got_size;
   (void)fs.delete_file(to);
   if (auto made = fs.create_file(to, size); !made.has_value()) {
     fail_code("couldn't make", to, fs.last_result());  // not menu text
