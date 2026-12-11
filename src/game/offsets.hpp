@@ -18,7 +18,6 @@ inline constexpr u32 kActorPos = 0x31C;      // Vec3 position (the feet)
 inline constexpr u32 kActorRot = 0x328;      // 3x3 f32 rotation (row-major)
 
 // Base (life / hit) component fields.
-inline constexpr u32 kBaseHitFlag = 0xF4;    // u32
 inline constexpr u32 kBaseHitLevel = 0x2D1;  // u8 requested hit reaction (2 = small, 4 = huge)
 
 // Player component fields.

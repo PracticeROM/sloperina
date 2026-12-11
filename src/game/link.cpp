@@ -121,16 +121,6 @@ platform::GamePtr<f32> link_js_height_ptr() noexcept {
   return env.ptr<f32>(addr);
 }
 
-bool link_set_hit_level(u8 level, bool reset_flag) noexcept {
-  const auto& env = active_env();
-  const uptr hit = env ? actor_component(*env.mem, link_actor(), off::kCompBase) : 0;
-  if (!hit)
-    return false;
-  if (reset_flag)
-    (void)env.mem->write<u32>(hit + off::kBaseHitFlag, 0u);
-  return env.mem->write<u8>(hit + off::kBaseHitLevel, level).has_value();
-}
-
 LinkState read_link_state() noexcept {
   LinkState s{};
   if (auto f = link_facing(); f.has_value()) {
@@ -176,6 +166,13 @@ u32 frame_counter() noexcept {
   if (!env)
     return 0;
   return env.main_ptr<u32>(env.build->frame_counter).read().value_or(0u);
+}
+
+u32 frame_counter_direct() noexcept {
+  const auto& env = active_env();
+  if (!env)
+    return 0;
+  return *reinterpret_cast<const volatile u32*>(env.main_base + env.build->frame_counter);
 }
 
 }  // namespace gz::game

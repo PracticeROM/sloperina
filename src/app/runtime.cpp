@@ -17,14 +17,14 @@
 #include "build_info.hpp"
 #include "features/debug/actors_menu.hpp"
 #include "features/debug/flaglog.hpp"
+#include "features/debug/frametrace.hpp"
 #include "features/debug/freecam.hpp"
 #include "features/debug/placer.hpp"
-#include "features/link/hsstore.hpp"
 #include "features/link/levitate.hpp"
-#include "features/link/ragdoll.hpp"
 #include "features/link/title.hpp"
 #include "features/saves/savebackup.hpp"
 #include "features/views/markers.hpp"
+#include "features/views/trail.hpp"
 #include "features/views/watches.hpp"
 #include "game/builds.hpp"
 #include "game/camera.hpp"
@@ -112,15 +112,16 @@ const char* verify_patch(uptr main_base, const game::BuildOffsets& build) noexce
 }
 
 void log_hook(const char* err, const char* what) noexcept {
-  platform::log_printf("%s %s", what, err ? "failed" : "installed");
+  std::array<char, 64> line{};
+  std::snprintf(line.data(), line.size(), "%s %s", what, err ? "failed" : "installed");
+  platform::log_raw(line.data());
   if (err)
     platform::log_raw(err);
 }
 
 void reset_binds() noexcept {
   binds().reset_defaults();
-  core_settings().dirty = true;
-  platform::log_raw("binds reset to defaults");
+  render::post_notice("commands: back to their defaults");
 }
 
 void reload_language() noexcept {
@@ -132,12 +133,10 @@ void reload_language() noexcept {
   const std::string_view code =
       (idx >= 0 && static_cast<usize>(idx) < kLangCodes.size()) ? kLangCodes[idx] : "en";
   if (!lang_table().load_from_fs(platform::sd_fs(), code))
-    platform::log_printf("language %.*s: no lang file, using english", static_cast<int>(code.size()),
-                         code.data());
+    core_settings().lang_index = 0;  // its file couldn't be read: english, and saved so
 }
 
 constinit FixedString<64> g_about_heading{};
-constinit FixedString<64> g_about_date{};
 
 constexpr std::array<std::string_view, 4> kSizeOptions = {
     "auto", "small (2x)", "medium (2.5x)", "large (3x)",
@@ -226,10 +225,7 @@ void build_menu_settings(MenuBuilder& ms_sub) noexcept {
                 (i >= 0 && static_cast<usize>(i) < g_lang_menu_count) ? g_lang_menu_codes[static_cast<usize>(i)] : 0;
           },
           std::span<const std::string_view>(g_lang_menu_names.data(), g_lang_menu_count),
-          []() noexcept {
-            core_settings().dirty = true;
-            reload_language();
-          })
+          []() noexcept { reload_language(); })
       .hint("files in sd:/sloperinaGZ/lang (see lang/template.json)")
       .choice(
           "size",
@@ -238,13 +234,12 @@ void build_menu_settings(MenuBuilder& ms_sub) noexcept {
             return (sc == 32 || sc == 2) ? 1 : sc == 40 ? 2 : (sc == 48 || sc == 3) ? 3 : 0;
           },
           [](i32 i) noexcept { core_settings().menu_scale = kSizeValues[static_cast<usize>(i)]; },
-          kSizeOptions, []() noexcept { core_settings().dirty = true; })
+          kSizeOptions, {})
       .hint("text size of the menu, watches and log (auto: for the screen)")
       .choice(
           "background opacity",
           []() noexcept { return std::clamp(core_settings().menu_opacity / 10, 0, 10); },
-          [](i32 i) noexcept { core_settings().menu_opacity = i * 10; }, kOpacityOptions,
-          []() noexcept { core_settings().dirty = true; })
+          [](i32 i) noexcept { core_settings().menu_opacity = i * 10; }, kOpacityOptions, {})
       .hint("the backdrop's opacity")
       .setting_toggle("hide in game menus", cs.hide_in_game_menus)
       .hint("no watches, input display or log over the game's pause screen and map")
@@ -252,12 +247,14 @@ void build_menu_settings(MenuBuilder& ms_sub) noexcept {
       .hint("no watches, input display or log while the game's item wheel is up")
       .setting_toggle("hide world overlays over item wheel", cs.hide_world_over_item_wheel)
       .hint("air walls, void out, save positions and hook fade out while the item wheel is up (off: they stay as they were when it opened)")
+      .log_label("hide world overlays over item wheel:")
       .setting_toggle("watches while exploring", cs.watches_while_exploring)
       .hint("keep the watches on screen in the explorer, browsing actors, placing and the free camera")
       .setting_toggle("input display while exploring", cs.input_display_while_exploring)
       .hint("keep the input display on screen in the explorer, browsing actors, placing and the free camera")
       .setting_toggle("switch keyboard", cs.system_keyboard)
       .hint("name things with the Switch's own keyboard (stick, L/R cursor, B delete, + done; the game waits meanwhile); off: sloperinaGZ's")
+      .log_label("switch keyboard:")
       .setting_toggle("watch box header", cs.watch_box_header)
       .hint("a small \"watches\" header over the watches box, underlined");
 }
@@ -267,8 +264,10 @@ void build_frame_advance_settings(MenuBuilder& fa) noexcept {
   fa.heading("frame advance options")
       .setting_toggle("enabled", cs.frame_advance)
       .hint("in game, tap {advance}: pause; tap: a frame; hold: frames; {run}: run (settings > rebind commands)")
+      .log_label("frame advance")
       .setting_toggle("in pause screen", cs.frame_advance_in_pause)
       .hint("lets {advance} start frame advance in the game's pause screen (off: the game gets it)")
+      .log_label("frame advance in pause screen")
       .setting_toggle("pause icon", cs.pause_display)
       .hint("gz's pause display at the top left while paused")
       .end_group();
@@ -293,12 +292,19 @@ void build_settings(MenuBuilder& sub) noexcept {
       .submenu("frame advance", build_frame_advance_settings)
       .submenu("rebind commands", build_rebind_commands);
   sub.setting_toggle("remote control", cs.remote_control)
-      .hint("run the scripts a tool writes to sloperinaGZ/remote/cmd.txt on the SD card (tools/remote.py)");
+      .hint("run the scripts a tool writes to sloperinaGZ/remote/cmd.txt on the SD card (tools/remote.py)")
+      .log_label("remote control:");
 }
 
 void build_about(MenuBuilder& about) noexcept {
   about.heading(g_about_heading.view())
-      .label(g_about_date.view())
+      .dynamic_value("",
+                     [](StringSink& out) noexcept {
+                       std::array<char, 96> buf{};
+                       std::snprintf(buf.data(), buf.size(),
+                                     lang_table().translate_fmt("Build Date: %s").data(), kBuildWhen);
+                       out.cat(std::string_view(buf.data()));
+                     })
       .indent(0)
       .end_group()
       .blank()
@@ -309,8 +315,6 @@ void build_about(MenuBuilder& about) noexcept {
 void build_menu_tree() noexcept {
   g_about_heading.assign("sloperinaGZ - ");
   g_about_heading.cat(kBuildVersion);
-  g_about_date.assign("Build Date: ");
-  g_about_date.cat(kBuildWhen);
 
   auto& ms = menu_system();
   ms.reset();
@@ -593,6 +597,10 @@ bool fa_tools_frame(BindManager& bm, platform::NpadInput& inp, bool menu_open) n
   return false;
 }
 
+// The debugging captures the render thread made, written on the game's thread before a script's
+// lines are read, also while the game is held and with remote control off.
+void write_captures() noexcept { features::frametrace_feature().on_frame(false); }
+
 void publish_ui_frame(MenuSystem& ms, const BindManager& bm) noexcept;
 
 // Holds the game's thread here while paused, running the menu and the panels, until a frame is let
@@ -624,6 +632,7 @@ void fa_hold_game(platform::NpadInput& inp, BindManager& bm, MenuSystem& ms) noe
     bm.update(inp.held());
     // A script's lines run while the game is held too: its step lets a frame through, with its own
     // input; its run, or remote control turned off while it holds the game, lets the game go on.
+    write_captures();
     remote.tick(fs, arb, true);
     if (remote.take_run() ||
         (g_fa.by_remote && !core_settings().frame_advance && !core_settings().remote_control)) {
@@ -649,8 +658,10 @@ void fa_hold_game(platform::NpadInput& inp, BindManager& bm, MenuSystem& ms) noe
     const bool open = menu_has_input(ms);
     features::actors_menu_feature().on_frame(open);
     // A camera tool (from the menu, or the free camera's bind): the game goes on with its world stopped.
-    if (!open && bm.triggered(Command::Freecam))
+    if (!open && bm.triggered(Command::Freecam)) {
       (void)features::freecam_feature().set_enabled(true);
+      features::freecam_feature().on_input(arb);  // the game's controller is the camera's from now
+    }
     if (fa_tool_wanted() && game::pause_freeze(true)) {
       g_fa.tools_frozen = true;
       g_fa.tools_ending = false;
@@ -907,19 +918,34 @@ void publish_overlay3d() noexcept {
   ch.publish();
 }
 
-// The features' frame in registry order, but for the flag log (its first pass is run before the
-// controller is read) and the hookshot storage, which runs before ragdoll.
-template <typename Fn>
-void for_each_frame_feature(Fn&& fn) noexcept {
-  Feature* const flaglog = &features::flaglog_feature();
-  Feature* const hsstore = &features::hsstore_feature();
-  Feature* const ragdoll = &features::ragdoll_feature();
-  for (Feature* f : feature_registry()) {
-    if (!f || f == flaglog || f == hsstore)
-      continue;
-    if (f == ragdoll)
-      fn(*hsstore);
-    fn(*f);
+// The frame's steps in the original's order (frame_order()); a feature's input flags are set right
+// after its frame, from what that frame decided.
+void run_frame_steps(MenuSystem& ms, platform::InputArbitrator& arb) noexcept {
+  for (const FrameStep& step : frame_order()) {
+    switch (step.kind) {
+      case FrameStepKind::Frame:
+        step.feature->on_frame(ms.is_open());
+        step.feature->on_input(arb);
+        break;
+      case FrameStepKind::FrameEnd:
+        step.feature->on_frame_end();
+        break;
+      case FrameStepKind::GamePatch:
+        game::game_patch_frame();
+        break;
+      case FrameStepKind::Jobs:
+        job_queue().tick();
+        break;
+      case FrameStepKind::GameImage:
+        render::game_image_frame();
+        break;
+      case FrameStepKind::Settings:
+        settings_frame(platform::sd_fs(), menu_has_input(ms));
+        break;
+      case FrameStepKind::LogFlush:
+        settings_log_frame(platform::sd_fs());
+        break;
+    }
   }
 }
 
@@ -943,27 +969,18 @@ void on_frame() noexcept {
   if (!g_fa.paused)
     arb.clear_force();
   // A script's lines, as if pressed or chosen now: before the menu and the features see the frame.
+  write_captures();
   remote_controller().tick(platform::sd_fs(), arb);
 
   g_fa.menu_was_open = menu_has_input(ms);  // a press that closes the menu isn't frame advance's
   menu_controls(bm, ms, inp);
-  const bool open = menu_has_input(ms);
 
-  arb.block_game = open;
+  arb.block_game = menu_has_input(ms);
   arb.hide_from_game = 0;
-  for_each_feature([&](Feature& f) { f.on_input(arb); });
-  settings_frame(platform::sd_fs(), open);
-
-  game::game_patch_frame();
-  render::game_image_frame();
-  settings_log_frame(platform::sd_fs());
-
-  for_each_frame_feature([&](Feature& f) { f.on_frame(ms.is_open()); });
-  job_queue().tick();
+  run_frame_steps(ms, arb);
 
   publish_ui_frame(ms, bm);
   publish_overlay3d();
-  for_each_feature([](Feature& f) { f.on_frame_end(); });
 
   // Last: the frame's work is done before the game is held.
   const bool was_paused = g_fa.paused;
@@ -1008,19 +1025,22 @@ __attribute__((used)) void ootgz_module_init() {
   gz::app::g_runtime.main_base = main_base;
   gz::game::set_active_env({&gz::platform::safe_mem(), main_base, build});
   // the game's frame counter, in each log line's stamp
-  gz::platform::log_set_frame_counter([]() noexcept -> gz::u32 { return gz::game::frame_counter(); });
+  gz::platform::log_set_frame_counter([]() noexcept -> gz::u32 { return gz::game::frame_counter_direct(); });
 
   *reinterpret_cast<volatile gz::uptr*>(main_base + build->hook_slot) =
       reinterpret_cast<gz::uptr>(&ootgz_frame_entry);
   gz::platform::log_raw(build->version);
   gz::platform::log_raw("frame hook installed");
+  auto& trail = gz::features::trail_feature();  // before the hooks, as its checks are logged
+  if (const char* terr = trail.on_module_init(main_base))
+    gz::platform::log_raw(terr);
 
   // main's imports: NVN for drawing, nn::hid to hide input while the menu is open
   gz::app::log_hook(gz::render::nvn_hook_game(main_base), "NVN hook");
   // Game file patches are registered by features (lank) before main's nn::fs imports are wrapped.
   auto& savebackup = gz::features::savebackup_feature();
-  gz::app::for_each_feature([main_base, &savebackup](gz::app::Feature& f) {
-    if (&f == &savebackup)
+  gz::app::for_each_feature([main_base, &savebackup, &trail](gz::app::Feature& f) {
+    if (&f == &savebackup || &f == &trail)
       return;
     if (const char* ferr = f.on_module_init(main_base))
       gz::platform::log_raw(ferr);

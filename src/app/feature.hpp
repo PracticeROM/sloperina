@@ -67,6 +67,27 @@ consteval FeatureVerb feature_verb(std::string_view name,
 // Provided by src/features/registry.cpp (or empty default in minimal builds).
 std::span<Feature* const> feature_registry() noexcept;
 
+// One step of the frame hook's work, in the original's order: a feature's frame (its input flags
+// set right after it), a feature's end of frame, or one of the runtime's own steps between them.
+enum class FrameStepKind : u8 {
+  Frame,      // on_frame, then on_input
+  FrameEnd,   // on_frame_end
+  GamePatch,  // the search for copies of switched game files
+  Jobs,       // the job queue's step
+  GameImage,  // the game's pictures, a little each frame
+  Settings,   // settings.ini saved when changed
+  LogFlush,   // log.txt written
+};
+
+struct FrameStep {
+  FrameStepKind kind;
+  Feature* feature = nullptr;
+};
+
+// The frame's steps between the menu and frame advance (registry.cpp). The flag log's first pass
+// and the debugging captures' write come before the controller is read, outside this list.
+std::span<const FrameStep> frame_order() noexcept;
+
 template <typename Fn>
   requires std::is_invocable_v<Fn&, Feature&>
 void for_each_feature(Fn&& fn) noexcept {
