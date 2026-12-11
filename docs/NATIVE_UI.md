@@ -173,8 +173,8 @@ font (`1`) were removed from the menu in 0.0.6.1: a saved `1` loads as the game'
     hold up the rest. What ran out of memory is tried again 10, 30, 60 and 120 s later, then every 5 minutes,
     8 times at most. Tried again, the archive's pictures' memory is taken with its stream, and it's only
     decoded if 4 MB more are free for the game then.
-  - Once made, they're kept on the SD card, `sloperinaGZ/cache/pictures-<version>.bin` (4.8 MB) and
-    `icons-<version>.bin` (1.2 MB): the pictures as they're drawn, after a header with what they were made from
+  - Once made, they're kept on the SD card, `sloperinaGZ/cache/pictures-<version>-cpp.bin` (4.8 MB) and
+    `icons-<version>-cpp.bin` (1.2 MB): the pictures as they're drawn, after a header with what they were made from
     (this module's version, the pictures' names, the archive's size or the icon files' sizes) and a checksum,
     written last. Later starts read them (3 ms on the Mac) with no more memory than they keep. A file that
     isn't right is deleted and made afresh. The SD card's data goes through a 64 KiB buffer of the module's
