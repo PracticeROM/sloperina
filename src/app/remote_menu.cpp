@@ -607,6 +607,13 @@ void menu_line(StringSink& out) noexcept {
     if (const MenuPage* p = ms.page(stack[i]))
       out.cat(p->title);
   }
+  if (const auto& k = ui::osk(); k.active()) {  // gz's keyboard: a page over the one it came from
+    out.cat(stack.size() > 1 ? "/" : "", k.title(), "] cursor=@", k.row(), " kind=", k.row() == 6 ? "back" : "action",
+            " editing=0 line=[");
+    k.row_line(out);
+    out.cat("]\n");
+    return;
+  }
   const MenuPage* p = ms.page(ms.current_page());
   const MenuItem* it = p && p->cursor < p->items.size() ? &p->items[p->cursor] : nullptr;
   out.cat("] cursor=@", p ? p->cursor : 0, " kind=", it ? kind_name(*it) : std::string_view("-"));

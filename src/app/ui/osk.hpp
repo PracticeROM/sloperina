@@ -31,6 +31,11 @@ class OskState {
   void render(render::TextPanel& panel) const noexcept;
 
   constexpr std::string_view text() const noexcept { return text_.view(); }
+  constexpr std::string_view title() const noexcept { return title_.view(); }
+  // The keyboard as gz's menu page: the row the cursor is on (0 the text line ... 6 return) and that
+  // row's line.
+  constexpr i32 row() const noexcept { return nav_row_; }
+  void row_line(StringSink& out) const noexcept;
   constexpr usize cursor() const noexcept { return cursor_; }
 
  private:

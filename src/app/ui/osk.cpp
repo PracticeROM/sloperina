@@ -175,6 +175,24 @@ OskResult OskState::update_binds(BindManager& bm) noexcept {
   return OskResult::Active;
 }
 
+void OskState::row_line(StringSink& out) const noexcept {
+  if (nav_row_ == 0) {
+    out.cat(text_.view(), '_');
+  } else if (nav_row_ <= kKeyRows) {
+    const auto row = (shift_ ? kRowsUpper : kRowsLower)[static_cast<usize>(nav_row_ - 1)];
+    for (usize c = 0; c < row.size(); ++c) {
+      if (c > 0)
+        out.push_back(' ');
+      out.push_back(row[c]);
+    }
+  } else if (nav_row_ == 5) {
+    for (i32 i = 0; i < kCmdCount; ++i)
+      out.cat(i ? " " : "", i == 0 && shift_ ? std::string_view("SHIFT") : kCmds[static_cast<usize>(i)]);
+  } else {
+    out.append(tr("return"));
+  }
+}
+
 void OskState::render(render::TextPanel& panel) const noexcept {
   if (!active_)
     return;
