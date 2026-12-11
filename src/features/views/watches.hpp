@@ -2,6 +2,7 @@
 
 #include <array>
 #include <optional>
+#include <span>
 #include <string_view>
 
 #include "app/feature.hpp"
@@ -13,86 +14,89 @@
 
 namespace gz::features {
 
-// Stable built-in watch IDs (must stay stable for settings.ini persistence).
+// The built-in watches. Their ids are saved in settings.ini (watch_list, watch_label_<id>): append
+// only.
 enum class BuiltinWatch : u8 {
   X = 0,
-  Y = 1,
-  Z = 2,
-  Speed = 3,
-  YSpeed = 4,
-  Facing = 5,
-  Health = 6,
-  Rupees = 7,
-  Magic = 8,
-  Map = 9,
-  Age = 10,
-  Frame = 11,
-  Timer = 12,
-  Lag = 13,
-  Action = 14,
-  OnGround = 15,
-  Airwall = 16,
-  JsHeight = 17,
-  Safety = 18,
-  SafetyFlags = 19,
-  TimeOfDay = 20,
-  DoorClose = 21,
-  Drown = 22,
-  FadeOut = 23,
-  Respawn = 24,
-  DrownState = 25,
-  RespawnX = 26,
-  RespawnY = 27,
-  RespawnZ = 28,
-  Count = 29,
+  Y,
+  Z,
+  Facing,
+  MoveAngle,
+  Speed,
+  YSpeed,
+  CameraAngle,
+  CameraPitch,
+  CameraDist,
+  Input,
+  Stick,
+  Lag,
+  Timer,
+  Frame,
+  Map,
+  Airwall,
+  JsHeight,
+  Safety,
+  SafetyFlags,
+  TimeOfDay,
+  DoorClose,   // "door closes": the door chosen in the actor browser: frames before it shuts
+  Drown,       // "drown timer": the cucco, dog or horse chosen in the actor browser
+  FadeOut,     // "fade timer"
+  Respawn,     // "respawn in"
+  DrownState,  // "drown state"
+  RespawnX,    // where it's put back
+  RespawnY,
+  RespawnZ,
+  Count,
 };
 
 inline constexpr usize kBuiltinWatchCount = static_cast<usize>(BuiltinWatch::Count);
+// A list entry's id: a built-in watch, or this for a memory watch.
+inline constexpr i16 kWatchMemory = static_cast<i16>(kBuiltinWatchCount);
 inline constexpr usize kWatchLabelMax = 12;
+inline constexpr usize kWatchMax = 32;
 
+// A memory watch's type: its size and how it's shown.
 enum class WatchType : u8 {
   U8 = 0,
-  I8,
+  S8,
+  X8,
   U16,
-  I16,
+  S16,
+  X16,
   U32,
-  I32,
+  S32,
+  X32,
   F32,
-  Hex32,
-  Hex64,
+  X64,
+  Count,
+  I8 = S8,
+  I16 = S16,
+  I32 = S32,
+  Hex32 = X32,
+  Hex64 = X64,
 };
 
-enum class InputDisplayStyle : i32 {
-  Off = 0,
-  Row = 1,
-  Pro = 2,
-  Minimal = 3,
+inline constexpr usize kWatchTypeCount = static_cast<usize>(WatchType::Count);
+
+// One watch of the list: a built-in one (each at most once) or a memory watch (at most one per
+// address; not saved, since addresses change every time the game starts). All-zero by default so
+// the list stays in .bss.
+struct WatchEntry {
+  i16 id = 0;      // BuiltinWatch, or kWatchMemory
+  u8 type = 0;     // a memory watch's WatchType
+  uptr addr = 0;   // a memory watch's address
+  FixedString<kWatchLabelMax + 1> label{};  // the user's name for it, or ""
+  bool hidden = false;   // kept in the list but not shown on screen
+  bool locked = false;   // held at locked_value each frame (not saved)
+  u8 locked_size = 0;    // bytes written each frame (1, 2, 4 or 8); 0 for the special locks
+  u64 locked_value = 0;  // little-endian bytes captured when locked (or the clock's seconds)
 };
 
-struct MemoryWatch {
-  uptr addr = 0;
-  WatchType type = WatchType::U8;  // all-zero defaults keep the watch list in .bss
-  FixedString<24> label{};
-  bool locked = false;
-  u64 locked_raw = 0;
-  bool hidden = false;
-};
-
-struct BuiltinWatchEntry {
-  BuiltinWatch id = BuiltinWatch::X;
-  bool enabled = false;
-  bool locked = false;
-  f64 locked_val = 0.0;
-  u32 locked_u32 = 0;
-  u8 format = 0;  // 0=default, 1=hex, 2=rad, 3=flags, 4=m:s
-  FixedString<kWatchLabelMax + 1> custom_label{};
-};
-
-// WatchesFeature's watch lists, kept in a separate all-zero global so they stay in .bss (the
-// feature has a vptr, which puts its whole object in .data).
+// WatchesFeature's list, in a separate all-zero global so it stays in .bss (the feature has a
+// vptr, which puts its whole object in .data).
 struct WatchesStore {
-  std::array<BuiltinWatchEntry, kBuiltinWatchCount> builtins{};
-  FixedVec<MemoryWatch, 16> custom{};
+  FixedVec<WatchEntry, kWatchMax> list{};
+  std::array<u8, kBuiltinWatchCount> types{};  // each built-in watch's display type
 };
 
 class WatchesFeature final : public app::Feature {
@@ -110,49 +114,74 @@ class WatchesFeature final : public app::Feature {
   bool remote_watch(std::string_view args, StringSink& out) noexcept;
   bool remote_watches(std::string_view args, StringSink& out) noexcept;
 
-  // Custom memory watches (host-testable).
-  bool add_watch(uptr addr, WatchType type, std::string_view label) noexcept;
-  void clear_watches() noexcept { store().custom.clear(); }
-  usize watch_count() const noexcept { return store().custom.size(); }
-  MemoryWatch* watch_at(usize i) noexcept { return i < store().custom.size() ? &store().custom[i] : nullptr; }
-  void apply_locks(platform::IMemory& mem) noexcept;
-  static FixedString<48> format_watch(const MemoryWatch& w, platform::IMemory& mem) noexcept;
+  // --- the list ---------------------------------------------------------------------------------
+  usize count() const noexcept;
+  const WatchEntry* entry(usize i) const noexcept;
+  bool has(BuiltinWatch w) const noexcept;
+  // A watch for an actor chosen in the actor browser (door closes, the drown watches): not kept in
+  // settings.ini, since that actor is gone by the next start.
+  static bool actor_bound(i32 id) noexcept;
+  bool add(BuiltinWatch w) noexcept;                       // false if it's already there
+  bool add_memory(uptr addr, WatchType type) noexcept;     // false if that address is watched
+  void remove(usize i) noexcept;
+  // The list from settings: the watches given (each once), then the jump height if missing.
+  void set_list(std::span<const i32> ids) noexcept;
+  void move(usize i, int dir) noexcept;                    // up (-1) or down (+1) the list
+  void set_label(usize i, std::string_view label) noexcept;  // "": its own name again
+  void set_hidden(usize i, bool hidden) noexcept;
+  u32 version() const noexcept { return version_; }
 
-  // Built-in watches (all 29).
-  static std::string_view builtin_default_name(BuiltinWatch id) noexcept;
-  bool builtin_enabled(BuiltinWatch id) const noexcept;
+  // An entry's label; its label as shown (a padlock after it while locked); its value; its display
+  // types (none for a watch shown as text) and the current one.
+  void entry_label(const WatchEntry& e, StringSink& out) const noexcept;
+  void entry_display_label(const WatchEntry& e, StringSink& out) const noexcept;
+  void entry_text(const WatchEntry& e, StringSink& out) noexcept;
+  std::span<const std::string_view> entry_types(const WatchEntry& e, i32& current) const noexcept;
+  void entry_set_type(usize i, i32 type) noexcept;
+  static std::span<const std::string_view> type_names(i32 builtin) noexcept;
+  void set_type(i32 builtin, i32 type) noexcept;
+  i32 builtin_type(i32 builtin) const noexcept;
+  // Where the value is in memory (the wrench opens debug > memory there), and its memory type.
+  static bool entry_has_address(const WatchEntry& e) noexcept;
+  bool entry_address(const WatchEntry& e, uptr& addr, WatchType& type) const noexcept;
+  static bool entry_can_lock(const WatchEntry& e) noexcept;
+  bool entry_is_locked(const WatchEntry& e) const noexcept;
+  bool toggle_lock(usize i) noexcept;
+
+  // A built-in watch's value, as its display type ("-" with none).
+  void watch_text(BuiltinWatch w, StringSink& out) noexcept;
+
+  // --- for the actor browser, drownview and debug > memory -----------------------------------
+  bool builtin_enabled(BuiltinWatch id) const noexcept { return has(id); }
   void set_builtin_enabled(BuiltinWatch id, bool on) noexcept;
-  void set_builtin_label(BuiltinWatch id, std::string_view label) noexcept;
-  std::string_view builtin_label(BuiltinWatch id) const noexcept;
-  void set_builtin_locked(BuiltinWatch id, bool on) noexcept;
-  bool builtin_locked(BuiltinWatch id) const noexcept;
+  bool add_watch(uptr addr, WatchType type, std::string_view /*label*/) noexcept {
+    return add_memory(addr, type);
+  }
+  usize watch_count() const noexcept { return count(); }
+  const WatchEntry* watch_at(usize i) const noexcept { return entry(i); }
 
-  // Jumpslash height read/reset via IMemory.
+  // --- the jump height ------------------------------------------------------------------------
+  // [[link + 0x270] + 0x358] + 0x18E8, nullopt while a pointer is missing or it isn't aligned.
+  static std::optional<uptr> js_height_address(uptr link_actor, platform::IMemory& mem) noexcept;
   static std::optional<f32> read_js_height(uptr link_actor, platform::IMemory& mem) noexcept;
+  // Writes the float maximum once; false if the value can't be read and written.
   static bool reset_js_height(uptr link_actor, platform::IMemory& mem) noexcept;
-  // "Max" for the float maximum (the value after a load or a reset), "N/A" when unread.
+  // "Max" for the float maximum (the value after a load or a reset), "%.9g" otherwise, "N/A"
+  // when unread.
   static void format_js_height(std::optional<f32> height, StringSink& out) noexcept;
 
-  // Timer & 60 Hz lag counter.
-  void toggle_timer() noexcept { timer_running = !timer_running; }
-  void reset_timer() noexcept {
-    timer_ticks_ = 0;
-    timer_frames_ = 0;
-  }
-  void reset_lag() noexcept { lag_frames_ = 0; }
-  u32 lag_frames() const noexcept { return lag_frames_; }
-  u32 timer_frames() const noexcept { return timer_frames_; }
+  // --- timer and lag counter ------------------------------------------------------------------
+  void toggle_timer() noexcept;
+  void reset_timer() noexcept;
+  void reset_lag() noexcept { lag_started_ = false; }
+  bool timer_running() const noexcept { return timer_running_; }
 
-  enum class WatchAttach : u8 {
-    Off = 0,
-    AboveWatches = 1,
-    BelowWatches = 2,
-  };
-
+  // --- settings -------------------------------------------------------------------------------
+  // Places: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right, 4 top-centre,
+  // 5 bottom-centre, 6 custom (x, y: the top-left corner, in thousandths of the picture).
   bool show_hud = true;
-  bool show_timer = false;
-  bool timer_running = false;
-  render::PanelCorner watches_corner = render::PanelCorner::BottomLeft;
+  bool freecam_show_watches = false;  // watches > show in free camera
+  i32 watches_corner = 2;
   i32 watches_x = 30;
   i32 watches_y = 600;
   bool input_display_show = false;
@@ -160,39 +189,88 @@ class WatchesFeature final : public app::Feature {
   bool input_display_lstick = true;
   bool input_display_rstick = true;
   bool input_display_buttons = true;
-  render::InputDisplayStyle input_display_style = render::InputDisplayStyle::Pro;
-  render::InputDisplaySize input_display_size = render::InputDisplaySize::Small;
-  WatchAttach input_display_attach = WatchAttach::Off;
-  render::PanelCorner input_display_corner = render::PanelCorner::BottomLeft;
+  i32 input_display_style = 1;   // 0 a row, 1 a controller, 2 minimal
+  i32 input_display_size = 0;    // small, medium, large
+  i32 input_display_attach = 0;  // off, above the watches, below them
+  i32 input_display_corner = 2;
   i32 input_display_x = 30;
   i32 input_display_y = 800;
 
+  // Shown while the menu is open, to be moved: set each frame by the move.
+  bool watches_moving = false;
+  bool input_moving = false;
+
  private:
-  void ensure_builtins_init() noexcept;
-  void format_builtin_value(BuiltinWatch id, StringSink& out) const noexcept;
+  enum class Row : u8 { Other, Watch, ArrowUp, ArrowDown, Tools };
 
-  bool builtins_ready_ = false;
+  void ensure_init() noexcept;
+  void changed() noexcept { ++version_; }
+  void command_input() noexcept;
+  void apply_locks() noexcept;
+  void measure_motion() noexcept;
+  void timer_text(i32 type, StringSink& out) const noexcept;
+  void lag_text(i32 type, StringSink& out) const noexcept;
+  void fill_input_display(render::InputDisplayFrame& idf) const noexcept;
 
-  FixedString<64> map_name_{"?"};
-  Vec3 pos_{};
-  bool has_pos_ = false;
-  f32 h_speed_ = 0.0f;
-  f32 y_speed_ = 0.0f;
-  f32 facing_deg_ = 0.0f;
-  i32 hp_cur_ = 0;
-  i32 hp_max_ = 0;
-  bool has_hp_ = false;
-  i32 rupees_ = 0;
-  i32 magic_ = 0;
-  bool is_child_ = true;
-  u32 game_frame_ = 0;
-  u32 timer_frames_ = 0;
-  u64 timer_ticks_ = 0;
-  u64 last_cntpct_ = 0;
-  u32 lag_frames_ = 0;
-  f32 js_height_ = 0.0f;
-  bool has_js_height_ = false;
+  void build_known_page() noexcept;
+  void rebuild_page() noexcept;
+  void build_page(app::MenuBuilder& m) noexcept;
+  void sync_part() noexcept;
+  i32 row_parts(const WatchEntry& e, std::span<i32> parts) const noexcept;
+  i32 selected_part(usize index) const noexcept;
+  void watch_row_text(usize index, StringSink& out) noexcept;
+  bool cursor(i16& start, i16& len) noexcept;
+  void watch_press(usize index) noexcept;
+  void watch_move_row(usize index, int dir) noexcept;
+  void set_part(int dir) noexcept;
+  void tools_text(StringSink& out) const noexcept;
+  void start_custom_watch() noexcept;
+  bool custom_watch_edit(u32 held, u32 pressed) noexcept;
+  void scroll(int dir) noexcept;
+  void start_scroll(int dir) noexcept;
+  void start_move(bool input) noexcept;
+  bool move_panel(bool input, u32 held, u32 pressed) noexcept;
+  u32 dpad_repeat(u32 held, u32 pressed) noexcept;
+
   static WatchesStore& store() noexcept;
+
+  bool ready_ = false;
+  u32 version_ = 0;
+
+  // timer and lag counter (gz's: lag = 60 Hz ticks of real time minus the game's frames)
+  bool timer_running_ = false;
+  u64 timer_total_ = 0;
+  u64 timer_since_ = 0;
+  u64 lag_start_tick_ = 0;
+  u32 lag_start_frame_ = 0;
+  bool lag_started_ = false;
+
+  // speed measured from Link's drawn position
+  Vec3 motion_last_pos_{};
+  bool motion_known_ = false;
+  u64 motion_last_tick_ = 0;
+  f64 motion_speed_ = 0.0;
+  f64 motion_vx_ = 0.0;
+  f64 motion_vz_ = 0.0;
+
+  // the menu
+  u16 page_id_ = 0xFFFFu;
+  u16 known_page_id_ = 0xFFFFu;
+  u32 built_version_ = ~0u;
+  i32 watch_top_ = 0;
+  usize first_row_ = 0;
+  usize tools_item_ = 0;
+  std::array<Row, 64> rows_{};
+  std::array<u8, 64> row_watch_{};
+  i32 part_ = 0;
+  usize last_cursor_ = ~usize{0};
+  i32 select_row_ = -1;  // after a rebuild: the item to put the cursor on
+  bool custom_editing_ = false;
+  uptr custom_addr_ = 0;
+  i32 custom_digit_ = 0;
+  WatchType custom_type_ = WatchType::X32;
+  i32 move_held_ = 0;
+  u32 repeat_frames_ = 0;
 };
 
 extern constinit WatchesFeature g_watches;
