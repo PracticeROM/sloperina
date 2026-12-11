@@ -594,7 +594,7 @@ void LevitateFeature::walls_step(f64 dt, bool double_speed) noexcept {
   } else {
     if (!same_dir) {
       if (walking_through_)
-        platform::log_raw("walls: handed back, the stick turned");
+        platform::log_printf("walls: handed back, the stick turned");
       walls_stop();
     }
     const f64 stick_speed = tilt * kRunSpeed;
@@ -631,7 +631,7 @@ void LevitateFeature::walls_step(f64 dt, bool double_speed) noexcept {
       if (phasing_) {
         const Vec3 to = {static_cast<f32>(x), static_cast<f32>(phase_y_), static_cast<f32>(z)};
         if (!game::cct_noclip_move(to)) {
-          platform::log_raw("walls: handed back, controller unavailable");
+          platform::log_printf("walls: handed back, controller unavailable");
           walls_stop();
         } else {
           (void)game::cct_reset_vertical_velocity(game::link_actor());
@@ -684,7 +684,7 @@ void LevitateFeature::protect_landing(bool menu_open) noexcept {
     landed_frames_ = *grounded ? landed_frames_ + (!menu_open ? 1u : 0u) : 0u;
     if (landed_frames_ >= 6u) {
       landing_actor_ = 0;
-      platform::log_raw("levitate: landed; normal fall damage restored");
+      platform::log_printf("levitate: landed; normal fall damage restored");
     }
   } else {
     landed_frames_ = 0;
@@ -788,8 +788,8 @@ void LevitateFeature::on_frame(bool menu_open) noexcept {
   const bool moved_away = record_ != 0 && current_ok && current != record_;
   if (record_ && (!mapped || moved_away ||
                   (!hold_frames_ && !record_follows_link() && !(moving_link_ && frozen_frames_)))) {
-    platform::log_raw(moved_away ? "levitate: Link's body moved to another entry (respawn?)"
-                                 : "levitate: lost Link's record (new area?)");
+    platform::log_printf("%s", moved_away ? "levitate: Link's body moved to another entry (respawn?)"
+                                             : "levitate: lost Link's record (new area?)");
     if (active)
       render::post_notice("levitate off: Link was moved");
     record_ = 0;
@@ -824,7 +824,7 @@ void LevitateFeature::on_frame(bool menu_open) noexcept {
 
   if (!want_walls) {
     if (walking_through_)
-      platform::log_raw("walls: handed back, cheat off, floating or menu open");
+      platform::log_printf("walls: handed back, cheat off, floating or menu open");
     walls_known_ = false;
     walls_stop();
   }

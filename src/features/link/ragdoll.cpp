@@ -326,7 +326,7 @@ void RagdollFeature::on_frame(bool menu_open) noexcept {
       active_ = true;
     } else if (--forcing_ == 0) {
       have_pre_ = false;
-      platform::log_raw("ragdoll: the game didn't take the hit");
+      platform::log_printf("ragdoll: the game didn't take the hit");
       unforce();
       held_ = {};
       render::post_notice("can't knock Link over right now");
@@ -336,7 +336,7 @@ void RagdollFeature::on_frame(bool menu_open) noexcept {
   if (!active_)
     return;
   if (!found || l.actor != held_.actor || l.controller != held_.controller) {
-    platform::log_raw("ragdoll: link went away; let go");
+    platform::log_printf("ragdoll: link went away; let go");
     active_ = false;
     carry_ = trace_ = 0;
     held_ = {};
@@ -357,7 +357,7 @@ void RagdollFeature::on_frame(bool menu_open) noexcept {
   last_reaction_ = reaction;
   last_state_ = state;
   if (!reaction) {  // the game ended it itself
-    platform::log_raw("ragdoll: the game ended it");
+    platform::log_printf("ragdoll: the game ended it");
     render::post_notice("ragdoll ended");
     active_ = false;
     carry_ = trace_ = 0;

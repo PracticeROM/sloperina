@@ -92,7 +92,6 @@ bool PositionFeature::in_saved_map() const noexcept {
 void PositionFeature::save_now() noexcept {
   auto p = game::link_drawn_pos();
   if (!p.has_value()) {
-    platform::log_raw("save position: Link not found");
     render::post_notice("save position: Link not found");
     return;
   }
@@ -211,7 +210,7 @@ void PositionFeature::settle_done() noexcept {
 void PositionFeature::settle_step() noexcept {
   if (!in_saved_map() || levitate_feature().record_status() != LinkRecordStatus::Ready) {
     settle_done();  // another map now (the record is gone): leave it alone
-    platform::log_raw("position load abandoned (map changed)");
+    platform::log_printf("position load abandoned (map changed)");
     return;
   }
   if (link_there()) {

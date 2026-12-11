@@ -893,7 +893,7 @@ void shared_failed(const char* why) noexcept {
       platform::log_printf("game pictures: %.*s: out of memory after %u KiB", static_cast<int>(kArchive.size()),
                            kArchive.data(), static_cast<unsigned>(g_decoded >> 10));
     if (!try_later(g_shared, kSharedWhat, why))
-      platform::log_raw("game pictures: the input display keeps its glyphs");
+      platform::log_printf("game pictures: the input display keeps its glyphs");
     return;
   }
   platform::log_printf("game pictures: %.*s: %s (after %u KiB); the input display keeps its glyphs",

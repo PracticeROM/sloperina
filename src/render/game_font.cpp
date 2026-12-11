@@ -158,7 +158,7 @@ bool game_font_load() noexcept {
     g_arena = GameBuf::alloc(kArenaSize, 16);
   bool ok = g_scratch && g_arena;
   if (!ok)
-    platform::log_raw("game fonts: no memory for the glyphs");
+    platform::log_printf("game fonts: no memory for the glyphs");
   for (int i = 0; ok && i < 3; ++i) {
     GameBuf d = game::romfs_read_zs(kFaceFiles[i]);
     g_scratch_used = 0;

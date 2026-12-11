@@ -187,7 +187,7 @@ bool init_depth_nvn(NvnGetProcFn get_proc, NvnDevice* dev) noexcept {
     g_slot_state[s].store(kSlotFree, std::memory_order_relaxed);
   }
   if (!ok) {
-    platform::log_raw("scene depth: no memory or sync for the bars' read-back; they show through the scenery");
+    platform::log_printf("scene depth: no memory or sync for the bars' read-back; they show through the scenery");
     g_failed = true;
     return false;
   }
@@ -339,7 +339,7 @@ bool make_line_texture(i32 w, i32 h) noexcept {
   }
   g_fns.tb_storage(&tb, &g_line_pool, 0);
   if (!g_fns.texture_init(&g_line_texture, &tb)) {
-    platform::log_raw("scene depth: the lines' depth texture didn't initialise");
+    platform::log_printf("scene depth: the lines' depth texture didn't initialise");
     return false;
   }
   g_line_w = w;

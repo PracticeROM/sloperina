@@ -373,7 +373,7 @@ void log_menu(const render::TextPanel* menu) noexcept {
     return;
   if (!menu) {
     if (g_logged_menu_hash)
-      platform::log_raw("---- menu closed ----");
+      platform::log_printf("---- menu closed ----");
     g_logged_menu_hash = 0;
     g_logged_selection = 0;
     return;
@@ -407,7 +407,7 @@ void log_menu(const render::TextPanel* menu) noexcept {
   g_logged_menu_hash = hash;
   g_logged_selection = selection;
   g_frames_since_logged = 0;
-  platform::log_raw("---- menu ----");
+  platform::log_printf("---- menu ----");
   for (usize r = 0; r < menu->rows && r < render::kPanelRows; ++r)
     platform::log_printf("%s", row_text(r).c_str());
   if (menu->hint[0])

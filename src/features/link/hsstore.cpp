@@ -278,7 +278,7 @@ void HsStoreFeature::weapon_frame(usize i) noexcept {
     if (force_storage && !w.stored && state == 0) {
       w.shot_forced = medium_hit();
       if (!w.shot_forced)
-        platform::log_raw("hs storage: couldn't write the hit (no hit component)");
+        platform::log_printf("hs storage: couldn't write the hit (no hit component)");
     }
   }
   if (w.shot_on) {

@@ -393,7 +393,7 @@ bool pixels_give_back() noexcept {
     s.pix_gpu_addr = 0;
   }
   g_pixels_held = false;
-  platform::log_raw("on-screen drawing: the panels' buffers given back (the GPU draws them)");
+  platform::log_printf("on-screen drawing: the panels' buffers given back (the GPU draws them)");
   return true;
 }
 
@@ -807,7 +807,7 @@ void texdump_present(NvnQueue* queue) noexcept {
   if (g_texdump_pending) {  // sent with the game's present: picked up once the GPU is done
     if (!clean_idle(0)) {
       if (++g_texdump_pending > 120) {
-        platform::log_raw("texdump: the copy didn't finish");
+        platform::log_printf("texdump: the copy didn't finish");
         g_texdump_pending = 0;
       }
       return;
