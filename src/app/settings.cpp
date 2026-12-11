@@ -63,6 +63,11 @@ class LoadVisitor final : public SettingsVisitor {
       value.assign(*val);
   }
 
+  void visit_long_string(std::string_view key, FixedString<320>& value) noexcept override {
+    if (auto val = find_value(key); val.has_value())
+      value.assign(*val);
+  }
+
  private:
   std::optional<std::string_view> find_value(std::string_view key) const noexcept {
     // Search backwards so later duplicate keys override earlier ones.
@@ -99,6 +104,10 @@ class SaveVisitor final : public SettingsVisitor {
   }
 
   void visit_string(std::string_view key, FixedString<64>& value) noexcept override {
+    write_key(key, value.view());
+  }
+
+  void visit_long_string(std::string_view key, FixedString<320>& value) noexcept override {
     write_key(key, value.view());
   }
 

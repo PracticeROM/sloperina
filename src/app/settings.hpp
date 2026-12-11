@@ -32,6 +32,8 @@ class SettingsVisitor {
   }
   virtual void visit_bind(std::string_view key, u32& bind_value) noexcept = 0;
   virtual void visit_string(std::string_view /*key*/, FixedString<64>& /*value*/) noexcept {}
+  // A value longer than visit_string's (watch_list).
+  virtual void visit_long_string(std::string_view /*key*/, FixedString<320>& /*value*/) noexcept {}
 };
 
 struct CoreSettings {
