@@ -144,7 +144,8 @@ void FrameTraceFeature::write() noexcept {
     if (len <= 0)
       return;
     const usize size = std::min<usize>(static_cast<usize>(len), line.size() - 1);
-    (void)file->write_at(at, bytes_of(line.data(), size), false);
+    // Each write flushed: the file system refuses to close a file with writes not flushed.
+    (void)file->write_at(at, bytes_of(line.data(), size), true);
     at += static_cast<i64>(size);
   };
   put(std::snprintf(line.data(), line.size(), "%u events, presented %#lx\n", n, 0ul));
@@ -155,7 +156,6 @@ void FrameTraceFeature::write() noexcept {
                       static_cast<unsigned long>(e.cmd), static_cast<unsigned long>(e.color), e.w,
                       e.h, e.fmt, e.dw, e.dh, e.dfmt, e.draws.load(std::memory_order_relaxed)));
   }
-  (void)file->write_at(at, {}, true);
   platform::log_printf("frametrace: %u events to %s", n, kPath.data());
 }
 
