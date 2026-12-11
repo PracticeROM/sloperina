@@ -666,6 +666,39 @@ MenuSystem::Measured MenuSystem::measure(const MenuPage& p) const noexcept {
   return me;
 }
 
+MenuSystem::OverLayout MenuSystem::over_layout(std::string_view title, usize items_w,
+                                               std::span<const std::string_view> hints) const noexcept {
+  OverLayout l{};
+  usize wrap_w = items_w < kItemCol + kHintMinW ? kHintMinW : items_w - kItemCol;
+  wrap_w = wrap_w > kGfxCols - kItemCol ? kGfxCols - kItemCol : wrap_w;
+  usize hint_w = 0;
+  for (const std::string_view h : hints)
+    measure_hint(expand_tr<256>(h).view(), wrap_w, l.hint_rows, hint_w);
+  usize title_w = items_w > kItemCol + hint_w ? items_w : kItemCol + hint_w;
+  if (title_w < kItemCol + kHintMinW)
+    title_w = kItemCol + kHintMinW;
+  else if (title_w > kGfxCols)
+    title_w = kGfxCols;
+  std::array<std::string_view, kMaxMenuDepth> path{};
+  usize depth = 0;
+  if (open_)
+    for (const u16 id : stack_)
+      if (id < pages_.size() && depth + 1 < path.size())
+        path[depth++] = tr(pages_[id].title);
+  path[depth++] = tr(title);
+  std::array<FixedString<kGfxCols + 1>, kTitleMaxRows> lines{};
+  l.title_rows = crumb_lines({path.data(), depth}, title_w, lines);
+  usize width = items_w > kItemCol + hint_w ? items_w : kItemCol + hint_w;
+  for (usize k = 0; k < l.title_rows; ++k) {
+    if (k > 0)
+      l.crumb.push_back('\n');
+    l.crumb.append(lines[k].view());
+    width = lines[k].size() > width ? lines[k].size() : width;
+  }
+  l.cols = width < kGfxCols ? width : kGfxCols;
+  return l;
+}
+
 void MenuSystem::set_visible_rows(usize rows) noexcept {
   if (rows < kMinVisibleRows)
     rows = kMinVisibleRows;

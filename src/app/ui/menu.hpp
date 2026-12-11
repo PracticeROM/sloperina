@@ -311,6 +311,16 @@ class MenuSystem {
 
   // An item's line as gz's menu writes it (the log's copy of the menu, the widths).
   static void item_line(const MenuItem& it, StringSink& out) noexcept;
+  // gz's layout of a menu shown over the pages (the keyboard): its lines' widest (from column 0) and its
+  // hints give its hint rows, its width in cells and its breadcrumb (the pages on screen, then `title`)
+  // as menu_draw sets them; the crumb's lines '\n' apart.
+  struct OverLayout {
+    usize hint_rows = 1;
+    usize cols = 0;
+    usize title_rows = 1;
+    FixedString<192> crumb;
+  };
+  OverLayout over_layout(std::string_view title, usize items_w, std::span<const std::string_view> hints) const noexcept;
 
   void handle_input(u32 fired, bool select_pressed, bool back_pressed) noexcept;
   // Leaves the page on screen for the one under it (closes the menu at the top).

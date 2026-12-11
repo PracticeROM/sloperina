@@ -221,7 +221,6 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.menu_opacity = core_settings().menu_opacity;
   panel.page_id = 0xFFFEu;
   panel.selected_item_id = nav_row_ * 16 + (nav_row_ >= 1 && nav_row_ <= 5 ? column() : 0);
-  panel.cols = 38;  // gz's width: its longest hint wrapped at 36, after the 2 cells of the scroll marks
   panel.rows = 9;
 
   const auto& bm = binds();
@@ -229,23 +228,24 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.bind_return = bm.bind(Command::MenuReturn);
   panel.bind_menu = bm.bind(Command::MenuOpen);
 
-  // The breadcrumb: the menus it was opened from, then its own title.
-  FixedString<192> crumb;
-  auto& ms = menu_system();
-  if (ms.is_open()) {
-    for (const u16 id : ms.page_stack()) {
-      if (const MenuPage* p = ms.page(id)) {
-        crumb.append(tr(p->title));
-        crumb.append(" > ");
-      }
-    }
-  }
-  crumb.append(tr(title_.view()));
-  panel.set_crumb(crumb.view());
-  panel.title_rows = 1;
-  panel.put_text(0, 0, crumb.view(), 0xF5D685u);
-  panel.set_row_meta(0, render::RowKind::Title, 0, false, crumb.view());
+  // As gz's menu lays it out: the breadcrumb (the menus it was opened from, then its own title) wrapped to
+  // the width of its widest line (the commands') and its hints, the rows its longest hint takes.
+  constexpr std::string_view kHints[3] = {kTextHint, kKeyHint, kCmdHint};
+  const usize cmds_w = 2 + std::string_view("shift space back del ok").size();
+  const usize items_w = 2 + text_.size() + 1 > cmds_w ? 2 + text_.size() + 1 : cmds_w;  // the text and its _
+  const MenuSystem::OverLayout lay = menu_system().over_layout(title_.view(), items_w, kHints);
+  panel.cols = lay.cols;
+  panel.set_crumb(lay.crumb.view());
+  panel.title_rows = static_cast<u8>(lay.title_rows);
+  panel.hint_rows = static_cast<u8>(lay.hint_rows);
+  panel.put_text(0, 0, lay.crumb.view(), 0xF5D685u);
+  panel.set_row_meta(0, render::RowKind::Title, 0, false, lay.crumb.view());
   panel.set_row_meta(1, render::RowKind::Gap, 0, false, {});
+  // its scroll bar over all its rows, the thumb filling it
+  panel.scroll_first = 2;
+  panel.scroll_visible = 7;
+  panel.scroll_total = 7;
+  panel.scroll_top = 0;
 
   // A selectable grid row; the selected one carries the cursor span.
   auto grid_row = [&](usize prow, std::string_view text, bool selected, i32 item_id,
