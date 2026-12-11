@@ -13,9 +13,10 @@ using namespace gz::render::theme;  // the UI palette (this file only)
 namespace {
 
 // A w x h panel in its corner (or centred at the top or bottom) of the visible area; a custom one
-// where it was put (in thousandths of the area), kept whole on screen inside the margin.
+// where it was put (in thousandths of the area), kept whole on screen inside the margin; where it
+// really went goes back to the panel's move (gz's gfx_custom_x/y).
 void place_corner_rect(PanelCorner corner, i32 custom_x, i32 custom_y, f32 w, f32 h, i32 tex_w,
-                       i32 tex_h, f32 margin, f32& out_x, f32& out_y) noexcept {
+                       i32 tex_h, f32 margin, f32& out_x, f32& out_y, MovedPanel moved) noexcept {
   const f32 aw = static_cast<f32>(tex_w);
   const f32 ah = static_cast<f32>(tex_h);
   const bool right = corner == PanelCorner::TopRight || corner == PanelCorner::BottomRight;
@@ -28,6 +29,8 @@ void place_corner_rect(PanelCorner corner, i32 custom_x, i32 custom_y, f32 w, f3
     // custom_x/y: thousandths of the visible area
     out_x = std::max(std::min(static_cast<f32>(tex_w * custom_x / 1000), aw - w - margin), margin);
     out_y = std::max(std::min(static_cast<f32>(tex_h * custom_y / 1000), ah - h - margin), margin);
+    if (tex_w > 0 && tex_h > 0)
+      set_panel_drawn_at(moved, static_cast<i32>(out_x) * 1000 / tex_w, static_cast<i32>(out_y) * 1000 / tex_h);
   }
 }
 
@@ -356,7 +359,7 @@ f32 emit_hud_widgets_gpu(const CpuUiFrame& frame, i32 tex_w, i32 tex_h, f32 fp_p
   if (attached) {
     f32 bx = 0.0f, by = 0.0f;
     place_corner_rect(frame.watches.corner, frame.watches.x, frame.watches.y, w_w, w_h + i_h,
-                      tex_w, tex_h, margin, bx, by);
+                      tex_w, tex_h, margin, bx, by, MovedPanel::Watches);
     wx = ix = bx;
     if (frame.input_display.attach == InputDisplayAttach::AboveWatches) {
       iy = by;
@@ -368,7 +371,7 @@ f32 emit_hud_widgets_gpu(const CpuUiFrame& frame, i32 tex_w, i32 tex_h, f32 fp_p
   } else {
     if (has_w)
       place_corner_rect(frame.watches.corner, frame.watches.x, frame.watches.y, w_w, w_h,
-                        tex_w, tex_h, margin, wx, wy);
+                        tex_w, tex_h, margin, wx, wy, MovedPanel::Watches);
     if (has_i) {
       if (both_bl) {
         ix = wx;
@@ -376,7 +379,7 @@ f32 emit_hud_widgets_gpu(const CpuUiFrame& frame, i32 tex_w, i32 tex_h, f32 fp_p
         if (iy < margin) iy = margin;
       } else {
         place_corner_rect(frame.input_display.corner, frame.input_display.x, frame.input_display.y,
-                          i_w, i_h, tex_w, tex_h, margin, ix, iy);
+                          i_w, i_h, tex_w, tex_h, margin, ix, iy, MovedPanel::InputDisplay);
       }
     }
   }

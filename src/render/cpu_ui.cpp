@@ -347,6 +347,8 @@ constinit bool g_any_notice_posted = false;
 constinit NoticeTranslator g_notice_tr{};
 constinit u32 g_notice_count = 0;
 constinit std::atomic<i32> g_menu_rows_fit{0};
+// panel_drawn_at's x and y, each plus one (0: not drawn there).
+constinit std::array<std::atomic<i32>, 4> g_panel_drawn_at{};
 constinit std::atomic<bool> g_drawn_on_screen{false};
 
 }  // namespace
@@ -409,5 +411,19 @@ bool drawn_on_screen() noexcept { return g_drawn_on_screen.load(std::memory_orde
 void set_drawn_on_screen() noexcept { g_drawn_on_screen.store(true, std::memory_order_relaxed); }
 
 void set_menu_rows_fit(i32 rows) noexcept { g_menu_rows_fit.store(rows, std::memory_order_relaxed); }
+
+PanelPlace panel_drawn_at(MovedPanel panel) noexcept {
+  const usize i = static_cast<usize>(panel) * 2;
+  return {g_panel_drawn_at[i].load(std::memory_order_relaxed) - 1,
+          g_panel_drawn_at[i + 1].load(std::memory_order_relaxed) - 1};
+}
+
+void set_panel_drawn_at(MovedPanel panel, i32 x, i32 y) noexcept {
+  const usize i = static_cast<usize>(panel) * 2;
+  g_panel_drawn_at[i].store(x + 1, std::memory_order_relaxed);
+  g_panel_drawn_at[i + 1].store(y + 1, std::memory_order_relaxed);
+}
+
+void reset_panel_drawn_at(MovedPanel panel) noexcept { set_panel_drawn_at(panel, -1, -1); }
 
 }  // namespace gz::render

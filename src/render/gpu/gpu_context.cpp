@@ -223,7 +223,7 @@ bool init_data_pool(AtlasInit& ai) noexcept {
   at = round_up(at, kPage);
   g_off_elements = at; at += kSlots * kMaxQuads * kElementSize;
   g_off_staging = at; at += kAtlasStride * static_cast<usize>(kAtlasH);
-  g_off_icon_staging = at; at += static_cast<usize>(kIconSizePx * kIconSizePx * 4);
+  g_off_icon_staging = at; at += kSlots * static_cast<usize>(kIconSizePx * kIconSizePx * 4);
   at = round_up(at, atlas_align > kPage ? atlas_align : kPage);
   g_off_atlas = at; at += atlas_size;
   at = round_up(at, icon_atlas_align > kPage ? icon_atlas_align : kPage);
@@ -241,7 +241,7 @@ bool init_data_pool(AtlasInit& ai) noexcept {
   std::memset(g_data_mem.data(), 0, g_off_elements);
   std::memset(g_data_mem.data() + g_off_staging, 0, kAtlasStride * static_cast<usize>(kAtlasH));
   std::memset(g_data_mem.data() + g_off_icon_staging, 0,
-              static_cast<usize>(kIconSizePx * kIconSizePx * 4));
+              kSlots * static_cast<usize>(kIconSizePx * kIconSizePx * 4));
   g_data_gpu = g.pool.address(&g_data_pool);
 
   static constexpr f32 kCorners[8] = {0, 0, 1, 0, 0, 1, 1, 1};
@@ -491,8 +491,9 @@ void upload_dirty_glyphs(NvnCommandBuffer* cmd) noexcept {
 
 }
 
-// Upload at most 1 newly decoded 64x64 RGBA8 game icon per present frame.
-void upload_one_icon(NvnCommandBuffer* cmd) noexcept {
+// Upload at most 1 newly decoded 64x64 RGBA8 game icon per present frame, from the render slot's own
+// staging place: the slot's fence is waited before it is used again, so the GPU has copied it by then.
+void upload_one_icon(NvnCommandBuffer* cmd, usize slot) noexcept {
   const u32 cur_icon_ver = game_image_atlas_version();
   if (cur_icon_ver != g_last_icon_ver) {
     bool uploaded_one = false;
@@ -505,12 +506,13 @@ void upload_one_icon(NvnCommandBuffer* cmd) noexcept {
       if (!px)
         continue;
       constexpr usize kIconBytes = static_cast<usize>(kIconSizePx * kIconSizePx * 4);
-      std::memcpy(g_data_mem.data() + g_off_icon_staging, px, kIconBytes);
+      const usize staging = g_off_icon_staging + slot * kIconBytes;
+      std::memcpy(g_data_mem.data() + staging, px, kIconBytes);
       if (g.cmd_copy_stride)
         g.cmd_copy_stride(cmd, 0);
       const NvnRegion reg{(islot % kIconAtlasCols) * kIconSizePx,
                           (islot / kIconAtlasCols) * kIconSizePx, 0, kIconSizePx, kIconSizePx, 1};
-      g.cmd_copy_to_texture(cmd, g_data_gpu + g_off_icon_staging, &g_icon_atlas, nullptr, &reg, 0);
+      g.cmd_copy_to_texture(cmd, g_data_gpu + staging, &g_icon_atlas, nullptr, &reg, 0);
       g.cmd_barrier(cmd, (NvnBarrierBit::OrderPrimitives | NvnBarrierBit::OrderFragments |
                           NvnBarrierBit::InvalidateTexture)
                              .raw());
@@ -824,7 +826,7 @@ bool gpu_ui_render(NvnCommandBuffer* cmd, const GpuTarget& target, usize slot_id
     g_descriptors_dirty = false;
   }
   upload_dirty_glyphs(cmd);
-  upload_one_icon(cmd);
+  upload_one_icon(cmd, slot_idx % kSlots);
   record_quad_draws(cmd, target, slot_idx % kSlots);
   return true;
 }

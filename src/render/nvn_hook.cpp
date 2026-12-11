@@ -15,6 +15,7 @@
 #include "platform/svc.hpp"
 #include "platform/time.hpp"
 #include "render/cpu_ui.hpp"
+#include "render/gpu/ui_text.hpp"
 #include "render/gpu_ui.hpp"
 #include "render/nvn_types.hpp"
 #include "render/overlay3d.hpp"
@@ -406,6 +407,7 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
   auto& ch = cpu_ui_channel();
   ch.acquire();
   const auto& frame = ch.read_buf();
+  gpu::use_ui_words(&frame.menu);
 
   auto& ov_ch = overlay3d_channel();
   ov_ch.acquire();
@@ -519,6 +521,8 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
     gz_watches_panel(frame.watches, scale, panel);
     emit(panel, [&](i32 w, i32 h) {
       const PanelPos at = gz_place(frame.watches.corner, frame.watches.x, frame.watches.y, w, h, area.w, area.h, margin);
+      if (frame.watches.corner == PanelCorner::Custom && area.w > 0 && area.h > 0)
+        set_panel_drawn_at(MovedPanel::Watches, at.x * 1000 / area.w, at.y * 1000 / area.h);
       if (frame.watches.corner == PanelCorner::BottomRight)
         watches_top_right = at.y;
       if (frame.watches.corner == PanelCorner::BottomLeft)
@@ -529,6 +533,8 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
     emit(panel, [&](i32 w, i32 h) {
       PanelPos at = gz_place(frame.input_display.corner, frame.input_display.x, frame.input_display.y, w, h, area.w,
                              area.h, margin);
+      if (frame.input_display.corner == PanelCorner::Custom && area.w > 0 && area.h > 0)
+        set_panel_drawn_at(MovedPanel::InputDisplay, at.x * 1000 / area.w, at.y * 1000 / area.h);
       if (frame.input_display.corner == PanelCorner::BottomLeft && watches_top_left >= 0 && at.y + h > watches_top_left)
         at.y = watches_top_left - h;
       return at;
@@ -860,13 +866,22 @@ struct ProcHook {
   void* (*install)(void*) noexcept;
 };
 
-constexpr std::array<ProcHook, 9> kProcHooks = {{
+constexpr std::array<ProcHook, 6> kProcHooks = {{
     {"nvnDeviceGetProcAddress", &install_proc<g_real_getproc, &hook_getproc>},
     {"nvnQueuePresentTexture", &install_proc<g_real_present, &hook_present>},
     {"nvnWindowBuilderSetTextures", &install_proc<g_real_set_textures, &hook_set_textures>},
     {"nvnDeviceInitialize", &install_proc<g_real_device_init, &hook_device_init>},
     {"nvnCommandBufferSetTexturePool", &install_proc<g_real_set_texture_pool, &hook_set_texture_pool>},
     {"nvnCommandBufferSetSamplerPool", &install_proc<g_real_set_sampler_pool, &hook_set_sampler_pool>},
+}};
+
+// Debugging only (the frame trace's calls, the HUD test, rtbinds): the game's render target binds,
+// recordings and submits wrapped. Off, as in 0.0.18's release build, which wraps none of them.
+#ifndef FRAMETRACE_HOOKS
+#define FRAMETRACE_HOOKS 0
+#endif
+constexpr bool kWrapGameCalls = FRAMETRACE_HOOKS != 0;
+constexpr std::array<ProcHook, 3> kTraceProcHooks = {{
     {"nvnCommandBufferSetRenderTargets", &install_proc<g_real_set_rt, &hook_set_rt>},
     {"nvnCommandBufferEndRecording", &install_proc<g_real_end_rec, &hook_end_rec>},
     {"nvnQueueSubmitCommands", &install_proc<g_real_submit, &hook_submit>},
@@ -882,6 +897,12 @@ void* wrap_proc(const char* name, void* proc) noexcept {
   for (const auto& [proc_name, install] : kProcHooks) {
     if (sv == proc_name)
       return install(proc);
+  }
+  if constexpr (kWrapGameCalls) {
+    for (const auto& [proc_name, install] : kTraceProcHooks) {
+      if (sv == proc_name)
+        return install(proc);
+    }
   }
   return proc;
 }

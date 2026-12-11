@@ -70,8 +70,8 @@ struct RowMeta {
   i32 item_id = 0;          // Stable item index on page for cursor animation (-1 when unset)
   GamePic icon = GamePic::None;
   u8 gfx_icon = 0;
-  std::array<char, 64> label{};
-  std::array<char, 40> value{};
+  std::array<char, 129> label{};  // gz's line: up to 128 characters
+  std::array<char, 97> value{};   // a value: up to 96
   std::array<char, 24> widest{};  // the widest the value can be (a number's maximum, the longest choice)
 };
 
@@ -114,6 +114,8 @@ struct TextPanel {
   std::array<char, 64> inner_widest{};  // a list inside: its longest line (on screen or not) ...
   u8 inner_indent = 0;                  // ... at this indent
   u8 yoff = 0;                          // gz's CPU drawing: font pixels more above its text (the HUD's 1)
+  // The menu panel: the GPU UI's own words (render/gpu/ui_text.hpp kUiWords) in the menu's language.
+  std::array<std::array<char, 48>, 4> ui_words{};
   std::array<RowMeta, kPanelRows> row_meta{};
   std::array<TextCell, kPanelCols * kPanelRows> cells{};
 
@@ -161,7 +163,7 @@ enum class InputDisplayAttach : u8 {
 
 struct WatchRow {
   std::array<char, 16> label{};
-  std::array<char, 40> value{};
+  std::array<char, 41> value{};  // 40 characters, as gz's "%.40s"
   u32 rgb = 0;
   bool locked = false;
 };
@@ -173,7 +175,7 @@ struct WatchFrame {
   i32 x = 0;
   i32 y = 0;
   usize count = 0;
-  std::array<WatchRow, 24> rows{};
+  std::array<WatchRow, 26> rows{};  // gz's 26 rows, the header taking the first
 };
 
 struct LogNoticeEntry {
@@ -269,6 +271,18 @@ i32 menu_rows_fit() noexcept;
 bool drawn_on_screen() noexcept;
 void set_drawn_on_screen() noexcept;
 void set_menu_rows_fit(i32 rows) noexcept;
+
+// Where the renderer really drew a panel placed by hand (PanelCorner::Custom), in thousandths of
+// the visible area, after keeping it whole on screen; -1 until it has drawn it there since the
+// reset. The renderer sets it, moving the panel in the menu follows it.
+enum class MovedPanel : u8 { Watches, InputDisplay };
+struct PanelPlace {
+  i32 x = -1;
+  i32 y = -1;
+};
+PanelPlace panel_drawn_at(MovedPanel panel) noexcept;
+void set_panel_drawn_at(MovedPanel panel, i32 x, i32 y) noexcept;
+void reset_panel_drawn_at(MovedPanel panel) noexcept;
 
 // Rasterizes `panel` into `dst` (sized >= pixel_w * pixel_h * bpp) in the given NVN format.
 // Returns {pixel_w, pixel_h} or {0, 0} if unsupported/empty.
