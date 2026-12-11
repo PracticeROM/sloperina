@@ -559,12 +559,7 @@ void emit_overlay3d_gpu(const Overlay3DList& ov, i32 tex_w, i32 tex_h, bool pane
   if (!ov.has_camera)
     return;
   g_quad_end = panels ? kFrameQuads - kPanelQuads : kFrameQuads;
-  usize n_bars = 0;
-  for (const auto& bar : ov.bars) {
-    (void)bar;
-    if (++n_bars == kMaxBarsDrawn)
-      break;
-  }
+  const usize n_bars = std::min<usize>(ov.bars.size(), kMaxBarsDrawn);
   const usize taken = quad_count() + (pause_icon ? kPauseQuads : 0) + n_bars * kBarQuads;
   const f32 sh = static_cast<f32>(tex_h);
   const View v{ov,
