@@ -206,11 +206,8 @@ bool read_actor_info(const GameEnv& env, platform::GamePtr<void> actor, ActorInf
     info.pos = *pos;
 
   if (auto name_ptr = actor.follow(kActorName); name_ptr.has_value()) {
-    u8 raw[64]{};
-    if (env.mem->read_bytes(name_ptr->addr(), std::span<u8>{raw, sizeof(raw) - 1}).has_value()) {
-      raw[sizeof(raw) - 1] = 0;
-      info.name.assign(reinterpret_cast<const char*>(raw));
-    }
+    if (const auto name = env.read_cstr<64>(name_ptr->addr()))  // (one at a region's end too)
+      info.name.assign(name->view());
   }
   if (info.name.empty())
     info.name.assign("?");
