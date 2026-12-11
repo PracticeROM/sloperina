@@ -6,9 +6,11 @@
 #include <type_traits>
 
 #include "core/alloc.hpp"
+#include "platform/fs.hpp"
 #include "platform/got.hpp"
 #include "platform/libc_imports.hpp"
 #include "platform/log.hpp"
+#include "platform/memory.hpp"
 #include "platform/svc.hpp"
 #include "platform/time.hpp"
 #include "render/cpu_ui.hpp"
@@ -104,7 +106,6 @@ constinit bool g_pixels_held = false;
 constinit u64 g_slot_waiting_since = 0;
 constinit NvnRect g_logged_area{};
 constinit std::atomic<u32> g_presents{0};
-constinit std::atomic<bool> g_texdump_req{false};
 constinit std::atomic<const NvnTraceHooks*> g_trace_hooks{nullptr};
 
 using SetRtFn = void (*)(NvnCommandBuffer*, int, NvnTexture* const*, const void* const*,
@@ -209,14 +210,15 @@ void hook_set_rt(NvnCommandBuffer* cmd, int num_colors, NvnTexture* const* color
 }
 
 NvnHandle hook_end_rec(NvnCommandBuffer* cmd) {
+  const NvnHandle handle = g_real_end_rec(cmd);
   if (const auto* th = g_trace_hooks.load(std::memory_order_acquire); th && th->on_end_recording)
-    th->on_end_recording(cmd);
-  return g_real_end_rec(cmd);
+    th->on_end_recording(cmd, handle);
+  return handle;
 }
 
 void hook_submit(NvnQueue* queue, int num_cmds, const NvnHandle* handles) {
   if (const auto* th = g_trace_hooks.load(std::memory_order_acquire); th && th->on_queue_submit)
-    th->on_queue_submit(queue, num_cmds);
+    th->on_queue_submit(queue, num_cmds, handles);
   g_real_submit(queue, num_cmds, handles);
 }
 
@@ -452,6 +454,18 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
   }
   g_slot_waiting_since = 0;
 
+  // the glyph atlas starts afresh when it's full: its staging rows are rewritten, so every slot's
+  // copy must be done first (rare: a new text size or language)
+  if (gpu_ui_atlas_resetting()) {
+    for (RenderSlot& other : g_slots) {
+      if (!other.fenced)
+        continue;
+      if (g_fn.sync_wait(&other.sync, kSlotWaitNs) >= kSyncTimeoutExpired)
+        return;
+      other.fenced = false;
+    }
+  }
+
   if (!gpu_ui_ready()) {
     (void)gpu_ui_init(g_device, g_real_getproc);
     if (gpu_ui_ready() && !pixels_give_back())  // their memory first: the GPU's drawing needs some
@@ -642,6 +656,67 @@ void clean_copy(NvnQueue* queue, NvnTexture* tex, bool out) noexcept {
   g_clean_sync_used = true;
 }
 
+// --- texdump: a texture's rows, through the kept picture's memory --------------------------------
+constinit std::atomic<uptr> g_texdump_want{0};
+constinit std::atomic<int> g_texdump_bpp{8};
+constinit std::atomic<bool> g_texdump_ready{false};
+constinit int g_texdump_pending = 0;  // 0, or the presents since its copy was submitted
+constinit std::array<i32, 4> g_texdump_head{};  // width, height, format, rows
+constinit i32 g_texdump_rows_bytes = 0;
+
+bool readable(uptr addr) noexcept {
+  platform::SafeMem mem;
+  return addr && mem.is_mapped(addr, 0x100, platform::MemPerm::Read);
+}
+
+// hook_present (locked): asks the GPU for the wanted texture's rows, then (presents later, once
+// it's done) hands them to the game's thread.
+void texdump_present(NvnQueue* queue) noexcept {
+  if (g_texdump_pending) {  // sent with the game's present: picked up once the GPU is done
+    if (!clean_idle(0)) {
+      if (++g_texdump_pending > 120) {
+        platform::log_raw("texdump: the copy didn't finish");
+        g_texdump_pending = 0;
+      }
+      return;
+    }
+    g_texdump_pending = 0;
+    g_texdump_ready.store(true, std::memory_order_release);  // written on the game's thread
+    return;
+  }
+  const uptr want = g_texdump_want.load(std::memory_order_acquire);
+  if (!want || g_texdump_ready.load(std::memory_order_acquire))
+    return;
+  g_texdump_want.store(0, std::memory_order_relaxed);
+  if (!readable(want) || !clean_ready() || !clean_idle(0)) {
+    platform::log_printf("texdump: %#lx: not now", static_cast<unsigned long>(want));
+    return;
+  }
+  const auto* tex = reinterpret_cast<const NvnTexture*>(want);
+  const int w = g_fn.tex_width(tex), h = g_fn.tex_height(tex), format = g_fn.tex_format(tex);
+  if (w <= 0 || h <= 0 || w > 8192 || h > 8192) {
+    platform::log_printf("texdump: %#lx: %dx%d isn't a texture's size", static_cast<unsigned long>(want), w, h);
+    return;
+  }
+  const int bpp = g_texdump_bpp.load(std::memory_order_relaxed);
+  int rows = static_cast<int>(kCleanMaxBytes / (static_cast<usize>(w) * static_cast<usize>(bpp)));
+  rows = rows < h ? rows : h;
+  const NvnAddr addr = g_fn.pool.address(&g_clean_pool);
+  const NvnRegion part{0, 0, 0, w, rows, 1};
+  g_clean_valid = false;  // the kept picture's memory holds the rows now
+  g_fn.cmd_add_command(&g_clean_cmd, &g_clean_pool, static_cast<isize>(kCleanMaxBytes), kPage);
+  g_fn.cmd_add_control(&g_clean_cmd, g_clean_control, sizeof(g_clean_control));
+  g_fn.cmd_begin(&g_clean_cmd);
+  g_fn.cmd_copy_to_buffer(&g_clean_cmd, const_cast<NvnTexture*>(tex), nullptr, &part, addr, 0);
+  const NvnHandle handle = g_fn.cmd_end(&g_clean_cmd);
+  g_fn.queue_submit(queue, 1, &handle);
+  g_fn.queue_fence(queue, &g_clean_sync, kNvnSyncAllGpuComplete, 0);
+  g_clean_sync_used = true;
+  g_texdump_head = {w, h, format, rows};
+  g_texdump_rows_bytes = w * rows * bpp;
+  g_texdump_pending = 1;
+}
+
 // hook_present (locked): keeps the game's picture before the overlay goes on it.
 void keep_clean_copy(NvnQueue* queue, int index) noexcept {
   if (!g_clean_wanted || !g_clean_pool_made || index < 0 || index >= g_swapchain_count)
@@ -662,9 +737,10 @@ void hook_present(NvnQueue* queue, NvnWindow* window, int index) {
   g_present_queue = queue;
   g_present_window = window;
   scene_depth_present(g_real_getproc, g_device, queue);
+  texdump_present(queue);
+  if (const auto* th = g_trace_hooks.load(std::memory_order_acquire); th && th->on_present)
+    th->on_present(index >= 0 && index < g_swapchain_count ? g_swapchain[static_cast<usize>(index)] : nullptr);
   keep_clean_copy(queue, index);  // the game's picture before ours goes on it
-  if (g_texdump_req.exchange(false, std::memory_order_acq_rel))
-    platform::log_printf("nvn: texdump requested on present #%u", g_presents.load(std::memory_order_relaxed));
   draw_overlay(queue, window, index);
   unlock_present();
   g_real_present(queue, window, index);
@@ -758,7 +834,42 @@ void nvn_set_trace_hooks(const NvnTraceHooks* hooks) noexcept {
   g_trace_hooks.store(hooks, std::memory_order_release);
 }
 
-void nvn_request_texdump() noexcept { g_texdump_req.store(true, std::memory_order_release); }
+void nvn_request_texdump(uptr texture, int bpp) noexcept {
+  g_texdump_bpp.store(bpp > 0 && bpp <= 16 ? bpp : 8, std::memory_order_relaxed);
+  g_texdump_want.store(texture, std::memory_order_release);
+}
+
+void nvn_texdump_write() noexcept {
+  if (!g_texdump_ready.load(std::memory_order_acquire))
+    return;
+  const auto head = g_texdump_head;
+  const int bpp = g_texdump_bpp.load(std::memory_order_relaxed);
+  auto& fs = platform::sd_fs();
+  constexpr auto kPath = platform::sd_path<"dump/texture.bin">();
+  (void)platform::ensure_dir_path(fs, platform::sd_path<"dump">());
+  (void)fs.delete_file(kPath);
+  auto file = fs.create_file(kPath, 0).has_value()
+                  ? fs.open_scoped_file(kPath, platform::OpenMode::Write | platform::OpenMode::AllowAppend)
+                  : Err(platform::FsError::IoError);
+  if (file.has_value()) {
+    (void)file->write_at(0, {reinterpret_cast<const u8*>(head.data()), sizeof(head)});
+    (void)file->write_at(static_cast<i64>(sizeof(head)),
+                         {g_clean_storage, static_cast<usize>(g_texdump_rows_bytes)});
+    platform::log_printf("texdump: %dx%d format %#x, %d rows of %d bytes a pixel", head[0], head[1], head[2],
+                         head[3], bpp);
+  }
+  g_texdump_ready.store(false, std::memory_order_release);
+}
+
+bool nvn_texture_info(uptr texture, int& width, int& height, int& format) noexcept {
+  if (!texture || !g_fn.tex_width || !g_fn.tex_height || !g_fn.tex_format || !readable(texture))
+    return false;
+  const auto* t = reinterpret_cast<const NvnTexture*>(texture);
+  width = g_fn.tex_width(t);
+  height = g_fn.tex_height(t);
+  format = g_fn.tex_format(t);
+  return true;
+}
 
 void nvn_freeze(bool paused) noexcept {
   if (paused == g_frozen)

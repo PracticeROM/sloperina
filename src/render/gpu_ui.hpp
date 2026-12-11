@@ -22,6 +22,9 @@ bool gpu_ui_init(NvnDevice* device, NvnGetProcFn get_proc) noexcept;
 bool gpu_ui_ready() noexcept;
 // Something is still fading out (the controls bar): drawn though nothing new is published.
 bool gpu_ui_fading() noexcept;
+// The glyph atlas is full: it starts afresh in the next frame drawn, which must wait for the GPU to
+// be done with every slot's copy of it.
+bool gpu_ui_atlas_resetting() noexcept;
 
 // Where a frame is drawn: the swapchain texture, the part of it that's shown (everything is laid
 // out in that area), the texture's height, and the game's texture and sampler pools, put back

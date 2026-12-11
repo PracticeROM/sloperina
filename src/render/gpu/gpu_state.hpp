@@ -19,7 +19,7 @@ inline constexpr usize kUniformSize = 0x100;
 inline constexpr int kPoolEntries = 512;
 inline constexpr usize kCodeAlign = 0x100;
 inline constexpr usize kCodePadding = 0x800;
-inline constexpr usize kCmdReserve = 0x2000;
+inline constexpr usize kCmdReserve = 0x4000;  // kept free (nvn_hook's own commands, the restore)
 
 
 enum : int {
@@ -217,6 +217,8 @@ inline constinit NvnVertexStreamState g_streams[1]{};
 
 inline constinit std::array<AtlasEntry, 512> g_atlas_map{};
 inline constinit usize g_atlas_count = 0;
+// The atlas ran out of room: started afresh at the next frame, once the GPU is done with it.
+inline constinit bool g_atlas_full = false;
 inline constinit i32 g_atlas_cx = 1;
 inline constinit i32 g_atlas_cy = 1;
 inline constinit i32 g_atlas_row_h = 0;

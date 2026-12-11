@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <cstring>
 #include <string_view>
 
+#include "platform/log.hpp"
 #include "render/gpu/gpu_state.hpp"
 
 namespace gz::render {
@@ -42,28 +44,47 @@ void paint_tri_mask(u8* base, i32 ax, i32 ay, i32 w, i32 h) noexcept {
 
 namespace gpu {
 
-// Shelf-allocates a w x h slot (plus 1px gutter), resetting the atlas map when full.
-void alloc_atlas_slot(i32 w, i32 h, i32& ax, i32& ay) noexcept {
-  auto reset = [] {
-    g_atlas_count = 0;
-    g_atlas_cx = 1;
-    g_atlas_cy = 1;
-    g_atlas_row_h = 0;
-  };
-  if (g_atlas_count >= g_atlas_map.size())
-    reset();
-  if (g_atlas_cx + w + 1 >= kAtlasW) {
-    g_atlas_cx = 1;
-    g_atlas_cy += g_atlas_row_h + 1;
-    g_atlas_row_h = 0;
+void mark_dirty(i32 ay, i32 h) noexcept;
+
+// Shelf-allocates a w x h slot (plus a 1px gutter, cleared); false when the atlas is full (it
+// starts afresh at the next frame: reset_full_atlas).
+bool alloc_atlas_slot(i32 w, i32 h, i32& ax, i32& ay) noexcept {
+  if (g_atlas_full || g_atlas_count >= g_atlas_map.size()) {
+    g_atlas_full = true;
+    return false;
   }
-  if (g_atlas_cy + h + 1 >= kAtlasH)
-    reset();
-  ax = g_atlas_cx;
-  ay = g_atlas_cy;
-  g_atlas_cx += w + 1;
-  if (h > g_atlas_row_h)
-    g_atlas_row_h = h;
+  i32 x = g_atlas_cx, y = g_atlas_cy, row_h = g_atlas_row_h;
+  if (x + w + 1 >= kAtlasW) {
+    x = 1;
+    y += row_h + 1;
+    row_h = 0;
+  }
+  if (y + h + 1 >= kAtlasH) {
+    g_atlas_full = true;
+    return false;
+  }
+  ax = x;
+  ay = y;
+  g_atlas_cx = x + w + 1;
+  g_atlas_cy = y;
+  g_atlas_row_h = h > row_h ? h : row_h;
+  u8* staging = g_data_mem.data() + g_off_staging;
+  for (i32 r = 0; r <= h; ++r)
+    std::memset(staging + static_cast<usize>(y + r) * kAtlasStride + static_cast<usize>(x) * 2u, 0,
+                static_cast<usize>(w + 1) * 2u);
+  mark_dirty(y, h + 1);
+  return true;
+}
+
+void reset_full_atlas() noexcept {
+  if (!g_atlas_full)
+    return;
+  g_atlas_count = 0;
+  g_atlas_cx = 1;
+  g_atlas_cy = 1;
+  g_atlas_row_h = 0;
+  g_atlas_full = false;
+  platform::log_raw("gpu drawing: the glyph atlas was full; started afresh");
 }
 
 void mark_dirty(i32 ay, i32 h) noexcept {
@@ -81,7 +102,8 @@ const AtlasEntry* get_or_paint_shape(u32 key, i32 w, i32 h,
   if (w <= 0 || h <= 0 || w >= kAtlasW - 4 || h >= kAtlasH - 4)
     return nullptr;
   i32 ax, ay;
-  alloc_atlas_slot(w, h, ax, ay);
+  if (!alloc_atlas_slot(w, h, ax, ay))
+    return nullptr;
 
   paint(g_data_mem.data() + g_off_staging, ax, ay, w, h);
   mark_dirty(ay, h);
@@ -102,7 +124,8 @@ const AtlasEntry* get_or_paint_shape_arg(
   if (w <= 0 || h <= 0 || w >= kAtlasW - 4 || h >= kAtlasH - 4)
     return nullptr;
   i32 ax, ay;
-  alloc_atlas_slot(w, h, ax, ay);
+  if (!alloc_atlas_slot(w, h, ax, ay))
+    return nullptr;
 
   paint(g_data_mem.data() + g_off_staging, ax, ay, w, h, arg);
   mark_dirty(ay, h);
@@ -148,7 +171,8 @@ const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept {
   const i32 pw = rg.w + 2;
   const i32 ph = rg.h + 2;
   i32 ax, ay;
-  alloc_atlas_slot(pw, ph, ax, ay);
+  if (!alloc_atlas_slot(pw, ph, ax, ay))
+    return nullptr;
 
   // Bake glyph + 1px dark drop shadow into RG8 staging buffer (R = luminance, G = alpha).
   u8* staging = g_data_mem.data() + g_off_staging;

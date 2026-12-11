@@ -157,6 +157,10 @@ void push_ctrl_image(int dev, f32 x, f32 y, f32 w, f32 h, const f32 st[4], GpuCo
 void push_atlas_entry(const AtlasEntry* ae, f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept;
 const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept;
 
+// A full atlas (a lookup found no room) starts afresh at the next frame, once the GPU is done with
+// both slots' copies of it.
+void reset_full_atlas() noexcept;
+
 f32 measure_text(std::string_view text, FontFace face, i32 px_h) noexcept;
 // Draws `text` scaled uniformly by `scale` about its left edge / vertical centre.
 void push_text_scaled(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h, GpuColor c,
