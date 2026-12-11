@@ -8,8 +8,6 @@
 #include "app/binds.hpp"
 #include "app/feature.hpp"
 #include "app/lang.hpp"
-#include "app/ui/menu.hpp"
-#include "app/ui/osk.hpp"
 #include "core/binary.hpp"
 #include "core/containers.hpp"
 #include "core/string.hpp"
