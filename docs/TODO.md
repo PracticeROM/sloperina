@@ -33,9 +33,9 @@ Open clean-up and refactor work for the C++23 tree, cross-referenced to [ARCHITE
 - [ ] **B10 — clang-tidy pass** on `compile_commands.json` (from B8, or `bear -- make test`):
   `modernize-loop-convert`, `modernize-use-nodiscard`, `readability-redundant-*`, `misc-unused-*`,
   `bugprone-*`. Run on host config only.
-- [ ] **B14 — LTO.** The opt-in `LTO ?=` hook (`Makefile`) with `LTO=-flto=auto` shrank `.text` by about a fifth
-  and passed the `.init_array` and `lib/imports.txt` checks, but showed a `-Wstringop-overflow=` warning in
-  `app/remote_game.cpp` (`trace_text` → `StringSink::append`) to look at before LTO is on by default.
+- [ ] **B14 — LTO.** The opt-in `LTO ?=` hook (`Makefile`) with `LTO=-flto=auto` links (`subsdk9` about 5% smaller),
+  but warns `-Wlto-type-mismatch` on every generated table (`src/game/generated/`): C declares their string fields
+  `uint32_t`, C++ sees them as `Str<strs>`. That is to be settled before LTO is on by default.
 
 Not recommended: **ETL** (containers hold internal pointers → non-zero init → `.data`, conflicts with the
 `.bss`/`constinit` rules in §1.2/§4.1) and **{fmt}** (`FMT_THROW` paths call `abort` under
