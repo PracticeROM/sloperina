@@ -36,7 +36,7 @@ constexpr std::array<std::string_view, kBuiltinWatchCount> kBuiltinNames = {{
     "X",          "Y",          "Z",          "speed",      "y speed",
     "facing",     "health",     "rupees",     "magic",      "map",
     "age",        "frame",      "timer",      "lag",        "action",
-    "on ground",  "airwall",    "js height",  "safety",     "safety flg",
+    "on ground",  "air wall",   "js height",  "safety",     "safety flg",
     "time",       "door close", "drown",      "fade out",   "respawn",
     "drown st",   "respawn X",  "respawn Y",  "respawn Z",
 }};
@@ -420,11 +420,7 @@ void WatchesFeature::format_builtin_value(BuiltinWatch id, StringSink& out) cons
       out.cat(lag_frames_);
       break;
     case BuiltinWatch::Airwall:
-      if (auto q = airwall_feature().query_link()) {
-        out.cat(Fixed{q->penetration, 2});
-        if (q->inside)
-          out.cat(" IN");
-      }
+      airwall_feature().link_text(out);
       break;
     case BuiltinWatch::JsHeight:
       if (has_js_height_)

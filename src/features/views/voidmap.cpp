@@ -1,6 +1,5 @@
 #include "core/binary.hpp"
 #include "features/views/voidmap.hpp"
-#include "features/views/airwall_geom.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1210,33 +1209,6 @@ void column_faces(render::BudgetedOverlay& e, const LinkState& s) noexcept {
   }
 }
 
-// The placed void areas (air walls of kind 3); the deepest one Link is in, red.
-void draw_areas(render::Overlay3D& ov, std::optional<Vec3> link_pos, bool xray) noexcept {
-  const airmap_t* am = find_airmap(wall_maps(), game::current_map().view());
-  if (!am)
-    return;
-  int inside = -1;
-  f32 deepest = 0.0f;
-  for (int i = 0; link_pos && i < am->n; ++i) {
-    const airwall_t& w = data_airwalls[am->first + i];
-    if (w.kind != 3)
-      continue;
-    const f32 pen = wall_penetration(w, data_airshapes, *link_pos);
-    if (pen > deepest) {
-      deepest = pen;
-      inside = i;
-    }
-  }
-  for (int i = 0; i < am->n; ++i) {
-    const airwall_t& w = data_airwalls[am->first + i];
-    if (w.kind != 3)
-      continue;
-    const u32 rgb = i == inside ? render::palette::kInside : render::palette::kVoidArea;
-    draw_wall(ov, w, data_airshapes, rgb, !xray,
-              render::palette::with_alpha(rgb, render::palette::kFaceAlpha));
-  }
-}
-
 }  // namespace
 
 constinit VoidMapFeature g_voidmap{};
@@ -1277,9 +1249,6 @@ void VoidMapFeature::on_overlay(render::Overlay3D& ov) noexcept {
         nearest_edges(e, *s, static_cast<int>(e.lines_left()));
     }
   }
-
-  if (show_areas)
-    draw_areas(ov, s ? std::optional<Vec3>(s->pos) : game::link_drawn_pos(), xray);
 }
 
 void VoidMapFeature::on_frame(bool) noexcept {
