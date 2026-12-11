@@ -423,6 +423,7 @@ void MarkersFeature::on_frame(bool /*menu_open*/) noexcept {
 // --- drawing ------------------------------------------------------------------------------------
 
 void MarkersFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::Markers);
   if (!show_markers)
     return;
   for (const Marker& m : g_list) {

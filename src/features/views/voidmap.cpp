@@ -1226,6 +1226,7 @@ void column_faces(render::BudgetedOverlay& e, const LinkState& s) noexcept {
 constinit VoidMapFeature g_voidmap{};
 
 void VoidMapFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::VoidMap);
   ++g.frames;
   if (!shown)
     return;

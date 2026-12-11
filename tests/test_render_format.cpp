@@ -46,6 +46,11 @@ int main() {
   // 2. Overlay3D batching (lines, tris, quads, bars, labels) & near-plane clipping.
   Overlay3DList list{};
   Overlay3D ov(list);
+  Mat44 cam{};  // everything drawn here is on its picture
+  cam.m[0][0] = 0.01f;
+  cam.m[1][1] = 0.01f;
+  cam.m[2][3] = 10.0f;
+  ov.set_camera(cam);
   ov.box({-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f}, 0xFF00FF00u);
   assert(ov.line_count() == 12);
   ov.ring({0.0f, 0.0f, 0.0f}, 5.0f, 16, 0xFFFF00FFu);

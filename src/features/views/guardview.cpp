@@ -638,6 +638,7 @@ void GuardViewFeature::on_frame(bool /*menu_open*/) noexcept {
 }
 
 void GuardViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::Guards);
   if (!active())
     return;
   for (usize i = 0; i < g.guards.size(); ++i)

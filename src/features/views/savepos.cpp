@@ -368,6 +368,7 @@ void SavePosFeature::on_frame(bool /*menu_open*/) noexcept {
 }
 
 void SavePosFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::SavePos);
   ++g.frames;
   const auto& env = game::active_env();
   std::array<SlotPos, kSlots> slots{};

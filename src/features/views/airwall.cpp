@@ -90,62 +90,6 @@ f32 wall_penetration(const airwall_t& w, const airshape_t* shapes, Vec3 world,
   return best;
 }
 
-void draw_wall(render::Overlay3D& ov, const airwall_t& w, const airshape_t* shapes, u32 rgba,
-               bool scene_tested, u32 fill_rgba) noexcept {
-  constexpr int kCylSegments = 16;
-  constexpr int kCylSideEvery = 4;
-  constexpr f32 kLineW = 2.4f;
-  const WallFrame f = WallFrame::of(w);
-  const auto edge = [&](Vec3 a, Vec3 b) noexcept { ov.line(a, b, rgba, scene_tested, kLineW); };
-  const auto face = [&](Vec3 c, Vec3 u_end, Vec3 v_end) noexcept {
-    if (fill_rgba != 0)
-      ov.quad(c, u_end, u_end + (v_end - c), v_end, fill_rgba, scene_tested);
-  };
-  for (u8 k = 0; k < w.n_shapes; ++k) {
-    const airshape_t& sh = shapes[w.first_shape + k];
-    if (sh.type == SHAPE_BOX) {
-      // Corner i: bit `axis` of i picks the +/- side on that axis.
-      std::array<Vec3, 8> v{};
-      for (usize i = 0; i < v.size(); ++i) {
-        const auto side = [&](usize axis) noexcept {
-          return sh.a[axis] + (((i >> axis) & 1u) ? sh.b[axis] : -sh.b[axis]);
-        };
-        v[i] = f.to_world({side(0), side(1), side(2)});
-      }
-      for (usize i = 0; i < 8; ++i) {
-        for (usize axis = 0; axis < 3; ++axis) {
-          if (!((i >> axis) & 1u))
-            edge(v[i], v[i | (1u << axis)]);
-        }
-      }
-      for (usize axis = 0; axis < 3; ++axis) {
-        for (usize s = 0; s < 2; ++s) {
-          const usize from = s << axis;
-          face(v[from], v[from + (1u << ((axis + 1) % 3))], v[from + (1u << ((axis + 2) % 3))]);
-        }
-      }
-    } else {
-      std::array<Vec3, 2 * kCylSegments> p{};
-      for (int ring = 0; ring < 2; ++ring) {
-        const f32* c = ring ? sh.b : sh.a;
-        for (int j = 0; j < kCylSegments; ++j) {
-          const f32 ang = kTwoPi * static_cast<f32>(j) / kCylSegments;
-          p[ring * kCylSegments + j] =
-              f.to_world({c[0] + sh.radius * std::cos(ang), c[1], c[2] + sh.radius * std::sin(ang)});
-        }
-      }
-      for (int j = 0; j < kCylSegments; ++j) {
-        const int n = (j + 1) % kCylSegments;
-        edge(p[j], p[n]);
-        edge(p[kCylSegments + j], p[kCylSegments + n]);
-        if (j % kCylSideEvery == 0)
-          edge(p[j], p[kCylSegments + j]);
-        face(p[j], p[n], p[kCylSegments + j]);
-      }
-    }
-  }
-}
-
 constinit AirwallFeature g_airwall{};
 
 namespace {
@@ -559,7 +503,7 @@ void AirwallFeature::on_overlay(render::Overlay3D& ov) noexcept {
     lc.n_air_walls_near += map_wall(order[k]).kind != kKindVoids;
 
   // After every other feature's lines and faces, in the room they leave.
-  ov.set_last(true);
+  ov.set_source(render::OverlaySource::Walls);
   const bool area_xray = voidmap_feature().xray;
   for (usize k = 0; k < n && ov.line_count() < render::kMaxOverlayLines; ++k) {
     const usize i = order[k];
@@ -569,12 +513,13 @@ void AirwallFeature::on_overlay(render::Overlay3D& ov) noexcept {
     // A void area is drawn as the other void shapes are: behind the scenery, its sides see-through.
     const bool area = w.kind == kKindVoids, scene = area && !area_xray;
     const WallGeo& geo = g.walls[i];
+    ov.begin_group();
     for (usize e = geo.first_edge; e < static_cast<usize>(geo.first_edge) + geo.n_edges; ++e)
       ov.line(g.points[g.edges[e][0]], g.points[g.edges[e][1]], col, scene, kLineW);
     if (area)
       add_wall_faces(ov, i, render::palette::with_alpha(col, render::palette::kFaceAlpha), scene);
   }
-  ov.set_last(false);
+  ov.set_source(render::OverlaySource::Other);
 }
 
 void AirwallFeature::link_text(StringSink& out) const noexcept {
