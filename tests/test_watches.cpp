@@ -128,6 +128,9 @@ void test_settings() {
   assert(w.count() == 1 && w.entry(0)->id == static_cast<i16>(W::JsHeight));
   load(fs, "watch_list=21:0:0,22:0:0,5:0:0\n");  // actor-bound watches aren't kept
   assert(w.count() == 2 && w.entry(0)->id == static_cast<i16>(W::Speed));
+  // ids too big for any watch, past i64 too: skipped, nothing written out of the lists
+  load(fs, "watch_list=9223372036854775808:1:1,18446744073709551621:3:0,99999999999999999999999:0:0,5:0:0\n");
+  assert(w.count() == 2 && w.entry(0)->id == static_cast<i16>(W::Speed) && !w.entry(0)->hidden);
   {  // a saved display type past its watch's types: taken round them, and written back so
     const i32 n = static_cast<i32>(WatchesFeature::type_names(static_cast<i32>(W::Speed)).size());
     assert(n > 1 && n < 15);

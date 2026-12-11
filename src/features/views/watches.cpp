@@ -1844,11 +1844,14 @@ void visit_flag(app::SettingsVisitor& v, std::string_view key, bool& flag) noexc
     flag = n != 0;
 }
 
-// Digits from the start of `p`, advanced past them (0 with none).
+// Digits from the start of `p`, advanced past them (0 with none); a number of more than ten digits
+// reads as at least 10^10, too big for any field here.
 i64 take_number(std::string_view& p) noexcept {
+  constexpr i64 kTooBig = 10'000'000'000;
   i64 n = 0;
   while (!p.empty() && p.front() >= '0' && p.front() <= '9') {
-    n = n * 10 + (p.front() - '0');
+    if (n < kTooBig)
+      n = n * 10 + (p.front() - '0');
     p.remove_prefix(1);
   }
   return n;
