@@ -1,7 +1,8 @@
 # Working on sloperinaGZ
 
 Read [`docs/FINDINGS.md`](docs/FINDINGS.md) first: it covers how the game works, every problem already solved and
-the approaches that are known not to work. [`docs/BUILDING.md`](docs/BUILDING.md) covers the build and how the module loads.
+the approaches that are known not to work. [`docs/BUILDING.md`](docs/BUILDING.md) covers the build, the tests, where a feature
+lives and how the module loads; [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) the code's layers and rules.
 
 ## Rules that saved a lot of time
 
@@ -21,11 +22,14 @@ the approaches that are known not to work. [`docs/BUILDING.md`](docs/BUILDING.md
 
 1. `./docker-make dist`. It must build without warnings; the link fails if the module would import a symbol that
    isn't in `lib/imports.txt` (add one only after checking main or sdk exports it).
-2. Copy `dist/lichii/load/0400486024DEC000/sloperinaGZ/exefs/*` into the emulator's
+2. `make test`: the layer check, then every host test. It needs GCC 13 or newer; with Docker, `docker run --rm -u
+   "$(id -u):$(id -g)" -v "$PWD":/src -w /src gcc:14 make test` (the devkitA64 image's GCC is too old). Add a test
+   in `tests/` for logic that can run without the game.
+3. Copy `dist/lichii/load/0400486024DEC000/sloperinaGZ/exefs/*` into the emulator's
    `load/0400486024DEC000/sloperinaGZ/exefs/` (or install as in [`INSTALLATION.md`](INSTALLATION.md)) and restart the game.
-3. Check the log for errors.
+4. Check the log for errors.
 
-After changing the JSON data in `data/`, run `python3 tools/gendata.py` (writes `src/ootgz/data.c`). After changing menu
+After changing the JSON data in `data/`, run `python3 tools/gendata.py` (writes `src/game/generated/`). After changing menu
 text, run `python3 tools/lang_template.py` (writes `lang/template.json`).
 
 ## Docs
