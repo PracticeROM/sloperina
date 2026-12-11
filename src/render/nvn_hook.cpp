@@ -66,6 +66,7 @@ struct NvnFns {
   void (*cmd_copy_to_buffer)(NvnCommandBuffer*, const NvnTexture*, const void*, const NvnRegion*,
                              NvnAddr, int) = nullptr;
   void (*pool_finalize)(NvnMemoryPool*) = nullptr;
+  void (*pool_invalidate)(const NvnMemoryPool*, isize, usize) = nullptr;
   void (*cmd_copy_stride)(NvnCommandBuffer*, isize) = nullptr;
 };
 
@@ -268,6 +269,7 @@ bool load_nvn_procs() noexcept {
   load_opt(g_fn.cmd_scissor, "nvnCommandBufferSetScissor");
   load_opt(g_fn.cmd_copy_to_buffer, "nvnCommandBufferCopyTextureToBuffer");
   load_opt(g_fn.pool_finalize, "nvnMemoryPoolFinalize");
+  load_opt(g_fn.pool_invalidate, "nvnMemoryPoolInvalidateMappedRange");
   load_opt(g_fn.cmd_copy_stride, "nvnCommandBufferSetCopyRowStride");
   return ok;
 }
@@ -813,6 +815,8 @@ void texdump_present(NvnQueue* queue) noexcept {
       return;
     }
     g_texdump_pending = 0;
+    if (g_fn.pool_invalidate)  // the CPU reads what the GPU wrote
+      g_fn.pool_invalidate(&g_clean_pool, 0, static_cast<usize>(g_texdump_rows_bytes));
     g_texdump_ready.store(true, std::memory_order_release);  // written on the game's thread
     return;
   }
@@ -855,6 +859,8 @@ void keep_clean_copy(NvnQueue* queue, int index) noexcept {
     return;
   NvnTexture* tex = g_swapchain[static_cast<usize>(index)];
   g_clean_valid = false;
+  if (g_texdump_pending || g_texdump_ready.load(std::memory_order_acquire))
+    return;  // its memory holds a texture's rows until they're written out
   if (!clean_target_matches(g_fn.tex_width(tex), g_fn.tex_height(tex), g_fn.tex_format(tex)))
     return;
   if (!clean_idle(kSlotWaitNs))
@@ -869,10 +875,10 @@ void hook_present(NvnQueue* queue, NvnWindow* window, int index) {
   g_present_queue = queue;
   g_present_window = window;
   scene_depth_present(g_real_getproc, g_device, queue);
-  texdump_present(queue);
   if (const auto* th = g_trace_hooks.load(std::memory_order_acquire); th && th->on_present)
     th->on_present(index >= 0 && index < g_swapchain_count ? g_swapchain[static_cast<usize>(index)] : nullptr);
   keep_clean_copy(queue, index);  // the game's picture before ours goes on it
+  texdump_present(queue);         // after it: a texture's rows replace the kept picture in its memory
   draw_overlay(queue, window, index);
   unlock_present();
   g_real_present(queue, window, index);
