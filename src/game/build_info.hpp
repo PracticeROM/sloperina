@@ -191,11 +191,12 @@ struct BuildOffsets {
   ReqOff ragdoll_controller;    // (link object): Link's ragdoll controller, null if none
   ReqOff voxel_mgr_ptr;         // the ground map's owner slot (void check)
   ReqOff caption_update;        // (CaptionMgr): its per-frame update
-  ReqOff player_camera_holder;  // [[main+this]+0x38]: the player camera's actor handle
-  ReqOff player_camera_arrive;  // (camera component): a map arrival's camera rebuild + snap
+  OptOff player_camera_holder;  // [[main+this]+0x38]: the player camera's actor handle
+  OptOff player_camera_arrive;  // (camera component): a map arrival's camera rebuild + snap
   ReqOff actor_request_delete;  // requestDelete(actor, reason)
-  ReqOff lifter_drop;           // LifterComponent drop
-  ReqOff ai_controller_update;  // AIController::update(ctrl, dt0, dt1)
+  OptOff lifter_drop;           // LifterComponent drop
+  OptOff ai_controller_update;  // AIController::update(ctrl, dt0, dt1)
+  OptOff frame_counter_node_vtable;  // AINB SelectorGenericFrameCounter (drowning timers)
 
   std::array<LinkPath, 5> link_paths;
 };

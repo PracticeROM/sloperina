@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "fakes/fake_fs.hpp"
@@ -118,7 +119,7 @@ MemfileSlot make_full_slot(MemfilePool& pool) {
   s.held.valid = true;
   s.held.instance_id = 0x9988776655443322ull;
   s.held.name_hash = 0xCAFEBABEu;
-  std::memcpy(s.held.pack_name.data(), "Animal_Kokko_00", 16);
+  std::memcpy(s.held.pack_name.data(), "Animal_Cucco", 13);
   s.held.pos = {12.5f, 35.5f, -56.25f};
   s.held.rot = {1, 0, 0, 0, 1, 0, 0, 0, 1};
   s.held.flags = kHeldFLife | kHeldFCucco;
@@ -152,6 +153,50 @@ MemfileSlot make_full_slot(MemfilePool& pool) {
 
   return s;
 }
+
+// The fake file system, except that a folder that isn't there can't be opened (as on the card).
+class StrictFs final : public platform::IFileSystem {
+ public:
+  test::FakeFileSystem fake;
+  bool mount() noexcept override { return fake.mount(); }
+  bool is_mounted() const noexcept override { return fake.is_mounted(); }
+  Result<void, platform::FsError> create_dir(std::string_view p) noexcept override { return fake.create_dir(p); }
+  Result<usize, platform::FsError> read_file(std::string_view p, std::span<u8> o) noexcept override {
+    return fake.read_file(p, o);
+  }
+  Result<void, platform::FsError> write_file(std::string_view p, std::span<const u8> d) noexcept override {
+    return fake.write_file(p, d);
+  }
+  Result<void, platform::FsError> delete_file(std::string_view p) noexcept override { return fake.delete_file(p); }
+  Result<void, platform::FsError> create_file(std::string_view p, i64 n) noexcept override {
+    return fake.create_file(p, n);
+  }
+  Result<platform::FsFileHandle, platform::FsError> open_file(std::string_view p,
+                                                              platform::OpenModes m) noexcept override {
+    return fake.open_file(p, m);
+  }
+  Result<i64, platform::FsError> file_size(platform::FsFileHandle h) noexcept override { return fake.file_size(h); }
+  Result<usize, platform::FsError> read_at(platform::FsFileHandle h, i64 off, std::span<u8> o) noexcept override {
+    return fake.read_at(h, off, o);
+  }
+  Result<void, platform::FsError> write_at(platform::FsFileHandle h, i64 off, std::span<const u8> d,
+                                           bool flush) noexcept override {
+    return fake.write_at(h, off, d, flush);
+  }
+  void close_file(platform::FsFileHandle h) noexcept override { fake.close_file(h); }
+  Result<platform::FsDirHandle, platform::FsError> open_dir(std::string_view p,
+                                                            platform::OpenDirMode m) noexcept override {
+    if (!fake.exists(p) && p != kSzmDir)
+      return Err(platform::FsError::NotFound);
+    return fake.open_dir(p, m);
+  }
+  Result<usize, platform::FsError> read_dir(platform::FsDirHandle h, std::span<platform::DirEntry> o) noexcept override {
+    return fake.read_dir(h, o);
+  }
+  void close_dir(platform::FsDirHandle h) noexcept override { fake.close_dir(h); }
+  Result<void, platform::FsError> delete_tree(std::string_view p) noexcept override { return fake.delete_tree(p); }
+  bool can_delete_tree() const noexcept override { return fake.can_delete_tree(); }
+};
 
 }  // namespace
 
@@ -212,7 +257,7 @@ int main() {
     assert(dst.cuccos.as<MemfileCucco>()[0].water_depth == 0.45f);
     assert(dst.cuccos.as<MemfileCucco>()[0].active_node == 35u);
 
-    assert(dst.held.valid && std::string_view(dst.held.pack_name.data()) == "Animal_Kokko_00");
+    assert(dst.held.valid && std::string_view(dst.held.pack_name.data()) == "Animal_Cucco");
     assert(dst.held.actor_bb && dst.held.actor_bb.size() == 12 && dst.held.actor_bb.data()[0] == 0x11);
     assert(dst.held.ai_bb && dst.held.ai_bb.size() == 14 && dst.held.ai_bb.data()[0] == 0x22);
     assert((dst.held.flags & kHeldFCucco) != 0 && dst.held.cucco.water_depth == 0.45f);
@@ -254,20 +299,33 @@ int main() {
     copy.back() ^= 0x01;
 
     // 4. SD folder browser & 5-slot export/import via FakeFileSystem.
-    test::FakeFileSystem fs;
+    StrictFs fs;
     mf.slot_mut(0) = std::move(src);
+    // No SD card: nothing is made, exported or listed.
+    assert(!mf.make_folder("bosses", fs) && mf.list_files(fs) == 0);
+    assert(!mf.export_named(0, "market_run", fs));
+    assert(fs.mount());
     assert(mf.make_folder("bosses", fs));
+    assert(!mf.make_folder("bosses", fs));  // already a folder here
     assert(mf.list_files(fs) == 1 && mf.folder_count() == 1);
     assert(mf.file_name(0) == "bosses");
     assert(mf.browse_into(0, fs));
     assert(mf.browsing() == "bosses");
-    assert(mf.export_named(0, "market_run", fs));
+    // The name is cleaned as OLD does: leading spaces, bad characters, trailing dots and spaces.
+    assert(mf.export_named(0, "  market:run. ", fs));
     assert(mf.list_files(fs) == 1 && mf.folder_count() == 0);
     assert(mf.file_name(0) == "market_run");
+    // An existing file is never replaced.
+    assert(!mf.export_named(0, "market_run", fs));
+    assert(!mf.make_folder("..", fs));
+    // .szm in any case is listed, sorted without regard to case.
+    const std::array<u8, 4> junk{};
+    assert(fs.fake.write_file(std::string(kSzmDir) + "/bosses/Ozone.SZM", junk).has_value());
+    assert(mf.list_files(fs) == 2 && mf.file_name(1) == "Ozone");
     assert(mf.import_listed(0, 4, fs));
     assert(mf.slot(4).occupied && mf.slot(4).map == "Market_Child");
     assert(mf.delete_listed(0, fs));
-    assert(mf.file_count() == 0);
+    assert(mf.file_count() == 1);
     assert(mf.delete_folder(fs));
     assert(mf.browsing().empty());
 

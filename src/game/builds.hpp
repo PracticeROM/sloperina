@@ -163,6 +163,7 @@ inline constexpr std::array<BuildOffsets, 2> kBuilds = {{
         .actor_request_delete = 0xC4FA0,
         .lifter_drop = 0x2DFC500,
         .ai_controller_update = 0x94130,
+        .frame_counter_node_vtable = 0x4A98280,
         .link_paths = {{
             {0x4DC7210, 0x480},
             {0x4E243F8, 0x2E0},
@@ -301,6 +302,7 @@ inline constexpr std::array<BuildOffsets, 2> kBuilds = {{
         .actor_request_delete = 0xA6490,
         .lifter_drop = 0x2E50DB0,
         .ai_controller_update = 0xC2090,
+        .frame_counter_node_vtable = 0x4AFD250,
         .link_paths = {{
             {0x4E371D0, 0x480},
             {0x4E94858, 0x2E0},
