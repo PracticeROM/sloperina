@@ -916,9 +916,13 @@ bool SaveBackupFeature::make_backup(platform::IFileSystem& fs, std::string_view 
   g_bytes_copied = 0;
   g_commit_mount.clear();
   g_skip_options = false;
-  // one already there (not deleted) fails too: the copy isn't mixed into it
-  if (auto made = fs.create_dir(to.view()); !made.has_value() || fs.last_result() != 0)
-    fail_code("couldn't make", to.view(), fs.last_result());  // not menu text
+  // one already there (not deleted) fails too, with nn::fs's "path already exists": the copy isn't
+  // mixed into it. Asked of the folder itself: last_result() is shared with every thread's SD calls.
+  constexpr u32 kPathAlreadyExists = 0x402;
+  if (fs.open_scoped_dir(to.view(), platform::OpenDirMode::All).has_value())
+    fail_code("couldn't make", to.view(), kPathAlreadyExists);  // not menu text
+  else if (auto made = fs.create_dir(to.view()); !made.has_value())
+    fail_code("couldn't make", to.view(), fs.last_result());
   else
     copy_tree(fs, root.view(), to.view(), 0);
   if (trim)

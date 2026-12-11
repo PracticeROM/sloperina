@@ -129,6 +129,8 @@ class FakeFileSystem final : public platform::IFileSystem {
       std::string_view path, platform::OpenDirMode mode) noexcept override {
     const std::string dir = normalize(path);
     const std::string prefix = dir.ends_with('/') ? dir : (dir + "/");
+    if (!dir_exists(dir, prefix))
+      return Err(platform::FsError::NotFound);
     std::vector<platform::DirEntry> entries;
     std::set<std::string> seen_dirs;
 
@@ -246,6 +248,19 @@ class FakeFileSystem final : public platform::IFileSystem {
     std::vector<platform::DirEntry> entries;
     usize cursor = 0;
   };
+
+  // a mount's root, a folder made, or one with something in it
+  bool dir_exists(const std::string& dir, const std::string& prefix) const {
+    if (dir.ends_with(":/") || dirs_.contains(dir))
+      return true;
+    for (const auto& d : dirs_)
+      if (d.starts_with(prefix))
+        return true;
+    for (const auto& [f, _] : files_)
+      if (f.starts_with(prefix))
+        return true;
+    return false;
+  }
 
   static std::string normalize(std::string_view path) {
     std::string s(path);
