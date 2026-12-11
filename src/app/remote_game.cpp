@@ -281,10 +281,11 @@ void status_text(StringSink& out, bool held) noexcept {
     screen = "-";
   static constexpr std::array<const char*, 3> kWheel{"closed", "opening", "open"};
   const i32 wheel = game::wheel_phase();
+  // the long names bounded, so the fields after them always fit in the reply
   reply_printf(out, true,
-               "screen=%.*s wheel=%s dialog=%s msg=%s event=%s frame=%u map=%s link=%s x=%.3f "
+               "screen=%.*s wheel=%s dialog=%s msg=%.48s event=%.48s frame=%u map=%s link=%s x=%.3f "
                "y=%.3f z=%.3f facing=%.1f %s hand=%d zr=%d lock=%d ground=%d act=%d wpn=%d "
-               "held=%d menu=%d game_paused=%d warp=%s",
+               "held=%d menu=%d game_paused=%d warp=%.48s",
                pf_len(screen), screen.data(), wheel >= 0 && wheel <= 2 ? kWheel[wheel] : "-",
                dialog.data(), d.msg.empty() ? "-" : d.msg.c_str(), event.c_str(),
                static_cast<unsigned>(game::frame_counter()), map.c_str(), at ? "yes" : "no",
