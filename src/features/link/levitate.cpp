@@ -6,10 +6,11 @@
 #include <cstring>
 
 #include "app/binds.hpp"
-#include "app/runtime.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "core/string.hpp"
+#include "features/debug/freecam.hpp"
+#include "features/debug/placer.hpp"
 #include "features/link/cheats.hpp"
 #include "features/views/airwall_geom.hpp"
 #include "game/camera.hpp"
@@ -488,6 +489,7 @@ void LevitateFeature::float_step(f64 dt, bool menu_open) noexcept {
                          static_cast<f32>(pos_z_)};
     if (!ops_->cct_noclip_move(target)) {
       drop();
+      render::post_notice("levitate: controller unavailable; stopped");
       return;
     }
   }
@@ -502,6 +504,7 @@ void LevitateFeature::float_step(f64 dt, bool menu_open) noexcept {
   const bool clear_ok = ops_->cct_clear_fall_distance(float_actor_);
   if (!reset_ok || !clear_ok) {
     drop();
+    render::post_notice("levitate: fall protection unavailable; stopped");
     return;
   }
 
@@ -657,17 +660,16 @@ void LevitateFeature::protect_landing(bool menu_open) noexcept {
 }
 
 bool LevitateFeature::changing_map() noexcept {
-  auto gd = game::active_gamedata();
-  if (!gd.has_value())
-    return false;
-  const u32 now_frame = app::runtime_state().frames_run;
-  if (auto next = gd->get_str(game::field::kReservedNextMap); next.has_value()) {
+  const auto gd = game::active_gamedata();
+  const u32 now_frame = game::frame_counter();
+  const auto next = gd.has_value() ? gd->get_str(game::field::kReservedNextMap) : std::nullopt;
+  if (next.has_value()) {
     if (seen_next_.view() != next->view()) {
       seen_next_.assign(next->view());
       map_change_frame_ = seen_next_.empty() ? 0u : (now_frame | 1u);
     }
   }
-  if (auto map = gd->get_str(game::field::kCurrentMap); map.has_value()) {
+  if (auto map = gd.has_value() ? gd->get_str(game::field::kCurrentMap) : std::nullopt; map.has_value()) {
     if (seen_map_.view() != map->view()) {
       seen_map_.assign(map->view());
       map_change_frame_ = 0;
@@ -702,7 +704,11 @@ void LevitateFeature::handle_toggle(bool menu_open) noexcept {
     render::post_notice("levitate off: loading zone");
     return;
   }
-  if (changing_map() || !enabled) {
+  if (changing_map()) {
+    if (active)
+      render::post_notice("levitate off: loading zone");
+    drop();
+  } else if (!enabled) {
     drop();
   } else if (!menu_open && pressed_toggle) {
     if (active) {
@@ -730,6 +736,8 @@ void LevitateFeature::on_input(platform::InputArbitrator& arb) noexcept {
 }
 
 void LevitateFeature::on_frame(bool menu_open) noexcept {
+  // Taken as the menu's: the actor placer's and the free camera's controller too.
+  menu_open = menu_open || placer_feature().mode != PlacerMode::Off || freecam_feature().enabled;
   if (hold_frames_ > 0)
     --hold_frames_;
   const f64 dt = frame_seconds();
@@ -782,6 +790,7 @@ void LevitateFeature::on_frame(bool menu_open) noexcept {
     if (no_collision) {
       if (!ops_->cct_noclip_begin()) {
         drop();
+        render::post_notice("levitate: controller unavailable; stopped");
         return;
       }
     } else {
