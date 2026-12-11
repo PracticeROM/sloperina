@@ -533,33 +533,52 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
       set_menu_rows_fit(std::clamp(fit, 6, 26));  // gz's least and most
     }
     usize buf_off = 0;
-    auto emit = [&](const TextPanel& panel, auto&& place) {
+    struct Rastered {
+      usize off = 0;
+      RasterSize sz{};
+    };
+    auto raster = [&](const TextPanel& panel) {
       if (!panel.visible)
-        return RasterSize{};
+        return Rastered{};
       buf_off = (buf_off + 255u) & ~usize{255u};
       if (buf_off >= kPixelBufSize)
-        return RasterSize{};
+        return Rastered{};
       const auto sz = rasterize_panel(panel, fmt, slot.pix_mem.data() + buf_off, kPixelBufSize - buf_off);
       if (sz.w <= 0 || sz.h <= 0)
-        return RasterSize{};
+        return Rastered{};
+      const Rastered r{buf_off, sz};
+      buf_off += static_cast<usize>(sz.w) * static_cast<usize>(sz.h) * bpp;
+      return r;
+    };
+    auto put = [&](const Rastered& r, auto&& place) {
+      const RasterSize sz = r.sz;
+      if (sz.w <= 0 || sz.h <= 0)
+        return;
       PanelPos at = place(sz.w, sz.h);
       // kept on screen as gz's: not above the margin, cut at the right and bottom margins
       at.y = at.y < margin ? margin : at.y;
       const i32 w = sz.w < area.w - at.x - margin ? sz.w : area.w - at.x - margin;
       const i32 h = sz.h < area.h - at.y - margin ? sz.h : area.h - at.y - margin;
       if (at.x < 0 || w <= 0 || h <= 0 || (w < sz.w && !g_fn.cmd_copy_stride))
-        return RasterSize{};
+        return;
       if (w < sz.w)
         g_fn.cmd_copy_stride(&slot.cmd, static_cast<isize>(sz.w) * static_cast<isize>(bpp));
       const NvnRegion region{area.x + at.x, area.y + at.y, 0, w, h, 1};
-      g_fn.cmd_copy_to_texture(&slot.cmd, slot.pix_gpu_addr + buf_off, tex, nullptr, &region, 0);
+      g_fn.cmd_copy_to_texture(&slot.cmd, slot.pix_gpu_addr + r.off, tex, nullptr, &region, 0);
       if (w < sz.w)
         g_fn.cmd_copy_stride(&slot.cmd, 0);
-      buf_off += static_cast<usize>(sz.w) * static_cast<usize>(sz.h) * bpp;
       drew_any = true;
-      return sz;
     };
+    auto emit = [&](const TextPanel& panel, auto&& place) { put(raster(panel), place); };
     static constinit TextPanel panel{};
+    // the menu rasterised first, so it has the room it needs when the others take a lot; copied last
+    Rastered menu{};
+    if (frame.menu.visible) {
+      panel = frame.menu;
+      if (panel.scale_units < kScaleOne)  // the size "auto": for the screen
+        panel.scale = scale;
+      menu = raster(panel);
+    }
     i32 watches_top_right = -1;  // the watches' top edge at the bottom right: the log goes above
     i32 watches_top_left = -1;   // ... at the bottom left: the input display goes above
     gz_watches_panel(frame.watches, scale, panel);
@@ -593,14 +612,7 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
         at.y = watches_top_right - h;
       return at;
     });
-    if (frame.menu.visible) {
-      panel = frame.menu;
-      if (panel.scale_units < kScaleOne)  // the size "auto": for the screen
-        panel.scale = scale;
-      emit(panel, [&](i32, i32) {
-        return PanelPos{area.w * kGzMenuXPermille / 1000, area.h * kGzMenuYPermille / 1000};
-      });
-    }
+    put(menu, [&](i32, i32) { return PanelPos{area.w * kGzMenuXPermille / 1000, area.h * kGzMenuYPermille / 1000}; });
     if (frame.pause_icon.visible) {  // a bar, and a second bar (paused) or a play triangle (stepping)
       constexpr i32 kIconH = 16;
       const i32 ox = area.w * 35 / 1000, oy = area.h * 45 / 1000;
