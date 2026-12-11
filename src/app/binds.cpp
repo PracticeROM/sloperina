@@ -51,7 +51,7 @@ std::optional<u32> parse_bind(std::string_view text) noexcept {
   int n = 0;
   usize pos = 0;
   while (pos < text.size()) {
-    while (pos < text.size() && (text[pos] == ' ' || text[pos] == '+'))
+    while (pos < text.size() && (text[pos] == ' ' || (n > 0 && text[pos] == '+')))
       ++pos;
     if (pos >= text.size())
       break;
@@ -152,6 +152,8 @@ void BindManager::update(u32 held_buttons, u32 pressed_buttons, u32 released_but
     c.pressed_now = (c.active_frames == 1);
     c.repeat_now = c.pressed_now || (c.active_frames > kRepeatFirst &&
                                      ((c.active_frames - kRepeatFirst) % kRepeatEvery) == 1);
+    if (c.fired > 0)
+      --c.fired;
   }
 }
 

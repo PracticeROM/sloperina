@@ -101,13 +101,13 @@ inline constexpr std::array<CommandMeta, kCommandCount> kCommandMeta = {{
      pack_bind(btn_idx::R, btn_idx::DLeft)},
     {Command::MenuBack, "bind_back", "back", CommandGroup::Menu, false, false,
      pack_bind(btn_idx::B)},
-    {Command::MenuUp, "bind_up", "menu up", CommandGroup::Menu, true, false,
+    {Command::MenuUp, "bind_menu_up", "menu up", CommandGroup::Menu, true, false,
      pack_bind(btn_idx::DUp)},
-    {Command::MenuDown, "bind_down", "menu down", CommandGroup::Menu, true, false,
+    {Command::MenuDown, "bind_menu_down", "menu down", CommandGroup::Menu, true, false,
      pack_bind(btn_idx::DDown)},
-    {Command::MenuLeft, "bind_left", "menu left", CommandGroup::Menu, true, false,
+    {Command::MenuLeft, "bind_menu_left", "menu left", CommandGroup::Menu, true, false,
      pack_bind(btn_idx::DLeft)},
-    {Command::MenuRight, "bind_right", "menu right", CommandGroup::Menu, true, false,
+    {Command::MenuRight, "bind_menu_right", "menu right", CommandGroup::Menu, true, false,
      pack_bind(btn_idx::DRight)},
     {Command::MenuSelect, "bind_select", "menu select", CommandGroup::Menu, true, false,
      pack_bind(btn_idx::L)},
@@ -115,9 +115,9 @@ inline constexpr std::array<CommandMeta, kCommandCount> kCommandMeta = {{
      false, pack_bind(btn_idx::L)},
     {Command::FrameRun, "bind_run", "run again", CommandGroup::FrameAdvance, false, true,
      pack_bind(btn_idx::L, btn_idx::L3)},
-    {Command::SavePos, "bind_save_pos", "save position", CommandGroup::Link, false, false,
+    {Command::SavePos, "bind_savepos", "save position", CommandGroup::Link, false, false,
      pack_bind(btn_idx::R, btn_idx::DUp)},
-    {Command::LoadPos, "bind_load_pos", "load position", CommandGroup::Link, false, false,
+    {Command::LoadPos, "bind_loadpos", "load position", CommandGroup::Link, false, false,
      pack_bind(btn_idx::R, btn_idx::DDown)},
     {Command::Ragdoll, "bind_ragdoll", "ragdoll", CommandGroup::Link, false, false,
      pack_bind(btn_idx::R3)},
@@ -200,21 +200,23 @@ class BindManager {
 
   bool triggered(Command cmd) const noexcept { return at(cmd).pressed_now; }
   bool repeated(Command cmd) const noexcept { return at(cmd).repeat_now; }
-  bool active(Command cmd) const noexcept { return at(cmd).active_frames > 0; }
+  bool active(Command cmd) const noexcept { return at(cmd).active_frames > 0 || at(cmd).fired > 0; }
   bool held(Command cmd, u32 cur_held) const noexcept {
+    if (at(cmd).fired > 0)
+      return true;
     const u32 m = mask(cmd);
     return binds_enabled_ && !at(cmd).disabled && m != 0 && (cur_held & m) == m;
   }
 
-  // Programmatically triggers/cancels a command (for remote "fire" and context cancellation).
-  void fire(Command cmd, u32 hold_frames = 1) noexcept {
+  // The command as if its buttons were pressed now (for remote "fire"): pressed this frame, and
+  // active and held for `hold_frames` frames more.
+  void fire(Command cmd, u32 hold_frames = 0) noexcept {
     if (std::to_underlying(cmd) >= kCommandCount)
       return;
     CmdState& c = at(cmd);
     c.pressed_now = true;
     c.repeat_now = true;
-    if (c.active_frames < static_cast<i32>(hold_frames))
-      c.active_frames = static_cast<i32>(hold_frames);
+    c.fired = static_cast<u16>(1 + (hold_frames < kFireMax ? hold_frames : kFireMax));
   }
   void cancel(Command cmd) noexcept {
     if (std::to_underlying(cmd) >= kCommandCount)
@@ -223,6 +225,7 @@ class BindManager {
     c.pressed_now = false;
     c.repeat_now = false;
     c.active_frames = 0;
+    c.fired = 0;
   }
 
   // Expands "{key}" command placeholders in hints/guides using the current bind labels.
@@ -237,9 +240,12 @@ class BindManager {
   std::string_view record_hint() const noexcept;
 
  private:
+  static constexpr u32 kFireMax = 0xFFFEu;
+
   struct CmdState {
     u32 bind = kBindNone;
     i32 active_frames = 0;
+    u16 fired = 0;  // frames a fired command still reads as held: this one and those asked for
     u8 component_state = 0;  // bit j set: chord component j is currently held in order
     bool disabled = false;
     bool pressed_now = false;
