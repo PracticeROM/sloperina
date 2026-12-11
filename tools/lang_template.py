@@ -35,7 +35,7 @@ SKIP_DIRS = {"host"}
 SPEC = re.compile(r"%[-+ #0]*[0-9*]*(?:\.[0-9*]+)?(?:hh|h|ll|l|z)?[a-zA-Z%]")  # a printf conversion
 PLACEHOLDER = re.compile(r"\{[a-z0-9_]+\}")  # {bind_select}: expanded when shown
 # a statement that only logs or checks: its strings aren't shown in the menu
-NOT_SHOWN = re.compile(r"\b(?:log_printf|log_raw|static_assert|__asm__)\s*\(|->log\s*\(")
+NOT_SHOWN = re.compile(r"\b(?:log_printf|log_raw|static_assert|__asm__(?:\s+volatile)?)\s*\(|->log\s*\(")
 NOT_TEXT = ("/* not menu text */", "// not menu text")
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'", "?": "?",
            "a": "\a", "b": "\b", "f": "\f", "v": "\v"}

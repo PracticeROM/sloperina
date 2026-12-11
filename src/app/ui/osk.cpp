@@ -217,7 +217,7 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   // As gz's menu lays it out: the breadcrumb (the menus it was opened from, then its own title) wrapped to
   // the width of its widest line (the commands') and its hints, the rows its longest hint takes.
   constexpr std::string_view kHints[3] = {kTextHint, kKeyHint, kCmdHint};
-  const usize cmds_w = 2 + std::string_view("shift space back del ok").size();
+  const usize cmds_w = 2 + std::string_view("shift space back del ok").size();  // not menu text
   const usize items_w = 2 + text_.size() + 1 > cmds_w ? 2 + text_.size() + 1 : cmds_w;  // the text and its _
   const MenuSystem::OverLayout lay = menu_system().over_layout(title_.view(), items_w, kHints);
   panel.set_crumb(lay.crumb.view());
