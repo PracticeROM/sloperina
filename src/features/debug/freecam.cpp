@@ -192,14 +192,16 @@ void FreecamFeature::keep_follow_off() noexcept {
 }
 
 void FreecamFeature::on_input(platform::InputArbitrator& arb) noexcept {
-  // The game sees no input while the camera has the controller; with Link's, all but L3 and R3.
+  // The game sees no input while the camera has the controller; with Link's, all but L3 and R3
+  // once this frame has gone through as Link's.
   arb.freecam_game = enabled && !control_link;
-  if (enabled && control_link && !steered_)
+  if (link_frame_)
     arb.hide_from_game |= platform::btn::L3 | platform::btn::R3;
 }
 
 void FreecamFeature::on_frame(bool menu_open) noexcept {
   ui_ = Ui::None;
+  link_frame_ = false;
   auto& steer = game::camera_steer();
   if (!menu_open && app::binds().triggered(app::Command::Freecam))
     (void)set_enabled(!enabled);
@@ -222,6 +224,7 @@ void FreecamFeature::on_frame(bool menu_open) noexcept {
     set_link_control(!control_link);
   follow_frame();
   if (control_link) {  // the game has the rest: the camera stays (or goes with him, following)
+    link_frame_ = true;
     if ((pressed & platform::btn::R3) != 0)
       ui_hidden = !ui_hidden;
     ui_ = ui_hidden ? Ui::None : Ui::LinkControl;

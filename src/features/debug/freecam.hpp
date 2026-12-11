@@ -66,6 +66,7 @@ class FreecamFeature final : public app::Feature {
   bool steer_was_on_ = false;
   u32 held_before_ = ~0u;  // a press is a button that wasn't held (all, after the menu or turning on)
   Ui ui_ = Ui::None;
+  bool link_frame_ = false;  // this frame went through with the controller Link's
 };
 
 extern constinit FreecamFeature g_freecam;
