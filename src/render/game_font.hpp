@@ -63,11 +63,18 @@ struct RasterGlyph {
   u32 key = 0;
 };
 
-// Loads Nintendo's ClarimoUDPE-Regular & DemiBold BFOTF fonts from RomFS on the game thread.
 bool game_font_load() noexcept;
 bool game_font_ready() noexcept;
-// Rasterizes or fetches a cached antialiased glyph on the render thread.
+// Loads Nintendo's fonts (Clarimo UD PE Regular and DemiBold, and External's button glyphs): all of
+// them or none (the panels are then drawn in gz's style).
+// Render thread: a cached antialiased glyph (pixel heights 1..255). nullptr when the face has no
+// such character, or the cache is full (it starts again at the next game_font_begin_draw); a glyph
+// stays valid until then.
 const RasterGlyph* game_font_glyph(FontFace face, u32 codepoint, i32 pixel_height) noexcept;
+// Render thread: before a frame's drawing (the cache may start afresh here), and after it: false
+// when a glyph was left out for want of room.
+void game_font_begin_draw() noexcept;
+bool game_font_draw_complete() noexcept;
 i32 game_font_ascent(FontFace face, i32 pixel_height) noexcept;
 i32 game_font_kern(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept;
 

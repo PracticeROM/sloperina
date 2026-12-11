@@ -2,6 +2,8 @@
 // when linking real .cpp files into host unit tests.
 #include "app/runtime.hpp"
 #include "game/romfs.hpp"
+#include "game/zstd.hpp"
+#include "render/gpu_ui.hpp"
 #include "platform/fs.hpp"
 #include "platform/got.hpp"
 #include "platform/input.hpp"
@@ -161,9 +163,25 @@ const RuntimeState& runtime_state() noexcept { return g_host_runtime; }
 namespace gz::game {
 std::span<const u8> sarc_find_member(std::span<const u8>, std::string_view) noexcept { return {}; }
 GameBuf romfs_read_zs(std::string_view) noexcept { return {}; }
+void romfs_release() noexcept {}
+RomFile RomFile::open(std::string_view) noexcept { return {}; }
+i64 RomFile::size() const noexcept { return -1; }
+usize RomFile::read_at(u64, std::span<u8>) const noexcept { return 0; }
+void RomFile::close() noexcept { open_ = false; }
+const char kZstdNoMemory[] = "out of memory";
+ZstdStream* zstd_stream_new(ZstdRead, void*, const char** why) noexcept {
+  *why = "host stub";
+  return nullptr;
+}
+int zstd_stream_step(ZstdStream*, usize, ZstdSink, void*, const char** why) noexcept {
+  *why = "host stub";
+  return -1;
+}
+void zstd_stream_free(ZstdStream*) noexcept {}
 }  // namespace gz::game
 
 namespace gz::render {
+bool gpu_ui_ready() noexcept { return false; }
 struct NvnTraceHooks;
 void nvn_request_texdump() noexcept {}
 void nvn_set_trace_hooks(const NvnTraceHooks*) noexcept {}

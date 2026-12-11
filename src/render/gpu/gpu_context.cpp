@@ -788,6 +788,7 @@ bool gpu_ui_render(NvnCommandBuffer* cmd, const GpuTarget& target, usize slot_id
   if (!g_ready || !cmd || !target.tex || target.area.w <= 0 || target.area.h <= 0)
     return false;
   ensure_ctrl_textures();
+  game_font_begin_draw();
   if (!emit_ui_quads(frame, ov, target.area.w, target.area.h))
     return false;
 
