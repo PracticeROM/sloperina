@@ -101,8 +101,8 @@ constexpr u8 GD_FLAG_SAVE_REQ = 1, GD_FLAG_LOAD_REQ = 2, GD_FLAG_SAVE_WORK = 4;
 constexpr u32 GD_FIELD_SAVE_FILE = 0x10;
 constexpr u32 GD_UINT_TYPE = 0x788, GD_UINT_STRIDE = 0x28, GD_UINT_VALUE = 0x1C;
 
-constexpr i32 SAVE_WAIT_TIMEOUT = 180, LOAD_START_TIMEOUT = 10 * 30, QUIET_FRAMES = 3;
-constexpr i32 CAMERA_WRITE_FRAMES = 10, CAMERA_GUARD = 4 * 30;
+constexpr i32 SAVE_WAIT_TIMEOUT = 180, LOAD_START_TIMEOUT = 10 * 60, QUIET_FRAMES = 3;
+constexpr i32 CAMERA_WRITE_FRAMES = 10, CAMERA_GUARD = 4 * 60;
 constexpr u32 CAMERA_STATE = 0x5B8, CAMERA_TURN_OFF = 0x7F0, CAMERA_TURN_BYTES = 0x60;
 constexpr std::array<std::array<u32, 2>, 3> kActionRanges = {{{0x14C, 0x170}, {0x188, 0x1A8}, {0x1C4, 0x1C8}}};
 
@@ -332,6 +332,8 @@ void poke_int(u32 h, i32 v) {
   put(value_of(T_INT, h) + 4, v);
 }
 i32 get_int(u32 h) { return get<i32>(value_of(T_INT, h)); }
+// The game's GetInt's partner, SetInt(mgr, value, hash): the value and its shadow.
+void fake_gd_setint(void*, i32 v, u32 h) noexcept { poke_int(h, v); }
 void set_bool(u32 h, bool v) { value_of(T_BOOL, h)[0] = value_of(T_BOOL, h)[1] = v ? 1 : 0; }
 bool get_bool(u32 h) { return value_of(T_BOOL, h)[0] != 0; }
 char* str_of(u32 h) {
@@ -485,7 +487,7 @@ bool noticed(std::string_view text) {
   render::LogFrame lf{};
   render::tick_notices(lf);
   for (usize i = 0; i < lf.count; i++)
-    if (std::string_view(lf.entries[i].text.data()) == text)
+    if (std::string_view(lf.entries[i].text.data()) == text.substr(0, 48))  // a log line's width
       return true;
   return false;
 }
@@ -501,14 +503,15 @@ void init_env() {
   uptr lo = reinterpret_cast<uptr>(&fake_clock_get);
   for (uptr p : {reinterpret_cast<uptr>(&g_slots), reinterpret_cast<uptr>(gd_mgr_mem),
                  reinterpret_cast<uptr>(&fake_wm_set_time), reinterpret_cast<uptr>(&fake_preactor_update_flags),
-                 reinterpret_cast<uptr>(&fake_camera_snap), reinterpret_cast<uptr>(clock_vt)})
+                 reinterpret_cast<uptr>(&fake_camera_snap), reinterpret_cast<uptr>(clock_vt),
+                 reinterpret_cast<uptr>(&fake_gd_setint)})
     lo = std::min(lo, p);
   g_main = (lo - 0x4000u) & ~uptr{0xFFF};
   assert(reinterpret_cast<uptr>(&fake_clock_get) - g_main < 0x3C80000u);
 
   g_build = game::kBuilds[1];
   // Everything this test doesn't stand in for is unknown: nothing calls into the host's memory.
-  for (game::ReqOff* f : {&g_build.gd_setint, &g_build.pouch_mgr_ptr, &g_build.disp_ptr, &g_build.actor_mgr_ptr,
+  for (game::ReqOff* f : {&g_build.pouch_mgr_ptr, &g_build.disp_ptr, &g_build.actor_mgr_ptr,
                           &g_build.scene_mgr_ptr, &g_build.vt_autosave, &g_build.event_mgr_ptr,
                           &g_build.player_nayru_reset, &g_build.vt_warp_mgr, &g_build.warp_mgr_place,
                           &g_build.global_random_ptr, &g_build.vt_timer_mgr, &g_build.vt_minigame_mgr})
@@ -529,6 +532,11 @@ void init_env() {
   set_req(g_build.preactor_update_flags, off_of(reinterpret_cast<const void*>(&fake_preactor_update_flags)));
   set_req(g_build.vt_linkobj, 0x104000);
   set_req(g_build.vt_param, 0x105000);
+  // GameData is ready once the first Int object holds the Int vtable (the objects' first word is
+  // the manager here); Int values are read directly, as the game's GetInt can't run on the host.
+  set_req(g_build.vt_int_field, off_of(gd_mgr_mem));
+  set_req(g_build.gd_setint, off_of(reinterpret_cast<const void*>(&fake_gd_setint)));
+  g_build.gd_getint = std::nullopt;
   g_build.player_camera_holder = off_of(&g_slots.cam_holder_ptr);
   g_build.player_camera_arrive = off_of(reinterpret_cast<const void*>(&fake_camera_arrive));
   g_build.link_paths = {};
@@ -1494,7 +1502,7 @@ void test_phase3_rng_mgrs_cutscene() {
   sim_ev_running = true;
   clear_notices();
   assert(mf().load_slot(1) && phase() == kCancelEvent);
-  for (int i = 0; i <= 5 * 30 + 1; i++)
+  for (int i = 0; i <= 5 * 60 + 1; i++)
     frame();
   assert(phase() == kIdle && noticed("can't load a memfile: cutscene didn't end"));
   sim_ev_running = false;
