@@ -240,6 +240,44 @@ int main() {
   // 11. The overlay's depth: no notice left for the game's thread unless its memory ran out.
   assert(scene_depth_take_notice() == nullptr);
 
+  // gz's style (no GPU UI): the watches as "label (12 cells) value", the padlock after a locked
+  // label; the log right-aligned, newest at the bottom; corners and custom places kept on screen.
+  {
+    WatchFrame w{};
+    w.visible = true;
+    w.show_header = true;
+    w.count = 2;
+    std::strcpy(w.rows[0].label.data(), "speed");
+    std::strcpy(w.rows[0].value.data(), "12.5");
+    std::strcpy(w.rows[1].label.data(), "jump height");
+    std::strcpy(w.rows[1].value.data(), "3");
+    w.rows[1].locked = true;
+    TextPanel p{};
+    gz_watches_panel(w, 3, p);
+    assert(p.visible && p.scale == 3 && p.rows == 3);
+    assert(p.cells[0].ch == 'w' && p.cells[0].rgb == kGzTitleRgb);
+    assert(p.cells[kPanelCols + 0].ch == 's' && p.cells[kPanelCols + 13].ch == '1');
+    assert(p.cells[2 * kPanelCols + 10].ch == 't' && p.cells[2 * kPanelCols + 11].ch == 128);
+    LogFrame log{};
+    log.count = 2;
+    std::strcpy(log.entries[0].text.data(), "new");
+    std::strcpy(log.entries[1].text.data(), "older one");
+    gz_log_panel(log, 2, p);
+    assert(p.visible && p.rows == 2 && p.cols == 9);
+    assert(p.cells[kPanelCols + 6].ch == 'n' && p.cells[0].ch == 'o');
+    InputDisplayFrame in{};
+    in.visible = true;
+    in.show_lstick = true;
+    in.lx = 32767;
+    gz_input_panel(in, 2, p);
+    assert(p.visible && p.cells[1].ch == '1' && p.cells[2].ch == '0' && p.cells[3].ch == '0');
+    assert(gz_auto_scale(1080) == 3 && gz_auto_scale(720) == 2 && gz_auto_scale(200) == 1);
+    const PanelPos br = gz_place(PanelCorner::BottomRight, 0, 0, 100, 50, 1920, 1080, 24);
+    assert(br.x == 1920 - 124 && br.y == 1080 - 74);
+    const PanelPos c = gz_place(PanelCorner::Custom, 990, 10, 100, 50, 1920, 1080, 24);
+    assert(c.x == 1920 - 124 && c.y == 24);
+  }
+
   std::printf("test_render_format: all checks passed\n");
   return 0;
 }

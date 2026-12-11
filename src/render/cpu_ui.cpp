@@ -4,7 +4,11 @@
 #include <cstdarg>
 #include <cstdio>
 
+#include <algorithm>
+#include <utility>
+
 #include "core/string.hpp"
+#include "platform/buttons.hpp"
 #include "platform/log.hpp"
 #include "render/font_bitmap.hpp"
 #include "render/nvn_types.hpp"
@@ -204,6 +208,135 @@ RasterSize rasterize_panel(const TextPanel& panel, int nvn_format, u8* dst, usiz
   }
 
   return {w, h};
+}
+
+void gz_watches_panel(const WatchFrame& watches, i32 scale, TextPanel& out) noexcept {
+  out.clear(kGzBgRgb);
+  out.scale = scale;
+  if (!watches.visible || watches.count == 0)
+    return;
+  usize row = 0;
+  if (watches.show_header)
+    out.put_text(0, row++, "watches", kGzTitleRgb);
+  for (usize i = 0; i < watches.count && i < watches.rows.size() && row < kPanelRows; ++i) {
+    const WatchRow& w = watches.rows[i];
+    std::string_view label(w.label.data());
+    std::array<char, kGzWatchLabelW + 1> shown{};
+    usize n = 0;
+    if (w.locked) {  // the padlock a space after the label, or right after one of 11, cut to fit
+      const usize keep = label.size() < kGzWatchLabelW - 1 ? label.size() : kGzWatchLabelW - 1;
+      for (; n < keep; ++n)
+        shown[n] = label[n];
+      if (keep < kGzWatchLabelW - 1)
+        shown[n++] = ' ';
+      shown[n++] = static_cast<char>(128);
+    } else {
+      for (; n < label.size() && n < kGzWatchLabelW; ++n)
+        shown[n] = label[n];
+    }
+    out.put_text(0, row, std::string_view(shown.data(), n), kGzNormalRgb);
+    out.put_text(kGzWatchLabelW + 1, row, std::string_view(w.value.data()), kGzNormalRgb);
+    ++row;
+  }
+  out.visible = true;
+}
+
+void gz_log_panel(const LogFrame& log, i32 scale, TextPanel& out) noexcept {
+  out.clear(kGzBgRgb);
+  out.scale = scale;
+  usize cols = 0;
+  for (usize i = 0; i < log.count; ++i)
+    cols = std::max(cols, std::string_view(log.entries[i].text.data()).size());
+  if (!log.count || !cols)
+    return;
+  const usize rows = std::min(log.count, kPanelRows);
+  for (usize i = 0; i < rows; ++i) {  // entries[0] the newest: the bottom row
+    const std::string_view text(log.entries[i].text.data());
+    out.put_text(cols - text.size(), rows - 1 - i, text, kGzLogRgb);
+  }
+  out.visible = true;
+}
+
+void gz_input_panel(const InputDisplayFrame& input, i32 scale, TextPanel& out) noexcept {
+  out.clear(kGzBgRgb);
+  out.scale = scale;
+  if (!input.visible)
+    return;
+  constexpr usize kStickSlotW = 10;  // each stick's "xxxx yyyy" and a space
+  constexpr i32 kStickMax = 32767;
+  usize col = 0;
+  char stick[16];
+  auto put_stick = [&](i32 x, i32 y) noexcept {
+    const int n = std::snprintf(stick, sizeof(stick), "%4d %4d", static_cast<int>(x * 100 / kStickMax),
+                                static_cast<int>(y * 100 / kStickMax));
+    out.put_text(col, 0, std::string_view(stick, n > 0 ? static_cast<usize>(n) : 0), kGzLogRgb);
+    col += kStickSlotW;
+  };
+  if (input.show_lstick)
+    put_stick(input.lx, input.ly);
+  if (input.show_rstick)
+    put_stick(input.rx, input.ry);
+  if (input.show_buttons) {
+    static constexpr std::array<std::pair<u8, std::string_view>, 16> kSlots = {{
+        {platform::btn_idx::A, "A"},       {platform::btn_idx::B, "B"},         {platform::btn_idx::X, "X"},
+        {platform::btn_idx::Y, "Y"},       {platform::btn_idx::L, "L"},         {platform::btn_idx::R, "R"},
+        {platform::btn_idx::ZL, "ZL"},     {platform::btn_idx::ZR, "ZR"},       {platform::btn_idx::Plus, "+"},
+        {platform::btn_idx::Minus, "-"},   {platform::btn_idx::L3, "L3"},       {platform::btn_idx::R3, "R3"},
+        {platform::btn_idx::DUp, "\x07"},  {platform::btn_idx::DDown, "\x08"},  {platform::btn_idx::DLeft, "\x0C"},
+        {platform::btn_idx::DRight, "\x0B"},
+    }};
+    for (const auto& [bit, name] : kSlots) {
+      if (input.buttons >> bit & 1u)
+        out.put_text(col, 0, name, kGzNormalRgb);
+      col += name.size() + 1;
+    }
+  }
+  if (!col)
+    return;
+  out.put_text(col - 1, 0, "\x7F", kGzNormalRgb);  // a filler at the end: the panel keeps one width
+  out.visible = true;
+}
+
+void fill_pixels(u8* dst, i32 count, int nvn_format, u32 rgb) noexcept {
+  const usize bpp = nvn_format_bpp(nvn_format);
+  for (i32 i = 0; i < count; ++i)
+    write_pixel(dst + static_cast<usize>(i) * bpp, nvn_format, rgb);
+}
+
+i32 gz_auto_scale(i32 height) noexcept {
+  const i32 s = height / 360;
+  return s < 1 ? 1 : s > 3 ? 3 : s;
+}
+
+PanelPos gz_place(PanelCorner corner, i32 x_permille, i32 y_permille, i32 w, i32 h, i32 area_w, i32 area_h,
+                  i32 margin) noexcept {
+  PanelPos p{margin, margin};
+  switch (corner) {
+    case PanelCorner::TopRight:
+      p.x = area_w - w - margin;
+      break;
+    case PanelCorner::BottomLeft:
+      p.y = area_h - h - margin;
+      break;
+    case PanelCorner::BottomRight:
+      p.x = area_w - w - margin;
+      p.y = area_h - h - margin;
+      break;
+    case PanelCorner::TopCentre:
+      p.x = (area_w - w) / 2;
+      break;
+    case PanelCorner::BottomCentre:
+      p.x = (area_w - w) / 2;
+      p.y = area_h - h - margin;
+      break;
+    case PanelCorner::Custom:
+      p.x = std::max(margin, std::min(area_w * x_permille / 1000, area_w - w - margin));
+      p.y = std::max(margin, std::min(area_h * y_permille / 1000, area_h - h - margin));
+      break;
+    default:
+      break;
+  }
+  return p;
 }
 
 namespace {

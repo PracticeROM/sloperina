@@ -99,7 +99,7 @@ void write_element(u8* dst, const Quad& q) noexcept {
 void ensure_ctrl_textures() noexcept {
   if (g_ctrl_init_tried || !g_ready || !g_dev)
     return;
-  const ControllerPicBatch* batch = game_image_controller_batch();
+  const SharedPicBatch* batch = game_image_shared_batch();
   if (!batch || !batch->ready || !batch->mem || batch->size == 0)
     return;
   g_ctrl_init_tried = true;
@@ -113,8 +113,8 @@ void ensure_ctrl_textures() noexcept {
   }
   g.pool_flush(&g_ctrl_pool, 0, batch->size);
   int made = 0;
-  for (int i = 0; i < 3; ++i) {
-    const auto& im = batch->pics[static_cast<usize>(i)];
+  for (usize i = 0; i < kSharedPics; ++i) {
+    const auto& im = batch->pics[i];
     if (im.size == 0)
       continue;
     NvnObj tb{};
@@ -123,17 +123,18 @@ void ensure_ctrl_textures() noexcept {
     g.tb_packaged_layout(&tb, im.layout.data());
     g.tb_storage(&tb, &g_ctrl_pool, static_cast<isize>(im.offset));
     if (g.tb_storage_size(&tb) > im.size || !g.texture_init(&g_ctrl_tex[i], &tb)) {
-      platform::log_raw("gpu_ui: failed to init controller texture");
+      platform::log_raw("gpu_ui: failed to init a game picture's texture");
       continue;
     }
-    g.texture_pool_register(&g_texture_pool, g_our_tex_id + 2 + i, &g_ctrl_tex[i], nullptr);
-    g_ctrl_handle[i] = g.texture_handle(g_dev, g_our_tex_id + 2 + i, g_our_smp_id);
+    const int id = g_our_tex_id + pic_tex_slot(i);
+    g.texture_pool_register(&g_texture_pool, id, &g_ctrl_tex[i], nullptr);
+    g_ctrl_handle[i] = g.texture_handle(g_dev, id, g_our_smp_id);
     g_ctrl_ok[i] = true;
     g_descriptors_dirty = true;
     ++made;
   }
   if (made > 0)
-    platform::log_raw("gpu_ui: registered controller textures in NVN");
+    platform::log_printf("gpu_ui: %d of the game's pictures registered in NVN", made);
 }
 
 }  // namespace
@@ -570,8 +571,8 @@ bool draw_quad(NvnCommandBuffer* cmd, const Quad& q, usize elem_at, DrawState& s
     NvnHandle h = g_atlas_handle;
     if (st.tex == 1)
       h = g_icon_handle;
-    else if (st.tex >= 2 && st.tex <= 4)
-      h = g_ctrl_handle[st.tex - 2];
+    else if (is_pic_tex_slot(st.tex))
+      h = g_ctrl_handle[pic_of_tex_slot(st.tex)];
     else if (st.tex == kTexSlotLayer)
       h = g_layer_handle;
     g.cmd_texture(cmd, kStageFragment, 8, h);
@@ -796,6 +797,7 @@ bool gpu_ui_render(NvnCommandBuffer* cmd, const GpuTarget& target, usize slot_id
   if (!g_ready || !cmd || !target.tex || target.area.w <= 0 || target.area.h <= 0)
     return false;
   ensure_ctrl_textures();
+  game_font_begin_draw();
   gpu::reset_full_atlas();
   if (!emit_ui_quads(frame, ov, target.area.w, target.area.h))
     return false;

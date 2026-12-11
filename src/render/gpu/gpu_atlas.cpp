@@ -148,6 +148,25 @@ void push_ctrl_image(int dev, f32 x, f32 y, f32 w, f32 h, const f32 st[4], GpuCo
   q.tex_slot = static_cast<u8>(2 + dev);
 }
 
+bool game_pic_ready(GamePic pic) noexcept {
+  const usize i = static_cast<usize>(pic) - 1;
+  return pic != GamePic::None && i < kSharedPics && g_ctrl_ok[i];
+}
+
+void push_game_pic(GamePic pic, f32 x, f32 y, f32 w, f32 h, const f32 crop[4], GpuColor col) noexcept {
+  if (!game_pic_ready(pic) || w <= 0.0f || h <= 0.0f || g_n_quads >= kFrameQuads)
+    return;
+  const usize i = static_cast<usize>(pic) - 1;
+  Quad& q = g_quads[g_n_quads++];
+  q = make_quad(x, y, w, h, col);
+  q.u0 = crop[0];
+  q.v0 = crop[1];
+  q.u1 = crop[2];
+  q.v1 = crop[3];
+  q.textured = true;
+  q.tex_slot = pic_tex_slot(i);
+}
+
 void push_atlas_entry(const AtlasEntry* ae, f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept {
   if (!ae || g_n_quads >= kFrameQuads)
     return;

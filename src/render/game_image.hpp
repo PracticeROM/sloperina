@@ -121,6 +121,8 @@ enum class GamePic : i32 {
 };
 
 inline constexpr usize kGamePicCount = static_cast<usize>(GamePic::Count);
+// The pictures of the game's Common UI archive (Pro .. PlateRim), shared index = GamePic - 1.
+inline constexpr usize kSharedPics = static_cast<usize>(GamePic::SharedCount) - 1;
 inline constexpr i32 kIconSizePx = 64;
 inline constexpr i32 kIconAtlasCols = 10;
 inline constexpr i32 kIconAtlasRows = 10;
@@ -128,10 +130,13 @@ inline constexpr i32 kIconAtlasSlots = kIconAtlasCols * kIconAtlasRows;
 inline constexpr i32 kIconAtlasW = kIconAtlasCols * kIconSizePx;
 inline constexpr i32 kIconAtlasH = kIconAtlasRows * kIconSizePx;
 
-// Advances incremental RomFS/SD-cache loading on the game thread (1 icon per frame).
+// Game thread, every frame once the GPU UI is up: loads some more (a few milliseconds' worth)
+// until they're all there. The first start reads them from the game's files (the Common archive
+// a block at a time, then each icon's file), later ones from the SD card (sloperinaGZ/cache, made
+// by the first). What ran out of memory is tried again later; what can't be had is logged.
 void game_image_frame() noexcept;
 
-// Maps a GamePic to its [0..kIconAtlasSlots) atlas slot index, or -1 if not an icon.
+// Maps a GamePic to its [0..kIconAtlasSlots) atlas slot index (the heart: 0), or -1 if not an icon.
 i32 game_image_icon_slot(GamePic pic) noexcept;
 
 // Normalized alpha bounding box [x0, y0, x1, y1] of a loaded icon slot.
@@ -140,10 +145,14 @@ std::array<f32, 4> game_image_icon_box(GamePic pic) noexcept;
 // Returns the 64x64 RGBA8 pixels of a loaded icon, or nullptr if not yet loaded.
 const u8* game_image_icon_rgba(GamePic pic) noexcept;
 
-// Monotonic counter incremented each time an icon slot finishes decoding.
+// Monotonic counter incremented each time an icon slot is filled.
 u32 game_image_atlas_version() noexcept;
 
-// Packaged NVN texture descriptor for Controller_Pro / Controller_Grip / Controller_Console.
+// True once `pic` can't come: not in this version of the game, or it couldn't be read.
+bool game_image_lost(GamePic pic) noexcept;
+
+// A picture of the Common archive as the game packages it (BNTX), for an NVN texture: its place in
+// the batch's memory, its NVN format and packaged layout, its channels' sources. size 0: not there.
 struct SharedPicDesc {
   u64 offset = 0;
   u64 size = 0;
@@ -154,14 +163,14 @@ struct SharedPicDesc {
   std::array<u8, 4> swizzle{};
 };
 
-struct ControllerPicBatch {
-  u8* mem = nullptr;  // 4 KiB-aligned, multiple of 4 KiB bytes
+struct SharedPicBatch {
+  u8* mem = nullptr;  // 4 KiB-aligned, a multiple of 4 KiB bytes, kept
   usize size = 0;
-  std::array<SharedPicDesc, 3> pics{};  // 0=Pro, 1=Grip, 2=Console
+  std::array<SharedPicDesc, kSharedPics> pics{};  // by shared index (GamePic - 1)
   bool ready = false;
 };
 
-// Returns the controller picture batch once loaded from SD cache (safe to poll from render thread).
-const ControllerPicBatch* game_image_controller_batch() noexcept;
+// The Common archive's pictures once loaded (safe to poll from the render thread), else nullptr.
+const SharedPicBatch* game_image_shared_batch() noexcept;
 
 }  // namespace gz::render
