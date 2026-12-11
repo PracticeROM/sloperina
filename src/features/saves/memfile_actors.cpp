@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string_view>
 
+#include "core/math.hpp"
 #include "core/string.hpp"
 #include "features/saves/memfile.hpp"
 #include "game/actors.hpp"
@@ -2027,7 +2028,7 @@ bool step_held_restore(const MemfileSlot& st, usize slot_idx, i32 phase_frames) 
           const Vec3 spos{st.have_pos ? static_cast<f32>(st.x) : h.pos[0],
                           st.have_pos ? static_cast<f32>(st.y) : h.pos[1],
                           st.have_pos ? static_cast<f32>(st.z) : h.pos[2]};
-          const f32 yaw = std::atan2(h.rot[2], h.rot[0]) * (180.0f / 3.14159265f);
+          const f32 yaw = std::atan2(h.rot[2], h.rot[0]) * kRadToDeg;
           if (spawn_handle(std::string_view(pack), spos, yaw, g_post.held_spawn_handle))
             return false;
         }

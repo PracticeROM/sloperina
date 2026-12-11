@@ -389,10 +389,10 @@ bool memfile_camera_angle_off(const MemfileSlot& st, f32& deg) noexcept {
   }
   const f32 cx = a[1] * b[2] - a[2] * b[1], cy = a[2] * b[0] - a[0] * b[2], cz = a[0] * b[1] - a[1] * b[0];
   const f32 dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-  const f32 cross = std::sqrt(cx * cx + cy * cy + cz * cz);
+  const f32 cross = fast_sqrtf(cx * cx + cy * cy + cz * cz);
   if (cross == 0 && dot == 0)
     return false;
-  deg = std::atan2(cross, dot) * 57.29578f;
+  deg = std::atan2(cross, dot) * kRadToDeg;
   return true;
 }
 

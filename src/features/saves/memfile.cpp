@@ -761,8 +761,8 @@ void restore_void_ring(const MemfileSlot& st) noexcept {
     const f32 dz = q[2] - st.void_ring_point[2];
     const f32 d2_sq = dx * dx + dz * dz;
     const f32 d3_sq = d2_sq + dy * dy;
-    (void)mem().write<f32>(probe + kProbeCDist3, std::sqrt(d3_sq));
-    (void)mem().write<f32>(probe + kProbeCDist2, std::sqrt(d2_sq));
+    (void)mem().write<f32>(probe + kProbeCDist3, fast_sqrtf(d3_sq));
+    (void)mem().write<f32>(probe + kProbeCDist2, fast_sqrtf(d2_sq));
   } else {
     (void)mem().write<u8>(probe + kProbeCHit, 0);
     (void)mem().write<u32>(probe + kProbeCDist3, kProbeFltMax);

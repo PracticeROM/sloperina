@@ -7,6 +7,7 @@
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "core/containers.hpp"
+#include "core/math.hpp"
 #include "features/link/age.hpp"
 #include "game/actors.hpp"
 #include "game/gamedata.hpp"
@@ -82,7 +83,7 @@ void note_skipped(WalkCounts& c, const game::ActorInfo& a, Skip why, f32 dist_sq
   if (c.n_skipped >= c.skipped.size())
     return;
   c.skipped[c.n_skipped++] = {a.ptr, a.name, why, a.life_read, a.has_life ? a.hp : 0, a.has_life ? a.max_hp : 0,
-                              a.state, std::sqrt(dist_sq)};
+                              a.state, fast_sqrtf(dist_sq)};
 }
 
 constexpr int kReportFrames = 300;  // a summary in the log this often while enemy health is on
