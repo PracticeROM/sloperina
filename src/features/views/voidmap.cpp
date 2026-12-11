@@ -672,8 +672,9 @@ std::optional<LinkState> link_state() noexcept {
   s.aabb_min = game::read_or<Vec3>(g.mem, probe + kProbeAabbMin);
   const Vec3& mn = s.aabb_min;
   const Vec3& mx = s.aabb_max;
-  s.has_bounds = mn.x < mx.x && mn.z < mx.z && mn.bounded(game::kPlausibleCoord) &&
-                 mx.bounded(game::kPlausibleCoord);
+  // The box's top isn't looked at: the game doesn't use it.
+  s.has_bounds = mn.x < mx.x && mn.z < mx.z && mn.x > -1e6f && mx.x < 1e6f && mn.y > -1e6f &&
+                 mn.y < 1e6f && mn.z > -1e6f && mx.z < 1e6f;
   const uptr owner = game::read_ptr(g.mem, probe + kProbeOwner);
   const uptr cfg = owner ? game::read_ptr(g.mem, owner + kProbeOwnerCfg) : 0;
   if (cfg && (game::read_or<u8>(g.mem, cfg + kProbeCfgReady) & 1u)) {
@@ -1320,7 +1321,10 @@ void VoidMapFeature::on_menu(app::MenuBuilder& root) noexcept {
         .hint("also where the scenery is in front of them (the game's style)")
         .indent(2)
         .back("return")
-        .dynamic_value("link", [this](StringSink& out) noexcept { status_text(out); }, false)
+        .dynamic_value("", [this](StringSink& out) noexcept {
+          out.cat("link   ");
+          status_text(out);
+        })
         .footer_rows(1);
   });
 }
