@@ -248,6 +248,114 @@ f32 draw_or_measure_cells(f32 x, f32 y, std::string_view s, FontFace face, i32 p
   return end - x;
 }
 
+bool hex_word(std::string_view w) noexcept {
+  for (const char q : w)
+    if (!((q >= '0' && q <= '9') || (q >= 'a' && q <= 'f') || (q >= 'A' && q <= 'F') || q == 'x'))
+      return false;
+  return !w.empty();
+}
+
+// A grid row (gz's: the memory viewer, the watches' rows, the keyboard) on its cells: hex words a
+// character a cell, a "< type >" switch with its chevrons at their cells and the type centred
+// between, other words from their cell with the words after them flowing, unless a number or hex
+// follows. Returns its width; with `at`, the x of its character `at` goes to `at_x`.
+f32 draw_or_measure_grid(f32 x, f32 y, std::string_view s, FontFace face, i32 px, GpuColor col, bool draw,
+                         usize at = std::string_view::npos, f32* at_x = nullptr) noexcept {
+  const f32 cw = text_cell_w(px);
+  const f32 sp = measure_text(" ", face, px);
+  auto cell = [&](usize i) noexcept { return x + static_cast<f32>(i) * cw; };
+  f32 end = x;
+  if (at_x)
+    *at_x = cell(at);
+  usize c = 0;
+  while (c < s.size()) {
+    if (s[c] == ' ') {
+      ++c;
+      continue;
+    }
+    if (s[c] == '<') {  // "< type >": the chevrons at their cells, the type centred between
+      usize close = c + 1;
+      while (close < s.size() && close - c <= 8 && s[close] != '>')
+        ++close;
+      if (close < s.size() && s[close] == '>') {
+        usize ts = c + 1, te = close;
+        while (ts < te && s[ts] == ' ')
+          ++ts;
+        while (te > ts && s[te - 1] == ' ')
+          --te;
+        if (ts < te) {
+          const f32 lw = measure_text("<", face, px);
+          const std::string_view type = sv_slice(s, ts, te - ts);
+          const f32 tw = measure_text(type, face, px);
+          const f32 tx = cell(c) + lw + (cell(close) - (cell(c) + lw) - tw) * 0.5f;
+          if (draw) {
+            push_text(cell(c), y, "<", face, px, col);
+            push_text(tx, y, type, face, px, col);
+            push_text(cell(close), y, ">", face, px, col);
+          }
+          if (at_x && at > ts && at < te)
+            *at_x = tx + measure_text(sv_slice(s, ts, at - ts), face, px);
+          else if (at_x && at == ts)
+            *at_x = tx;
+          const f32 e = cell(close) + measure_text(">", face, px);
+          end = e > end ? e : end;
+          c = close + 1;
+          continue;
+        }
+      }
+    }
+    usize we = c;
+    while (we < s.size() && s[we] != ' ')
+      ++we;
+    const std::string_view word = sv_slice(s, c, we - c);
+    if (is_text_icon(static_cast<u8>(word[0]))) {  // gz's icon: at its cell
+      if (draw)
+        push_text(cell(c), y, word, face, px, col);
+      const f32 e = cell(c) + measure_text(word, face, px);
+      end = e > end ? e : end;
+      c = we;
+      continue;
+    }
+    if (hex_word(word)) {  // a character a cell, centred in it
+      for (usize i = c; i < we; ++i) {
+        const std::string_view ch = sv_slice(s, i, 1);
+        const f32 adv = measure_text(ch, face, px);
+        if (draw)
+          push_text(cell(i) + (cw - adv) * 0.5f, y, ch, face, px, col);
+      }
+      end = cell(we) > end ? cell(we) : end;
+      c = we;
+      continue;
+    }
+    // a phrase: from its cell, its words a space apart while they're words
+    f32 pen = cell(c);
+    usize w = c;
+    for (;;) {
+      const std::string_view wd = sv_slice(s, w, we - w);
+      if (at_x && at >= w && at <= we)
+        *at_x = pen + measure_text(sv_slice(s, w, at - w), face, px);
+      if (draw)
+        push_text(pen, y, wd, face, px, col);
+      pen += measure_text(wd, face, px);
+      if (we + 1 >= s.size() || s[we] != ' ' || s[we + 1] == ' ' || s[we + 1] == '<' || s[we + 1] == '>')
+        break;
+      usize nwe = we + 1;
+      while (nwe < s.size() && s[nwe] != ' ')
+        ++nwe;
+      const std::string_view next = sv_slice(s, we + 1, nwe - we - 1);
+      if (hex_word(next) || numeric_word(next) || (we - w == 1 && next.size() == 1) ||
+          is_text_icon(static_cast<u8>(next[0])))
+        break;
+      pen += sp;
+      w = we + 1;
+      we = nwe;
+    }
+    end = pen > end ? pen : end;
+    c = we;
+  }
+  return end - x;
+}
+
 bool has_cells(std::string_view s) noexcept { return s.find("  ") != std::string_view::npos; }
 
 // Scaled pixel sizes, row heights and paddings for one panel (all derived from fp_px).
@@ -338,6 +446,7 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
     if (w > label_col_w) label_col_w = w;
   }
   f32 val_col_w = 0.0f;
+  f32 value_label_w = 0.0f;  // the labels of the rows with a value
   const std::string_view wval(panel.widest_value.data());
   if (!wval.empty()) {
     val_col_w = value_width(wval, FontFace::Bold, m.item_px) + 22.0f * fp_px;
@@ -347,19 +456,22 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
     if (rm.label[0] == '\0')
       continue;
     const std::string_view lbl(rm.label.data());
-    const f32 lw = (rm.grid || has_cells(lbl) ? draw_or_measure_cells(0.0f, 0.0f, lbl, FontFace::Bold, m.item_px, {}, false)
-                                   : measure_text(lbl, FontFace::Bold, m.item_px)) +
+    const f32 lw = (rm.grid       ? draw_or_measure_grid(0.0f, 0.0f, lbl, FontFace::Bold, m.item_px, {}, false)
+                    : has_cells(lbl) ? draw_or_measure_cells(0.0f, 0.0f, lbl, FontFace::Bold, m.item_px, {}, false)
+                                     : measure_text(lbl, FontFace::Bold, m.item_px)) +
                    m.check_shift + m.icon_col_w + static_cast<f32>(rm.indent) * m.indent_step;
     if (lw > label_col_w) label_col_w = lw;
-    if (rm.value[0] != '\0') {
+    if (rm.value[0] != '\0' && rm.kind != RowKind::Submenu) {
       const f32 vw = value_width(rm.value.data(), FontFace::Bold, m.item_px) + 22.0f * fp_px;
       if (vw > val_col_w) val_col_w = vw;
+      if (lw > value_label_w) value_label_w = lw;
     }
   }
 
   f32 inner_w = m.scroll_gutter + label_col_w + (val_col_w > 0.0f ? (14.0f * fp_px + val_col_w) : 14.0f * fp_px);
-  // master's value column: right after the longest label and a gap, whatever else widens the box
-  const f32 value_right = val_col_w > 0.0f ? m.scroll_gutter + label_col_w + 14.0f * fp_px + val_col_w : 0.0f;
+  // master's value column: after the longest label of a row with a value and a gap, whatever else
+  // widens the box
+  f32 value_right = val_col_w > 0.0f ? m.scroll_gutter + value_label_w + 14.0f * fp_px + val_col_w : 0.0f;
   // at least 0.7 of gz's width, which holds its longest hint in the rows the menu keeps for it (the
   // game's type is narrower than gz's cells)
   if (panel.is_menu && panel.cols > 2) {
@@ -417,7 +529,7 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
 
   MenuLayout lo{};
   lo.inner_w = inner_w;
-  lo.value_right = value_right;
+  lo.value_right = value_right < inner_w ? value_right : inner_w;
   lo.list_h = list_h;
   lo.list_rows = list_rows;
   lo.hint_lines = hint_lines;
@@ -590,8 +702,8 @@ f32 draw_row_cursor(RowCtx& c, const RowMeta& rm, f32 ry, f32 ind_x, f32 lbl_x) 
                         : full.size();
     // where those characters are in the row as gz's cells lay it out
     f32 x0 = lbl_x, x1 = lbl_x;
-    (void)draw_or_measure_cells(lbl_x, 0.0f, full, FontFace::Bold, m.item_px, {}, false, s, &x0);
-    (void)draw_or_measure_cells(lbl_x, 0.0f, full, FontFace::Bold, m.item_px, {}, false, e, &x1);
+    (void)draw_or_measure_grid(lbl_x, 0.0f, full, FontFace::Bold, m.item_px, {}, false, s, &x0);
+    (void)draw_or_measure_grid(lbl_x, 0.0f, full, FontFace::Bold, m.item_px, {}, false, e, &x1);
     cx_l = x0 - 2.5f * fp_px;
     cx_r = x1 + 2.5f * fp_px;
   }
@@ -772,8 +884,8 @@ void draw_row_item(RowCtx& c, const RowMeta& rm, f32 ry) noexcept {
     draw_row_gfx_icon(c, rm, ry, icon_x, text_rgb);
 
   if (rm.grid)  // on gz's cells, so its columns line up from row to row
-    (void)draw_or_measure_cells(lbl_x, text_y, rm.label.data(), face, m.item_px,
-                                rgb_to_gpu(text_rgb, c.content_alpha), true);
+    (void)draw_or_measure_grid(lbl_x, text_y, rm.label.data(), face, m.item_px,
+                               rgb_to_gpu(text_rgb, c.content_alpha), true);
   else
     push_text_scaled(lbl_x, text_y, rm.label.data(), face, m.item_px,
                      rgb_to_gpu(text_rgb, c.content_alpha), text_scale);
