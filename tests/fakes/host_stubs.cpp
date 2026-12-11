@@ -183,7 +183,9 @@ void zstd_stream_free(ZstdStream*) noexcept {}
 namespace gz::render {
 bool gpu_ui_ready() noexcept { return false; }
 struct NvnTraceHooks;
-void nvn_request_texdump() noexcept {}
+void nvn_request_texdump(uptr, int) noexcept {}
+void nvn_texdump_write() noexcept {}
+bool nvn_texture_info(uptr, int&, int&, int&) noexcept { return false; }
 void nvn_set_trace_hooks(const NvnTraceHooks*) noexcept {}
 void nvn_set_hud_test(uptr, uptr, int) noexcept {}
 usize nvn_hud_binds(std::span<uptr>, std::span<int>) noexcept { return 0; }

@@ -434,11 +434,14 @@ bool verb_pausetype(std::string_view args, StringSink& out) noexcept {
   return true;
 }
 
-// "texdump <hex texture> [bpp]": a texture dump asked of the renderer (which dumps what it can).
+// "texdump <hex texture> [bytes a pixel]": that texture's rows, written by the renderer.
 bool verb_texdump(std::string_view args, StringSink& out) noexcept {
   std::string_view rest = args;
   const u64 texture = parse_hex_prefix(take_word(rest));
-  render::nvn_request_texdump();
+  i32 bpp = 8;
+  if (const auto b = take_word(rest); !b.empty())
+    bpp = parse_int(b).value_or(bpp);
+  render::nvn_request_texdump(static_cast<uptr>(texture), bpp);
   return reply_printf(out, texture != 0, "texdump %#llx", static_cast<unsigned long long>(texture));
 }
 
@@ -1129,6 +1132,7 @@ void RemoteController::game_frame() noexcept {
 
 void RemoteController::tick(platform::IFileSystem& fs, platform::InputArbitrator& arb,
                             bool held) noexcept {
+  render::nvn_texdump_write();  // the dump the render thread made: written here, on the game's thread
   arb_ = &arb;
   fs_ = &fs;
   held_ = held;
