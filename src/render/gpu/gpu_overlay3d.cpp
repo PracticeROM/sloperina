@@ -139,8 +139,10 @@ void emit_lines(const View& v) noexcept {
     if (col.a <= 0.0f)
       continue;
     const bool tested = ln.depth_test ? v.layered : v.behind_link;
-    const f32 da = tested ? line_depth(proj->wa, ln.depth_test) : 0.0f;
-    const f32 db = tested ? line_depth(proj->wb, ln.depth_test) : 0.0f;
+    // A hitbox's lines don't lie on the ground's cells: the narrow margin.
+    const bool loose = ln.depth_test && !ln.hit;
+    const f32 da = tested ? line_depth(proj->wa, loose) : 0.0f;
+    const f32 db = tested ? line_depth(proj->wb, loose) : 0.0f;
     auto draw = [&](f32 width, GpuColor c) noexcept {
       if (tested)
         push_line_tested(proj->a.x, proj->a.y, da, proj->b.x, proj->b.y, db, width, c,

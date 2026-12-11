@@ -112,7 +112,7 @@ constexpr std::array<usize, kKinds> kKindPart = {kHitAttack, kHitInvincible, kHi
 
 constexpr usize kMaxFound = 384;
 constexpr render::BudgetedOverlay::Style kDrawStyle{
-    .max_lines = 1100, .max_faces = 2400, .line_width = 2.0f, .face_alpha = render::palette::kHitFaceAlpha};
+    .max_lines = 1100, .max_faces = 2400, .line_width = 2.4f, .face_alpha = render::palette::kHitFaceAlpha};
 constexpr usize kMaxSeen = 64;
 constexpr usize kMaxOwn = 16;
 constexpr u32 kPartsEvery = 30;  // frames between scans of one actor's parts
@@ -187,6 +187,9 @@ struct State {
   std::array<int, kKinds> counts{};
   FixedVec<Seen, kMaxSeen> seen{};
   u32 link_number = 0;
+  bool ready = false;  // this frame's bodies are found (Link and the camera read)
+  Vec3 link_pos{};
+  int report_wait = 0;
   render::BudgetedOverlay out{};
   bool no_outline = false;
   bool camera_inside = false;
@@ -818,6 +821,40 @@ constexpr std::array<std::string_view, 3> kStyles = {{"off", "outline", "fill"}}
 constexpr std::array<std::string_view, kKinds> kKindNames = {"attack", "invincible", "link",
                                                              "bump",   "hurt",       "pickup"};
 
+// Every kReportFrames while it's on: how many of each, and the first few attacks and invincible
+// shapes, to the log.
+void report(const game::GameEnv& env, usize n_lines, usize n_faces) noexcept {
+  constexpr int kReportFrames = 300;
+  if (g.report_wait-- > 0)
+    return;
+  g.report_wait = kReportFrames;
+  platform::log_printf("hitboxes: %d attacks, %d bodies, %d Link, %d invincible, %d hurt; %d lines %d faces",
+                       g.counts[kAttack], g.counts[kBump], g.counts[kBumpLink], g.counts[kInvincible],
+                       g.counts[kHurt], static_cast<int>(n_lines), static_cast<int>(n_faces));
+  for (usize i = 0, logged = 0; i < g.found.size() && logged < 3; ++i) {
+    const Found& f = g.found[i];
+    if (f.kind != kAttack && f.kind != kInvincible)
+      continue;
+    ++logged;
+    const uptr owner = rd_ptr(env, f.body, kBodyOwner), layer_obj = rd_ptr(env, owner, kOwnerLayer);
+    const uptr al = rd_ptr(env, owner, kOwnerActor), actor = al ? rd_ptr(env, al, 8) : 0;
+    std::array<char, 72> buf{};
+    const std::string_view name = actor ? actor_name(env, actor, buf) : std::string_view{};
+    FixedString<72> nm(name.empty() ? std::string_view{"(no actor)"} : name);
+    const u64 layer = layer_obj ? env.read_or<u64>(layer_obj + 8) : 0;
+    const u64 mask = owner ? env.read_or<u64>(owner + kOwnerHitMask) : 0;
+    const Vec3 pos = env.read_or<Vec3>(f.body + kBodyPos);
+    const u32 points = env.read_or<u32>(f.shape + kShapePoints + 4);
+    const f32 r = env.read_or<f32>(f.shape + kShapeRadius, -1.0f);
+    platform::log_printf("hitboxes: %s %s layer %#llx mask %#llx at %.2f %.2f %.2f, %u points r %.2f, body %#lx owner %#lx",
+                         f.kind == kAttack ? "attack" : "invincible", nm.c_str(),
+                         static_cast<unsigned long long>(layer), static_cast<unsigned long long>(mask),
+                         static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z),
+                         static_cast<unsigned>(points), static_cast<double>(r),
+                         static_cast<unsigned long>(f.body), static_cast<unsigned long>(owner));
+  }
+}
+
 }  // namespace
 
 constinit HitViewFeature g_hitview{};
@@ -840,6 +877,8 @@ bool HitViewFeature::own(uptr actor, usize part) const noexcept {
 void HitViewFeature::toggle(uptr actor, usize part) noexcept {
   if (!actor || part >= kHitParts)
     return;
+  if (!g.own.find(actor) && g.own.size() >= kMaxOwn)
+    return;
   Own& o = g.own.find_or_add(Own{actor, 0});
   o.parts ^= static_cast<u8>(1u << part);
   platform::log_printf("hitboxes: %#lx's part %u %s", static_cast<unsigned long>(actor), static_cast<unsigned>(part),
@@ -860,7 +899,6 @@ u8 HitViewFeature::parts_of(uptr actor) noexcept {
   if (g.frame_no - g.parts_scanned < kPartsEvery)
     return g.parts;
   g.parts_scanned = g.frame_no;
-  g.parts = 0;
   const uptr link = game::link_actor();
   const bool is_link = actor == link;
   // Its bodies: those that lead to it, and those with its number (its weapon's, as Link's sword is his).
@@ -919,27 +957,27 @@ void HitViewFeature::status_text(StringSink& out) const noexcept {
   out.cat(g.counts[kInvincible], " invincible near");
 }
 
-void HitViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
-  ov.set_hit(true);
+// Every module frame, the game paused or not: the bodies near, attacks first, then nearest first
+// (what the budget keeps).
+void HitViewFeature::on_frame(bool) noexcept {
   ++g.frame_no;
   g.found.clear();
   g.seen.clear();
-  g.out = {};
   g.counts = {};
+  g.ready = false;
   if (!active())
     return;
   const auto& env = game::active_env();
+  const auto link_pos = game::link_drawn_pos();
+  if (!env || !link_pos || !read_cam(g.cam))
+    return;
   if (!g.own.empty() && --g.forget_wait <= 0) {
     g.own.drop_gone();
     g.forget_wait = 30;
   }
-  const auto link_pos = game::link_drawn_pos();
-  if (!env || !link_pos || !read_cam(g.cam))
-    return;
-  const uptr link = game::link_actor();
-  g.out = render::BudgetedOverlay(ov, xray, kDrawStyle);
-
-  walk(env, *this, *link_pos, link);
+  g.ready = true;
+  g.link_pos = *link_pos;
+  walk(env, *this, *link_pos, game::link_actor());
   for (usize i = 1; i < g.found.size(); ++i) {
     const Found f = g.found[i];
     usize j = i;
@@ -949,10 +987,19 @@ void HitViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
       g.found[j] = g.found[j - 1];
     g.found[j] = f;
   }
+}
+
+void HitViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_hit(true);
+  const auto& env = game::active_env();
+  if (!g.ready || !active() || !env)
+    return;
+  g.out = render::BudgetedOverlay(ov, xray, kDrawStyle);
   for (usize i = 0; i < g.found.size() && !g.out.lines_full(); ++i)
     draw(env, *this, g.found[i]);
   if (shown && guard)
-    guards(env, *this, *link_pos, link);
+    guards(env, *this, g.link_pos, game::link_actor());
+  report(env, g.out.lines(), g.out.faces());
   g.out = {};
 }
 
@@ -969,7 +1016,8 @@ void HitViewFeature::on_menu(app::MenuBuilder& root) noexcept {
   app::environment_page(
       root, "hitboxes", "attacks, bodies and invincibility, as the game's physics has them",
       [&](app::MenuBuilder& m) {
-        m.setting_toggle("show", shown).hint("the kinds under it, near link and the camera");
+        m.setting_toggle("show", shown)
+            .hint("the kinds under it, near link and the camera (an actor's own: debug > actors, its options)");
         for (usize p = 0; p < kHitParts; ++p)
           m.setting_choice(kParts[p], style[p], kStyles).hint(kHints[p]).indent(2);
         m.setting_toggle("shield guard angle", guard)
@@ -996,6 +1044,10 @@ void HitViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
   s.visit("hitview_guard", guard);
   s.visit("hitview_link_only", link_only);
   s.visit("hitview_xray", xray);
+  for (i32& st : style) {
+    if (st < kHitOff || st > kHitFill)
+      st = kHitFill;
+  }
 }
 
 // Every body, drawn or not, of the actors whose name has `name` in it, or with "#<hex>" those whose
