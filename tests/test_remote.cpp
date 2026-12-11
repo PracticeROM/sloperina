@@ -82,7 +82,8 @@ i32 speed = 1, rupees = 10, reloads = 0, steps_value = 5;
 constexpr std::array<std::string_view, 3> kSpeeds = {"slow", "normal", "fast"};
 
 // root > cheats (a checkbox, an option, a number, two actions of one name, names with a "/", one
-// that opens something to type in, a value row that steps) and a line of text.
+// that opens something to type in, a value row that steps), a value, a heading, a line of text and
+// a command's bind.
 void build_menu() {
   auto& ms = menu_system();
   ms.reset();
@@ -103,6 +104,7 @@ void build_menu() {
         .on_change([](int delta) noexcept { steps_value += delta; });
   });
   root.dynamic_value("", [](StringSink& o) noexcept { o.cat("\x01 Link  at  12.5"); });
+  root.heading("notes").label("Practice ROM").bind_item(Command::SavePos);
   root.back("close");
   ms.finalize_pages();
 }
@@ -260,15 +262,19 @@ int main() {
   out_has(" 3 err do: \"start\" isn't a menu\n");
   out_has(" 5 err do: no \"@30\" in cheats\n");
   // A list: its rows, then how many.
-  run_script("list\nlist cheats\nlist cheats/speed\n");
+  run_script("list\nlist cheats\nlist cheats/speed\nget practice rom\n");
   out_has(" 1 | @0 menu cheats\n");
   out_has(" 1 | @1 text  = link at 12.5\n");
-  out_has(" 1 ok 3 items in ");
-  assert(g_out.find(" 1 | @0") < g_out.find(" 1 ok 3 items"));
+  out_has(" 1 | @2 text notes = notes\n");
+  out_has(" 1 | @3 text  = practice rom\n");
+  out_has(" 1 | @4 action save position = < r + d-up >\n");
+  out_has(" 1 ok 6 items in ");
+  assert(g_out.find(" 1 | @0") < g_out.find(" 1 ok 6 items"));
   out_has(" 2 | @1 option speed = 1 (normal)\n");
   out_has(" 2 | @3 action reload map\n");
   out_has(" 2 | @8 number steps = 8\n");
   out_has(" 3 err list: not a menu\n");
+  out_has(" 4 err get: no \"practice rom\" in sloperinaGZ\n");
 
   // status: every field, here with no game to read.
   run_script("status\n");

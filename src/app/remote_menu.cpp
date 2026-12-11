@@ -62,8 +62,18 @@ std::string_view kind_name(const MenuItem& it) noexcept {
                     it.data);
 }
 
+// A line of text has no name to a script, only its text as a value.
 bool has_name(const MenuItem& it) noexcept {
-  return !it.label.empty() && !std::holds_alternative<BackData>(it.data);
+  return !it.label.empty() && !std::holds_alternative<BackData>(it.data) &&
+         !std::holds_alternative<LabelData>(it.data);
+}
+
+// A label as the menu shows it: its binds' buttons in place of their {bind_<key>}.
+void shown_label(const MenuItem& it, StringSink& out) noexcept {
+  FixedString<160> text;
+  auto ts = text.sink();
+  binds().expand(it.label, ts);
+  plain_name(text.view(), out);
 }
 
 FixedString<96> plain(std::string_view s) noexcept {
@@ -221,6 +231,15 @@ void item_value(const MenuItem& it, StringSink& out) noexcept {
                  [&](const IntRangeData& ir) noexcept {
                    if (ir.ptr)
                      out.cat(*ir.ptr);
+                 },
+                 [&](const HeadingData&) noexcept { shown_label(it, out); },
+                 [&](const LabelData&) noexcept { shown_label(it, out); },
+                 [&](const BindData& bd) noexcept {
+                   if (bd.cmd >= Command::Count)
+                     return;
+                   FixedString<80> shown("< ");
+                   shown.cat(format_bind(binds().bind(bd.cmd)).view(), " >");
+                   plain_name(shown.view(), out);
                  },
                  [&](const DynamicValueData& dv) noexcept {
                    if (!dv.format)
@@ -380,7 +399,8 @@ void list_page(const MenuPage& page, StringSink& out) noexcept {
   for (usize i = 0; i < page.items.size(); ++i) {
     const MenuItem& it = page.items[i];
     out.cat("| @", i, ' ', kind_name(it), ' ');
-    plain_name(it.label, out);
+    if (!std::holds_alternative<LabelData>(it.data))
+      plain_name(it.label, out);
     FixedString<160> value;
     auto vs = value.sink();
     item_value(it, vs);
