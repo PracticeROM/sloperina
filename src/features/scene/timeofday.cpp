@@ -1,6 +1,7 @@
 #include "features/scene/timeofday.hpp"
 
 #include <array>
+#include <cstdio>
 #include <optional>
 
 #include "app/binds.hpp"
@@ -29,28 +30,27 @@ void set_hour() noexcept {
     render::post_notice("time of day: no clock now");
 }
 
-// A number moved by `step`: single steps wrap round; big steps (L held, the menu gives +-10) stop
-// at the ends, and wrap only when already at one.
-i32 stepped(i32 value, i32 step, i32 max) noexcept {
-  if (step < -1)
-    return value == 0 ? max : (value + step < 0 ? 0 : value + step);
-  if (step > 1)
-    return value == max ? 0 : (value + step > max ? max : value + step);
-  value += step;
-  return value < 0 ? max : value > max ? 0 : value;
+// The clock's hour (Minute false) or minute, or kNumUnknown without one.
+template <bool Minute>
+i32 get_part() noexcept {
+  const auto mins = clock_minutes();
+  if (!mins)
+    return app::kNumUnknown;
+  return Minute ? *mins % 60 : *mins / 60;
 }
 
-// Moves the clock's hour (Minute false) or minute by `delta`.
 template <bool Minute>
-void shift_part(int delta) noexcept {
+void set_part(i32 v) noexcept {
   const auto mins = clock_minutes();
-  if (!mins)  // unknown: nothing to step from
+  if (!mins) {
+    render::post_notice("time of day: no clock now");
     return;
+  }
   i32 hour = *mins / 60, minute = *mins % 60;
   if (Minute)
-    minute = stepped(minute, delta, 59);
+    minute = static_cast<i32>(static_cast<u32>(v) % 60u);
   else
-    hour = stepped(hour, delta, 23);
+    hour = static_cast<i32>(static_cast<u32>(v) % 24u);
   (void)g_tod.set_seconds(static_cast<f32>(hour * 3600 + minute * 60));
 }
 
@@ -106,34 +106,19 @@ void TimeOfDayFeature::on_menu(app::MenuBuilder& root) noexcept {
                  return;
                }
                const i32 hh = *mins / 60;
-               out.cat("now ", Pad{static_cast<u64>(hh), 2, '0'}, ':');
-               out.cat(Pad{static_cast<u64>(*mins % 60), 2, '0'});
-               out.append((hh >= 6 && hh < 18) ? "  (day)" : "  (night)");
-               if (g_tod.frozen)
-                 out.cat("  frozen");
+               std::array<char, 48> buf{};
+               const int n = std::snprintf(buf.data(), buf.size(), "now %02u:%02u  (%s)%s",
+                                           static_cast<unsigned>(hh), static_cast<unsigned>(*mins % 60),
+                                           hh >= 6 && hh < 18 ? "day" : "night",
+                                           g_tod.frozen ? "  frozen" : "");
+               if (n > 0)
+                 out.append({buf.data(), static_cast<usize>(n) < buf.size() ? static_cast<usize>(n)
+                                                                           : buf.size() - 1});
              },
              false)
-          .dynamic_value(
-              "hour",
-              [](StringSink& out) noexcept {
-                if (const auto mins = clock_minutes())
-                  out.cat(*mins / 60);
-                else
-                  out.cat("-");
-              },
-              true)
-          .on_change(shift_part<false>)
+          .number("hour", get_part<false>, set_part<false>, 0, []() noexcept { return 23; })
           .hint("d-left/right: the clock's hour (0 to 23); with L held, by 10")
-          .dynamic_value(
-              "minute",
-              [](StringSink& out) noexcept {
-                if (const auto mins = clock_minutes())
-                  out.cat(*mins % 60);
-                else
-                  out.cat("-");
-              },
-              true)
-          .on_change(shift_part<true>)
+          .number("minute", get_part<true>, set_part<true>, 0, []() noexcept { return 59; })
           .hint("d-left/right: the clock's minute; with L held, by 10");
       sub.check("freeze time", [this]() noexcept { return frozen; },
                 [this](bool on) noexcept {
@@ -149,6 +134,7 @@ void TimeOfDayFeature::on_menu(app::MenuBuilder& root) noexcept {
                   frozen = on;
                 })
           .hint("hold the clock at the time it shows (setting it moves the held time)")
+          .log_label("time frozen:")
           .heading("set to")
           .action("dawn  06:00", set_hour<6>)
           .hint("L: set the clock to this time")

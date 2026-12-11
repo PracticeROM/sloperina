@@ -6,6 +6,7 @@
 #include <cstring>
 #include <span>
 
+#include "app/lang.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
 #include "features/views/watches.hpp"
@@ -153,16 +154,14 @@ bool MemViewFeature::editing(Edit e) const noexcept {
 
 void MemViewFeature::format_address(StringSink& out) const noexcept {
   const uptr addr = editing(Edit::Address) ? edit_addr_ : base_addr_;
-  std::array<char, 32> buf{};
-  append_buf(out, buf.data(),
-             std::snprintf(buf.data(), buf.size(), "address  %0*llx", kAddrDigits,
-                           static_cast<unsigned long long>(addr)));
+  app::trf(out, "address  %0*lx", kAddrDigits, static_cast<unsigned long>(addr));
 }
 
 // The scroll arrows, then the low digit of each cell's address.
 void MemViewFeature::format_header(StringSink& out) const noexcept {
   std::array<char, 80> buf{};
-  int used = std::snprintf(buf.data(), buf.size(), "^ v%*s", kCellsCol - 3, "");
+  int used = std::snprintf(buf.data(), buf.size(), "%c %c%*s", render::gfx_icon::kUp,
+                           render::gfx_icon::kDown, kCellsCol - 3, "");
   const i32 size = kViewSize[static_cast<usize>(format)];
   for (i32 cell = 0; cell < static_cast<i32>(kRowBytes) / size && used > 0 &&
                      used < static_cast<int>(buf.size());
@@ -219,8 +218,7 @@ void MemViewFeature::set_place(i32 place) noexcept {
   if (const uptr addr = p.addr())
     goto_addr(addr);
   else
-    render::post_noticef("%.*s: not found right now", static_cast<int>(p.name.size()),
-                         p.name.data());
+    render::post_noticef("%s: not found right now", FixedString<32>(p.name).c_str());
 }
 
 void MemViewFeature::set_arrow(int dir) noexcept {
@@ -271,7 +269,7 @@ bool MemViewFeature::address_edit(u32 held, u32 pressed) noexcept {
     edit_addr_ = static_cast<uptr>(step_digit(edit_addr_, shift, (fired & app::btn::DUp) ? 1 : -1));
   } else if (pressed & app::btn::L) {
     goto_addr(edit_addr_);
-    render::post_noticef("memory %0*llx", kAddrDigits, static_cast<unsigned long long>(base_addr_));
+    render::post_noticef("memory %0*lx", kAddrDigits, static_cast<unsigned long>(base_addr_));
     edit_ = Edit::None;
     return false;
   }
@@ -344,7 +342,7 @@ void MemViewFeature::watch_row(uptr row) noexcept {
     render::post_notice("that address is already watched");
     return;
   }
-  render::post_noticef("added watch %0*llx", kAddrDigits, static_cast<unsigned long long>(row));
+  render::post_noticef("added watch %0*lx", kAddrDigits, static_cast<unsigned long>(row));
   auto& ms = app::menu_system();
   const u16 watches = app::MenuBuilder(ms, ms.root_page()).submenu("watches").page_id();
   if (watches != app::MenuBuilder::kNoPage)
@@ -359,7 +357,7 @@ void MemViewFeature::follow_pointer(uptr row) noexcept {
   if (read_cell(row + static_cast<uptr>(cell * 8), 8, target) && env.valid() &&
       env.mem->is_mapped(static_cast<uptr>(target), 1, platform::MemPerm::Read)) {
     goto_addr(static_cast<uptr>(target));
-    render::post_noticef("memory %0*llx", kAddrDigits, static_cast<unsigned long long>(base_addr_));
+    render::post_noticef("memory %0*lx", kAddrDigits, static_cast<unsigned long>(base_addr_));
   } else {
     render::post_notice("that doesn't point anywhere readable");
   }

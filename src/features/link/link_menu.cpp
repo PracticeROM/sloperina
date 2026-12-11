@@ -7,6 +7,7 @@
 #include <span>
 #include <utility>
 
+#include "app/lang.hpp"
 #include "app/job_queue.hpp"
 #include "app/remote_args.hpp"
 #include "app/ui/builder.hpp"
@@ -31,8 +32,6 @@ using render::GamePic;
 
 constexpr i32 kUnknown = std::numeric_limits<i32>::min();
 
-constexpr std::string_view kNumberHint = "d-left/right: change (L held: by 10)";
-constexpr std::string_view kNumberFillHint = "d-left/right: change (L held: by 10)   L: fill";
 constexpr std::string_view kOptionHint = "d-left/right or L: change";
 
 // --- field helpers ------------------------------------------------------------------------------
@@ -423,8 +422,8 @@ void set_upgrade(game::UpgradeKind u, i32 level) noexcept {
 
 // --- number rows ----------------------------------------------------------------------------------
 
-// A number row reads the game through get (kUnknown when it can't) into `value`, which its menu
-// row is bound to; the row's maximum and shown text follow the game each frame.
+// A number row reads and writes the game through get / set (kUnknown when it can't); its maximum
+// (nullptr: none) and the text it's shown as (nullptr: the number) follow the game.
 struct NumberRow {
   i32 (*get)(const void* data) noexcept = nullptr;
   void (*set)(const void* data, i32 value) noexcept = nullptr;
@@ -433,62 +432,26 @@ struct NumberRow {
   void (*text)(i32 value, StringSink& out) noexcept = nullptr;  // nullptr: the number
   const void* data = nullptr;
   i32 min = 0;
-  i32 value = 0;
-  bool known = false;
-  u16 page = 0;
-  u16 index = 0;
 };
 
 constinit std::array<NumberRow, 32> g_numbers{};
 constinit usize g_n_numbers = 0;
 
-void unknown_text(i32, StringSink& out) noexcept { out.cat("-"); }
-
-void refresh_number(NumberRow& r) noexcept {
-  const i32 v = r.get(r.data);
-  r.known = v != kUnknown;
-  r.value = r.known ? v : r.min;
-  app::MenuPage* p = app::menu_system().page(r.page);
-  if (!p || r.index >= p->items.size())
-    return;
-  auto* ir = std::get_if<app::IntRangeData>(&p->items[r.index].data);
-  if (!ir || ir->ptr != &r.value)
-    return;
-  const i32 mx = r.max ? r.max(r.data) : kUnknown;
-  ir->max_val = mx != kUnknown ? mx : std::numeric_limits<i32>::max();
-  ir->wrap = mx != kUnknown;
-  ir->format = r.known ? r.text : unknown_text;
-}
-
-void refresh_numbers() noexcept {
-  for (usize i = 0; i < g_n_numbers; ++i)
-    refresh_number(g_numbers[i]);
-}
-
 app::MenuBuilder& add_number(app::MenuBuilder& m, std::string_view label, const NumberRow& spec) noexcept {
   if (g_n_numbers >= g_numbers.size())
     return m;
-  app::MenuPage* p = app::menu_system().page(m.page_id());
-  if (!p)
-    return m;
-  NumberRow* r = &g_numbers[g_n_numbers++];
-  *r = spec;
-  r->page = m.page_id();
-  r->index = static_cast<u16>(p->items.size());
-  m.int_range(label, r->value, r->min, std::numeric_limits<i32>::max(), 1, [r]() noexcept {
-    if (r->known)
-      r->set(r->data, r->value);
-    refresh_number(*r);
-  });
-  if (r->fill) {
-    m.on_fill([r]() noexcept {
-      if (r->known)
-        r->fill(r->data);
-      refresh_number(*r);
-    });
-  }
-  m.hint(r->fill ? kNumberFillHint : kNumberHint);
-  refresh_number(*r);
+  const NumberRow* r = &(g_numbers[g_n_numbers++] = spec);
+  app::SmallFn<i32(), 16> max{};
+  if (r->max)
+    max = [r]() noexcept { return r->max(r->data); };
+  app::SmallAction<16> fill{};
+  if (r->fill)
+    fill = [r]() noexcept { r->fill(r->data); };
+  m.number(
+      label, [r]() noexcept { return r->get(r->data); },
+      [r](i32 value) noexcept { r->set(r->data, value); }, r->min, max, fill);
+  if (r->text)
+    m.number_format(r->text);
   return m;
 }
 
@@ -1186,7 +1149,8 @@ void build_items(app::MenuBuilder& items) noexcept {
             [](bool on) noexcept {
               set_int(stock_hash(kScrubSeed), on ? 1 : 0);
               set_bool(is_get_hash(kScrubSeed), on);
-            });
+            })
+        .log_label("business scrub seed:");
     picture(m, "business scrub seed");
     m.back("return");
   });
@@ -1286,6 +1250,7 @@ void build_collection(app::MenuBuilder& m) noexcept {
                 UpgradeKind::Magic);
     mg.back("return");
   });
+  picture(m, "magic");
   m.heading("collectibles");
   add_number(m, "skulltulas",
              {.get = get_number, .set = set_skulltulas, .max = max_skulltulas,
@@ -1383,45 +1348,45 @@ void text_axis(StringSink& out) noexcept {
 }
 
 void text_js_height(StringSink& out) noexcept {
-  out.cat("jump height: ");
   auto p = game::link_js_height_ptr();
   std::optional<f32> h;
   if (p.valid()) {
     if (const auto v = p.read(); v.has_value())
       h = *v;
   }
-  WatchesFeature::format_js_height(h, out);
+  FixedString<32> value;
+  auto vs = value.sink();
+  WatchesFeature::format_js_height(h, vs);
+  app::trf(out, "jump height: %s", value.c_str());
 }
 
 void text_age(StringSink& out) noexcept {
   const int a = age_feature().current();
-  out.cat("current age: ", a == kAgeAdult ? "adult" : (a == kAgeChild ? "child" : "-"));
+  const FixedString<16> age(app::tr(a == kAgeAdult ? "adult" : (a == kAgeChild ? "child" : "-")));
+  app::trf(out, "current age: %s", age.c_str());
 }
 
 // The map as the warps menu names it, with its age.
 void text_map(StringSink& out) noexcept {
-  out.cat("map: ");
   const auto map = game::current_map();
   if (map.empty()) {
-    out.cat("-");
+    out.cat(app::tr("map: -"));
     return;
   }
   for (const warp_map_t& wm : game::data::warp_maps()) {
     if (map.view() == std::string_view(wm.name)) {
-      out.cat(std::string_view(wm.label),
-              wm.category == WC_CHILD ? " (child)" : (wm.category == WC_ADULT ? " (adult)" : ""));
+      app::trf(out, "map: %s%s", FixedString<64>(app::tr(std::string_view(wm.label))).c_str(),
+               wm.category == WC_CHILD ? " (child)" : (wm.category == WC_ADULT ? " (adult)" : ""));
       return;
     }
   }
-  out.cat(map.view());
+  app::trf(out, "map: %s", map.c_str());
 }
 
 void text_hs_storage(StringSink& out) noexcept {
-  out.cat("hookshot storage: ");
-  if (auto hs = hsstore_feature().read_state(); hs.has_value())
-    out.cat(hs->stored ? "yes" : "no");
-  else
-    out.cat("-");
+  const auto hs = hsstore_feature().read_state();
+  const FixedString<16> have(app::tr(hs.has_value() ? (hs->stored ? "yes" : "no") : "-"));
+  app::trf(out, "hookshot storage: %s", have.c_str());
 }
 
 // The game's item names as the inventory menus call them.
@@ -1554,7 +1519,6 @@ constinit InventoryFeature g_inventory{};
 
 void InventoryFeature::on_frame(bool /*menu_open*/) noexcept {
   pouch_frame();
-  refresh_numbers();
 }
 
 void InventoryFeature::on_menu(app::MenuBuilder& root) noexcept {

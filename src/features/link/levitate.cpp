@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "app/binds.hpp"
+#include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "core/string.hpp"
@@ -901,6 +902,7 @@ void LevitateFeature::on_menu(app::MenuBuilder& root) noexcept {
       sub.heading("levitation options")
           .setting_toggle("enabled", enabled)
           .hint("{levitate}: toggle   {rise}: up   {sink}: down   {hover} or release: hover")
+          .log_label("levitate")
           .setting_toggle("through walls", no_collision)
           .indent(2)
           .hint("Disable Link collision while floating; B descends through floors")
@@ -917,9 +919,11 @@ void LevitateFeature::on_menu(app::MenuBuilder& root) noexcept {
           .indent(2)
           .end_group()
           .back("return")
-          .dynamic_value("status",
-                         [this](StringSink& out) noexcept { out.append(state_text()); })
-          .footer_rows(1);
+          .blank()  // what can only be read, under return after a blank line
+          .dynamic_value("", [this](StringSink& out) noexcept {
+            const FixedString<64> state(state_text());
+            app::trf(out, "status  %s", state.c_str());
+          });
     });
   });
 }

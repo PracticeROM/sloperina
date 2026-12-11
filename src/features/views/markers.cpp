@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <limits>
 #include <optional>
 #include <span>
 
+#include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
@@ -29,6 +31,7 @@ namespace {
 // Kept outside MarkersFeature (which has a vptr, so lives in .data) so they stay in .bss.
 constinit FixedVec<Marker, kMarkersMax> g_list{};
 constinit FixedString<32> g_edit_title{};
+constinit usize g_edit_shown = 0;  // the marker its page shows
 // markers.txt is read and written through this (at most kMarkersMax lines of ~110 bytes).
 constinit std::array<char, 4096> g_io{};
 
@@ -46,11 +49,14 @@ constexpr std::array<Vec2, 3> kBeamEdges = {
 
 // Row columns: the delete cross, the shown box, then name, x, y, z and map.
 constexpr i32 kColShow = 2;
-constexpr i32 kColName = 6;
+constexpr i32 kColName = 5;
 constexpr i32 kNameMax = 12;
 constexpr i32 kGapNum = 1;
 constexpr i32 kGapText = 2;
 constexpr i32 kLineMax = 60;
+constexpr u8 kCheckOff = 0x01;  // gz's checkbox, two cells
+constexpr u8 kCheckOn = 0x02;
+constexpr char kWideRest = '\x03';  // the second cell of a two-cell icon
 
 enum Part : i32 { kRemove, kShow, kName, kEdit, kParts };
 
@@ -80,6 +86,22 @@ f32 axis_of(const Vec3& v, usize axis) noexcept {
 f32& axis_of(Vec3& v, usize axis) noexcept {
   return axis == 0 ? v.x : (axis == 1 ? v.y : v.z);
 }
+
+// A marker editor's x, y or z as shown: the coordinate, in metres.
+template <usize Axis>
+void axis_text(i32 /*steps*/, StringSink& out) noexcept {
+  if (g_edit_shown >= g_list.size()) {
+    out.cat("-");
+    return;
+  }
+  std::array<char, 24> v{};
+  const int n = std::snprintf(v.data(), v.size(), "%.2f",
+                              static_cast<double>(axis_of(g_list[g_edit_shown].pos, Axis)));
+  if (n > 0)
+    out.append({v.data(), static_cast<usize>(n) < v.size() ? static_cast<usize>(n) : v.size() - 1});
+}
+constexpr std::array<void (*)(i32, StringSink&) noexcept, 3> kAxisText = {
+    axis_text<0>, axis_text<1>, axis_text<2>};
 
 // Writes `text` into `line` from column `at`, cut to `width`.
 void put_col(std::span<char> line, i32 at, i32 width, std::string_view text) noexcept {
@@ -373,7 +395,7 @@ bool MarkersFeature::reload() noexcept {
   }
   platform::log_printf("markers: read %u from %.*s", static_cast<unsigned>(g_list.size()),
                        static_cast<int>(kMarkersPath.size()), kMarkersPath.data());
-  render::post_noticef("read %u markers", static_cast<unsigned>(g_list.size()));
+  render::post_noticef("read %d markers", static_cast<int>(g_list.size()));
   return true;
 }
 
@@ -430,10 +452,11 @@ void MarkersFeature::on_settings(app::SettingsVisitor& v) noexcept {
 // Each column as wide as its longest entry or its heading.
 MarkersFeature::Columns MarkersFeature::columns() const noexcept {
   Columns c{};
-  c.name = 4;  // "name"
+  c.name = static_cast<i32>(app::tr("name").size());
   c.coord = {1, 1, 1};
   for (usize i = 0; i < g_list.size(); ++i) {
-    const i32 n = armed_ == static_cast<i32>(i) ? 7 : static_cast<i32>(g_list[i].name.size());
+    const i32 n = static_cast<i32>(armed_ == static_cast<i32>(i) ? app::tr("delete?").size()
+                                                                 : g_list[i].name.size());
     c.name = std::clamp(n, c.name, kNameMax);
     for (usize k = 0; k < 3; ++k) {
       std::array<char, 24> v{};
@@ -459,6 +482,8 @@ void MarkersFeature::format_line(i32 i, StringSink& out) const noexcept {
     return;
   }
   const Columns c = columns();
+  // The whole line, its cells from the row's cross on; a marker's row is written after the cross and
+  // its space (the row's icon), the heading's has two spaces there to line up.
   std::array<char, 80> buf{};
   const i32 n = std::clamp(c.at[4] + c.map, 0, static_cast<i32>(buf.size()));
   std::span<char> line(buf.data(), static_cast<usize>(n));
@@ -468,15 +493,17 @@ void MarkersFeature::format_line(i32 i, StringSink& out) const noexcept {
   std::string_view name;
   std::string_view map;
   if (i < 0) {
-    name = "name";
-    map = "map";
+    name = app::tr("name");
+    map = app::tr("map");
     for (usize k = 0; k < 3; ++k)
       v[k][0] = "xyz"[k];
   } else {
     const Marker& m = g_list[static_cast<usize>(i)];
-    put_col(line, 0, 1, "x");
-    put_col(line, kColShow, 3, m.hidden ? "[ ]" : "[*]");
-    name = armed_ == i ? std::string_view{"delete?"} : m.name.view();
+    if (line.size() > static_cast<usize>(kColShow) + 1) {
+      line[static_cast<usize>(kColShow)] = static_cast<char>(m.hidden ? kCheckOff : kCheckOn);
+      line[static_cast<usize>(kColShow) + 1] = kWideRest;
+    }
+    name = armed_ == i ? app::tr("delete?") : m.name.view();
     map = map_text(m);
     for (usize k = 0; k < 3; ++k)
       (void)std::snprintf(v[k].data(), v[k].size(), "%.2f",
@@ -489,7 +516,9 @@ void MarkersFeature::format_line(i32 i, StringSink& out) const noexcept {
   usize len = line.size();
   while (len > 0 && line[len - 1] == ' ')
     --len;
-  out.append({buf.data(), len});
+  const usize from = i < 0 ? 0 : 2;
+  if (len > from)
+    out.append({buf.data() + from, len - from});
 }
 
 i32 MarkersFeature::selected_marker() const noexcept {
@@ -512,14 +541,14 @@ bool MarkersFeature::marker_cursor(i16& start, i16& len) const noexcept {
       return true;
     case kShow:
       start = kColShow;
-      len = 3;
+      len = 2;
       return true;
     case kEdit:
       start = static_cast<i16>(c.at[1]);
       len = static_cast<i16>(c.at[3] + c.coord[2] - c.at[1]);
       return true;
     default: {
-      const i32 n = armed_ == i ? 7 : static_cast<i32>(g_list[static_cast<usize>(i)].name.size());
+      const i32 n = static_cast<i32>(g_list[static_cast<usize>(i)].name.size());
       start = kColName;
       len = static_cast<i16>(std::clamp(n, 1, c.name));
       return true;
@@ -568,8 +597,8 @@ void MarkersFeature::press(usize i) noexcept {
             const auto txt = app::ui::osk().text();
             if (i >= g_list.size() || txt.empty())
               return;
-            render::post_noticef("renamed marker %s to %.*s", g_list[i].name.c_str(),
-                                 static_cast<int>(txt.size()), txt.data());
+            render::post_noticef("renamed marker %s to %s", g_list[i].name.c_str(),
+                                 FixedString<64>(txt).c_str());
             rename(i, txt);
           });
       break;
@@ -591,8 +620,10 @@ void MarkersFeature::rebuild_list_page() noexcept {
         .end_group()
         .setting_toggle("show markers", show_markers)
         .hint("draw the markers ticked below; off: none of them (each keeps its own tick)")
+        .log_label("markers:")
         .setting_toggle("show beam", show_beams)
         .hint("a magenta beam up from each marker's ring, to find it from afar")
+        .log_label("marker beams:")
         .indent(2)
         .heading("markers");
     if (!g_list.empty()) {
@@ -610,6 +641,7 @@ void MarkersFeature::rebuild_list_page() noexcept {
             return markers_feature().marker_cursor(start, len);
           })
           .grid(true, kColName)
+          .gfx_icon(render::gfx_icon::kRemove)
           .hint(kPartHints[static_cast<usize>(part_)]);
     }
     if (g_list.empty())
@@ -632,6 +664,7 @@ void MarkersFeature::open_edit(usize i) noexcept {
   if (!p)
     return;
   editing_ = i;
+  g_edit_shown = i;
   g_edit_title.assign(g_list[i].name.view());
   p->title = g_edit_title.view();
   p->cursor = 0;
@@ -650,27 +683,37 @@ void MarkersFeature::move_axis(usize axis, int steps) noexcept {
 
 void MarkersFeature::build_edit_page() noexcept {
   auto& ms = app::menu_system();
-  const auto id = ms.create_page("marker");
+  const auto id = ms.create_page(g_edit_title.view());
   if (!id)
     return;
   edit_page_id_ = *id;
   app::MenuBuilder b(ms, edit_page_id_);
   for (usize axis = 0; axis < 3; ++axis) {
-    b.dynamic_value(
+    // The number is in steps; it shows the marker's coordinate in metres.
+    b.number(
          kAxisLabels[axis],
-         [this, axis](StringSink& out) noexcept {
-           if (editing_ >= g_list.size()) {
-             out.cat("-");
-             return;
-           }
-           std::array<char, 24> v{};
-           const int n = std::snprintf(v.data(), v.size(), "%.2f",
-                                       static_cast<double>(axis_of(g_list[editing_].pos, axis)));
-           if (n > 0)
-             out.append({v.data(), static_cast<usize>(n)});
+         [this, axis]() noexcept -> i32 {
+           if (editing_ >= g_list.size())
+             return app::kNumUnknown;
+           const f64 steps = static_cast<f64>(axis_of(g_list[editing_].pos, axis)) /
+                             kStepVals[static_cast<usize>(step_)];
+           if (steps > 1e9 || steps < -1e9)
+             return app::kNumUnknown;
+           return static_cast<i32>(steps < 0 ? steps - 0.5 : steps + 0.5);
          },
-         true, {}, [this, axis](int steps) noexcept { move_axis(axis, steps); })
-        .hint(kAxisHints[axis]);
+         [this, axis](i32 steps) noexcept {
+           if (editing_ >= g_list.size())
+             return;
+           const f64 now = static_cast<f64>(axis_of(g_list[editing_].pos, axis)) /
+                           kStepVals[static_cast<usize>(step_)];
+           if (now > 1e9 || now < -1e9)
+             return;
+           move_axis(axis, steps - static_cast<i32>(now < 0 ? now - 0.5 : now + 0.5));
+         },
+         std::numeric_limits<i32>::min() + 1)
+        .number_format(kAxisText[axis])
+        .hint(kAxisHints[axis])
+        .log_label("");  // move_axis logs it
   }
   b.choice("step (m)", step_, kStepLabels)
       .hint("how far each press of x, y or z moves the marker")
@@ -682,9 +725,10 @@ void MarkersFeature::build_edit_page() noexcept {
       .hint("L: take Link to the marker, in this map (as load position moves him)")
       .dynamic_value("",
                      [this](StringSink& out) noexcept {
-                       out.cat("marked in ");
-                       out.append(editing_ < g_list.size() ? map_text(g_list[editing_])
-                                                           : std::string_view{"?"});
+                       out.cat(app::tr("marked in"), " ");
+                       const std::string_view map =
+                           editing_ < g_list.size() ? map_text(g_list[editing_]) : std::string_view{};
+                       out.append(map.empty() ? std::string_view{"?"} : map);
                      })
       .footer_rows(1);
 }

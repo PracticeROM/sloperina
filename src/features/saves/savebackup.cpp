@@ -6,6 +6,7 @@
 #include <new>
 #include <utility>
 
+#include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
@@ -847,6 +848,7 @@ constexpr usize kDeleteNoItem = 4;  // the delete page's: three lines of warning
 
 constinit std::array<FolderButton, kFolderButtons> g_folder_buttons{};
 constinit usize g_n_folder_buttons = 0;
+constinit std::array<std::string_view, kFolderButtons> g_folder_hints{};
 constinit FixedString<160> g_path_text{};
 constinit std::array<FixedString<160>, 3> g_delete_text{};
 
@@ -1076,15 +1078,16 @@ void SaveBackupFeature::on_frame(bool /*menu_open*/) noexcept {
 
 void SaveBackupFeature::format_status(StringSink& out) const noexcept {
   if (hook_error_)
-    out.cat("unavailable: ", hook_error_);
+    app::trf(out, "unavailable: %s", hook_error_);  // hook_error_: not menu text
   else if (!platform::sd_fs().is_mounted())
-    out.cat("no SD card access");
+    out.cat(app::tr("no SD card access"));
   else if (!reported_)
-    out.cat("no backup yet this session");
+    out.cat(app::tr("no backup yet this session"));
   else if (!g_last_error.empty())
-    out.cat("last: ", g_last_stamp.view(), " failed (see the log)");
+    app::trf(out, "last: %s failed (see the log)", g_last_stamp.c_str());
   else
-    out.cat("last: ", g_last_stamp.view(), " (", kKindNames[std::to_underlying(last_kind_)], ")");
+    app::trf(out, "last: %s (%s)", g_last_stamp.c_str(),
+             FixedString<16>(app::tr(kKindNames[std::to_underlying(last_kind_)])).c_str());
 }
 
 // --- from the menu: archive now, the archives' folders, restore ----------------------------------
@@ -1420,18 +1423,22 @@ void SaveBackupFeature::folder_button(i32 part) noexcept {
     case kFolderDelete: {
       // A page of its own: the warning, then no / yes, no first (back: no).
       const usize archives = named_count_ - named_folders_;
-      g_delete_text[0].clear();
+      for (auto& line : g_delete_text)
+        line.clear();
       {
+        FixedString<kFolderLen + 16> where;
+        auto ws = where.sink();
+        folder_text(ws, g_browsing.view());
         auto s = g_delete_text[0].sink();
-        s.cat("delete ");
-        folder_text(s, g_browsing.view());
+        app::trf(s, "delete %s", where.c_str());
       }
-      g_delete_text[1].clear();
-      g_delete_text[1].cat("and everything in it: ", static_cast<i64>(archives),
-                           archives == 1 ? " archive, " : " archives, ",
-                           static_cast<i64>(named_folders_),
-                           named_folders_ == 1 ? " folder" : " folders", " (with what they hold)");
-      g_delete_text[2].assign("this can't be undone");
+      {
+        auto s = g_delete_text[1].sink();
+        app::trf(s, "and everything in it: %d archive%s, %d folder%s (with what they hold)",
+                 static_cast<int>(archives), archives == 1 ? "" : "s", static_cast<int>(named_folders_),
+                 named_folders_ == 1 ? "" : "s");
+      }
+      g_delete_text[2].assign(app::tr("this can't be undone"));
       auto& ms = app::menu_system();
       ms.rebuild_page(delete_page_, [this](app::MenuBuilder& d) noexcept {
         d.label(g_delete_text[0].view(), true)
@@ -1444,6 +1451,7 @@ void SaveBackupFeature::folder_button(i32 part) noexcept {
                       app::menu_system().go_back();
                     })
             .hint("L: back to the folder, nothing deleted")
+            .log_label("")
             .action("yes, delete it",
                     [this]() noexcept {
                       (void)delete_folder();  // then up a folder, or (failed) still on it
@@ -1452,7 +1460,8 @@ void SaveBackupFeature::folder_button(i32 part) noexcept {
                         pg->cursor = 0;
                       app::menu_system().go_back();
                     })
-            .hint("L: delete the folder and everything in it from the SD card");
+            .hint("L: delete the folder and everything in it from the SD card")
+            .log_label("");
       });
       if (auto* pg = ms.page(delete_page_))
         pg->cursor = kDeleteNoItem;
@@ -1492,12 +1501,19 @@ void SaveBackupFeature::fill_named() noexcept {
   app::menu_system().rebuild_page(named_page_, [this](app::MenuBuilder& b) noexcept {
     const usize n = g_list_count;
     b.label(g_path_text.view(), true);
-    b.dynamic_value(
-         "",
+    for (usize i = 0; i < g_n_folder_buttons; ++i)
+      g_folder_hints[i] = folder_button_hint(i);
+    b.buttons(
+         "", static_cast<u8>(g_n_folder_buttons),
+         [this](int part) noexcept {
+           folder_part_ = part;
+           folder_button(part);
+         },
          [](StringSink& out) noexcept {
            const bool here = archives_go_here();
            for (usize i = 0; i < g_n_folder_buttons; ++i) {
              const FolderButton button = g_folder_buttons[i];
+             g_folder_hints[i] = folder_button_hint(i);
              if (i)
                out.push_back(' ');
              out.push_back(button == kFolderHere && here
@@ -1505,39 +1521,40 @@ void SaveBackupFeature::fill_named() noexcept {
                                : kFolderIcons[button]);
              out.push_back(kWideRest);
            }
-         },
-         true, [this]() noexcept { folder_button(folder_part_); },
-         [this](int dir) noexcept {
-           const i32 last = static_cast<i32>(g_n_folder_buttons) - 1;
-           folder_part_ = dir < 0 ? (folder_part_ > 0 ? folder_part_ - 1 : 0)
-                                  : (folder_part_ < last ? folder_part_ + 1 : last);
-           if (auto* pg = app::menu_system().page(named_page_); pg && pg->items.size() > 1)
-             pg->items[1].hint = folder_button_hint(static_cast<usize>(folder_part_));
          })
-        .cursor([](i16& start, i16& len) noexcept {
-          // each two cells and a space
-          start = static_cast<i16>(3 * g_savebackup.folder_part_);
+        .part_hints(std::span<const std::string_view>(g_folder_hints.data(), g_n_folder_buttons))
+        .item_cursor([](const app::MenuItem& it, i16& start, i16& len) noexcept {
+          const auto* bd = std::get_if<app::ButtonsData>(&it.data);
+          start = static_cast<i16>(3 * (bd ? bd->part : 0));  // each two cells and a space
           len = 2;
           return true;
         })
         .grid(true)
-        .hint(folder_button_hint(static_cast<usize>(folder_part_)));
+        .log_label("");
+    if (auto* pg = app::menu_system().page(named_page_); pg && pg->items.size() > 1)
+      if (auto* bd = std::get_if<app::ButtonsData>(&pg->items[1].data))
+        bd->part = static_cast<u8>(folder_part_);
     b.heading("in it");
     for (usize i = 0; i < n; ++i) {
       if (i < g_list_dirs) {
-        b.action(g_list_names[i].view(),
-                 [this, i]() noexcept {
-                   if (browse_into(i)) {
-                     fill_named();
-                     if (auto* p = app::menu_system().page(named_page_))
-                       p->cursor = 0;
-                   }
-                 })
+        b.dynamic_value(
+             "", [i](StringSink& out) noexcept { out.cat(g_list_names[i].view()); }, true,
+             [this, i]() noexcept {
+               if (browse_into(i)) {
+                 fill_named();
+                 if (auto* p = app::menu_system().page(named_page_))
+                   p->cursor = 0;
+               }
+             })
             .gfx_icon(render::gfx_icon::kFolder)
-            .hint("L: open this folder");
+            .hint("L: open this folder")
+            .log_label("");
       } else {
-        b.action(g_list_names[i].view(), [this, i]() noexcept { open_archive(i, true); })
-            .hint("L: restore or delete this archive");
+        b.dynamic_value(
+             "", [i](StringSink& out) noexcept { out.cat(g_list_names[i].view()); }, true,
+             [this, i]() noexcept { open_archive(i, true); })
+            .hint("L: restore or delete this archive")
+            .log_label("");
       }
     }
     if (n == 0)
@@ -1555,8 +1572,11 @@ void SaveBackupFeature::fill_automatic() noexcept {
   app::menu_system().rebuild_page(automatic_page_, [this, n](app::MenuBuilder& b) noexcept {
     b.label("save-backups, newest first", true);
     for (usize i = 0; i < n; ++i)
-      b.action(g_list_names[i].view(), [this, i]() noexcept { open_archive(i, false); })
-          .hint("L: restore or delete this archive");
+      b.dynamic_value(
+           "", [i](StringSink& out) noexcept { out.cat(g_list_names[i].view()); }, true,
+           [this, i]() noexcept { open_archive(i, false); })
+          .hint("L: restore or delete this archive")
+          .log_label("");
     if (n == 0)
       b.label("(empty)");
     // Its line at the top, its return at the bottom; the archives scroll between.
@@ -1618,6 +1638,7 @@ void SaveBackupFeature::build_archive_pages() noexcept {
             })
       .gfx_icon(render::gfx_icon::kFolder)
       .hint("L: open save-archives (archive now's, in folders of your own)")
+      .log_label("")
       .action("automatic archives",
               [this]() noexcept {
                 fill_automatic();
@@ -1628,11 +1649,14 @@ void SaveBackupFeature::build_archive_pages() noexcept {
               })
       .gfx_icon(render::gfx_icon::kFolder)
       .hint("L: open save-backups (the automatic ones after each save, the newest 100)")
+      .log_label("")
       .back("return")
       .dynamic_value("",
                      [this](StringSink& out) noexcept {
-                       out.cat("new archives go to: ");
-                       folder_text(out, archive_folder_.view());
+                       FixedString<kFolderLen + 16> where;
+                       auto ws = where.sink();
+                       folder_text(ws, archive_folder_.view());
+                       app::trf(out, "new archives go to: %s", where.c_str());
                      })
       .footer_rows(1);
 
@@ -1681,19 +1705,23 @@ void SaveBackupFeature::on_menu(app::MenuBuilder& root) noexcept {
                         .setting_toggle("enable", auto_backup)
                         .hint("after a save, copy the game's save folder to save-backups/ on the "
                               "SD card (the newest 100 kept)")
+                        .log_label("automatic save archive:")
                         .setting_choice("back up option", backup_kinds, kBackupKindLabels)
                         .indent(2)
                         .hint("autosaves (loading zones, events), hard saves (the save screen), "
                               "or both")
+                        .log_label("automatic save archive of")
                         .setting_toggle("hard saves numbered", hard_numbered)
                         .indent(2)
                         .hint("each hard save becomes the next \"#008 - <location> - <date>\" "
                               "where new archives go (as archive now); off: dated, with the "
                               "autosaves")
+                        .log_label("hard saves numbered:")
                         .setting_toggle("location in folder name", backup_location)
                         .indent(2)
                         .hint("the dated ones: the save's location after the date, e.g. "
                               "\"<date> - Temple of Time\"")
+                        .log_label("location in folder name:")
                         .end_group()
                         .back("return");
                   })
@@ -1704,13 +1732,9 @@ void SaveBackupFeature::on_menu(app::MenuBuilder& root) noexcept {
                   [this]() noexcept { app::menu_system().goto_page(manage_page_); })
           .hint("the archives on the SD card: restore one in place of the game's save, or delete "
                 "it")
-          .dynamic_value(
+          .log_label("")
+          .action_value(
               "archive now",
-              [this](StringSink& out) noexcept {
-                if (!archive_folder_.empty())
-                  out.cat("to ", archive_folder_.view());
-              },
-              true,
               [this]() noexcept {
                 // Name it first (the location to start with), then copy.
                 app::ui::open_text_input("archive name", location_name(), kNameMax,
@@ -1719,13 +1743,22 @@ void SaveBackupFeature::on_menu(app::MenuBuilder& root) noexcept {
                                                              app::ui::osk().text(),
                                                              g_save_mount.view());
                                          });
+              },
+              [this](StringSink& out) noexcept {
+                // the folder it puts them in, unless it's save-archives/ itself
+                if (!archive_folder_.empty())
+                  app::trf(out, "to %s", archive_folder_.c_str());
               })
           .hint("name it, then copy the save folder as the game last saved it to save-archives/ "
                 "(never deleted)")
-          .int_range("next number", next_number_, 1, kNumberMax, 1,
-                     [this]() noexcept { set_next_number(next_number_); })
+          .log_label("")  // the frame's copy reports it
+          .number(
+              "next number", [this]() noexcept { return next_number(platform::sd_fs()); },
+              [this](i32 v) noexcept { set_next_number(v); }, 1,
+              []() noexcept { return kNumberMax; })
           .indent(2)  // archive now's
           .hint("the next archive's #: one more than the highest so far, then up by one each time")
+          .log_label("next archive number")
           .end_group()
           .back("return")
           .dynamic_value("", [this](StringSink& out) noexcept { format_status(out); })

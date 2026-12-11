@@ -5,6 +5,7 @@
 #include <cmath>
 #include <optional>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
@@ -691,7 +692,7 @@ bool GuardViewFeature::active() const noexcept {
 
 void GuardViewFeature::status_text(StringSink& out) const noexcept {
   if (!shown) {
-    out.cat("off");
+    out.cat(app::tr("off"));
     return;
   }
   int on = 0, alerted = 0, caught = 0;
@@ -700,16 +701,15 @@ void GuardViewFeature::status_text(StringSink& out) const noexcept {
     alerted += g.guards[i].status == kAlerted;
     caught += g.guards[i].status == kCaught;
   }
-  if (g.guards.size() == 0) {
-    out.cat("no guards near");
-    return;
-  }
-  out.cat(static_cast<i32>(g.guards.size()), " guards, ", on, " on duty");
-  if (caught) {
-    out.cat("   CAUGHT by ", caught);
-  } else if (alerted) {
-    out.cat("   ", alerted, " alerted");
-  }
+  const int n = static_cast<int>(g.guards.size());
+  if (n == 0)
+    out.cat(app::tr("no guards near"));
+  else if (caught)
+    app::trf(out, "%d guards, %d on duty   CAUGHT by %d", n, on, caught);
+  else if (alerted)
+    app::trf(out, "%d guards, %d on duty   %d alerted", n, on, alerted);
+  else
+    app::trf(out, "%d guards, %d on duty", n, on);
 }
 
 void GuardViewFeature::on_menu(app::MenuBuilder& root) noexcept {
@@ -718,8 +718,10 @@ void GuardViewFeature::on_menu(app::MenuBuilder& root) noexcept {
       [this](app::MenuBuilder& m) {
         m.setting_toggle("guard vision", shown)
             .hint("where guards catch link   green searching, blue alerted, red caught")
+            .log_label("guard vision:")
             .setting_toggle("patrol paths", show_rails)
             .hint("the paths they walk; a ring where they stop and look round")
+            .log_label("patrol paths:")
             .indent(2);
       },
       [this](StringSink& out) noexcept { status_text(out); });

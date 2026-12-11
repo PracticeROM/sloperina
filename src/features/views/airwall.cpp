@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
@@ -578,15 +580,15 @@ void AirwallFeature::on_overlay(render::Overlay3D& ov) noexcept {
 void AirwallFeature::link_text(StringSink& out) const noexcept {
   check_now(*this);
   if (!g.map) {
-    out.cat("no walls here");
+    out.cat(app::tr("no walls here"));
     return;
   }
   if (lc.link_wall < 0) {
-    out.cat("outside");
+    out.cat(app::tr("outside"));
     return;
   }
-  out.cat("inside ", Fixed{lc.link_depth, 2});
-  out.cat(lc.link_up > 0 ? ", out up" : lc.link_up < 0 ? ", out down" : ", out sideways");
+  const FixedString<16> way(app::tr(lc.link_up > 0 ? "up" : lc.link_up < 0 ? "down" : "sideways"));
+  app::trf(out, "inside %.2f, out %s", static_cast<double>(lc.link_depth), way.c_str());
 }
 
 void AirwallFeature::on_menu(app::MenuBuilder& root) noexcept {
@@ -596,31 +598,45 @@ void AirwallFeature::on_menu(app::MenuBuilder& root) noexcept {
           env.submenu("air walls", [this](app::MenuBuilder& m) {
                m.setting_toggle("show", shown)
                    .hint("the kinds ticked under it   red: link is inside it")
+                   .log_label("air walls:")
                    .setting_toggle("that push link back", show_push)
                    .hint("amber: he can't stand on them and is pushed off (forest temple ledge)")
+                   .log_label("air walls that push link back:")
                    .indent(2)
                    .setting_toggle("that stop link", show_block)
                    .hint("cyan: invisible walls he can't go through (rocks in the lost woods)")
+                   .log_label("air walls that stop link:")
                    .indent(2)
                    .setting_toggle("other kinds", show_all)
                    .hint("violet: walls for enemies, NPCs, animals, Epona, the camera, climbing")
+                   .log_label("other air walls:")
                    .indent(2)
                    .setting_toggle("through link", xray)
                    .hint("also where link is in front of them (the game's style)")
+                   .log_label("air walls through link:")
                    .indent(2)
                    .back("return")
                    .dynamic_value("", [this](StringSink& out) noexcept {
-                     out.cat("count  ");
                      check_now(*this);
+                     FixedString<64> summary;
+                     auto ss = summary.sink();
                      if (!g.map) {
-                       out.cat("no air walls in this map");
-                       return;
+                       ss.cat(app::tr("no air walls in this map"));
+                     } else {
+                       std::array<char, 48> buf{};
+                       const int n = std::snprintf(buf.data(), buf.size(), "%d walls here, %d within %.0f",
+                                                   static_cast<int>(g.n_air_walls),
+                                                   static_cast<int>(lc.n_air_walls_near),
+                                                   static_cast<double>(kRange));
+                       ss.append(std::string_view(buf.data(), n > 0 ? static_cast<usize>(n) : 0));
                      }
-                     out.cat(g.n_air_walls, " walls here, ", lc.n_air_walls_near, " within 60");
+                     app::trf(out, "count  %s", summary.c_str());
                    })
                    .dynamic_value("", [this](StringSink& out) noexcept {
-                     out.cat("link   ");
-                     link_text(out);
+                     FixedString<64> link;
+                     auto ls = link.sink();
+                     link_text(ls);
+                     app::trf(out, "link   %s", link.c_str());
                    })
                    .footer_rows(2);
              }).hint("the map's invisible walls, drawn as outlines");

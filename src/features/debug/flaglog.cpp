@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/runtime.hpp"
 #include "app/settings.hpp"
@@ -795,20 +796,21 @@ void compare_strings(const game::GameData& gd, bool by_module) noexcept {
 
 // "flags: flags-003.csv, 412 rows" (or off, waiting, ...).
 void sink_text(const Sink& out, bool on, std::string_view what, StringSink& s) noexcept {
-  s.cat(what, ": ");
+  const FixedString<32> name(app::tr(what));
   if (!on) {
-    s.cat("off");
+    app::trf(s, "%s: off", name.c_str());
   } else if (!platform::sd_fs().is_mounted()) {
-    s.cat("no SD card access");
+    app::trf(s, "%s: no SD card access", name.c_str());
   } else if (out.failed) {
-    s.cat("couldn't write the file (see the log)");
+    app::trf(s, "%s: couldn't write the file (see the log)", name.c_str());
   } else if (out.open) {
     auto file = out.path.view();
     if (file.size() > kFlagLogDir.size() + 1)
       file.remove_prefix(kFlagLogDir.size() + 1);
-    s.cat(file, ", ", out.rows, " rows");
+    app::trf(s, "%s: %s, %u rows", name.c_str(), FixedString<64>(file).c_str(),
+             static_cast<unsigned>(out.rows));
   } else {
-    s.cat("waiting for the game's fields");
+    app::trf(s, "%s: waiting for the game's fields", name.c_str());
   }
 }
 
@@ -877,10 +879,13 @@ void FlagLogFeature::on_menu(app::MenuBuilder& root) noexcept {
     d.submenu("flag logging", [this](app::MenuBuilder& m) {
       m.setting_toggle("record flag changes", enabled)
           .hint("named flag changes, added to the newest flaglog/flags-NNN.csv")
+          .log_label("flag logging:")
           .setting_toggle("record player status", log_player_status)
           .hint("health, magic, rupees, equipment, bottles to flaglog/PlayerStatusChanges.csv")
+          .log_label("player status log:")
           .setting_toggle("record story events", log_story)
           .hint("quest stages the game changes, and why, to flaglog/StoryEvents.csv")
+          .log_label("story events log:")
           .back("return")
           .dynamic_value("", [this](StringSink& out) noexcept {
             sink_text(g.flags, enabled, "flags", out);

@@ -6,6 +6,7 @@
 #include <span>
 #include <string_view>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/remote_args.hpp"
 #include "app/settings.hpp"
@@ -951,11 +952,11 @@ u8 HitViewFeature::parts_of(uptr actor) noexcept {
 
 void HitViewFeature::status_text(StringSink& out) const noexcept {
   if (!active()) {
-    out.cat("off");
+    out.cat(app::tr("off"));
     return;
   }
-  out.cat(g.counts[kAttack], " attacks, ", g.counts[kBump] + g.counts[kBumpLink], " bodies, ");
-  out.cat(g.counts[kInvincible], " invincible near");
+  app::trf(out, "%d attacks, %d bodies, %d invincible near", static_cast<int>(g.counts[kAttack]),
+           static_cast<int>(g.counts[kBump] + g.counts[kBumpLink]), static_cast<int>(g.counts[kInvincible]));
 }
 
 // Every module frame, the game paused or not: the bodies near, attacks first, then nearest first
@@ -1007,6 +1008,9 @@ void HitViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
 void HitViewFeature::on_menu(app::MenuBuilder& root) noexcept {
   static constexpr std::array<std::string_view, kHitParts> kParts = {
       "attack hitboxes", "bump boxes", "invincibility", "hurtboxes", "collectables"};
+  static constexpr std::array<std::string_view, kHitParts> kLogLabels = {
+      "hitboxes, attack hitboxes:", "hitboxes, bump boxes:", "hitboxes, invincibility:",
+      "hitboxes, hurtboxes:", "hitboxes, collectables:"};
   static constexpr std::array<std::string_view, kHitParts> kHints = {
       "red (gz's AT): an attack, only while it can hit",
       "white (gz's OC): the bodies link bumps into, and his own",
@@ -1018,18 +1022,25 @@ void HitViewFeature::on_menu(app::MenuBuilder& root) noexcept {
       root, "hitboxes", "attacks, bodies and invincibility, as the game's physics has them",
       [&](app::MenuBuilder& m) {
         m.setting_toggle("show", shown)
-            .hint("the kinds under it, near link and the camera (an actor's own: debug > actors, its options)");
+            .hint("the kinds under it, near link and the camera (an actor's own: debug > actors, its options)")
+            .log_label("hitboxes:");
         for (usize p = 0; p < kHitParts; ++p)
-          m.setting_choice(kParts[p], style[p], kStyles).hint(kHints[p]).indent(2);
+          m.setting_choice(kParts[p], style[p], kStyles)
+              .hint(kHints[p])
+              .indent(2)
+              .log_label(kLogLabels[p]);
         m.setting_toggle("shield guard angle", guard)
             .hint("green, while link guards: where his shield blocks attacks from (110 degrees "
                   "each way)")
+            .log_label("hitboxes, shield guard angle:")
             .indent(2)
             .setting_toggle("only link's", link_only)
             .hint("show: link's own alone (his body, his sword...)")
+            .log_label("hitboxes, only link's:")
             .indent(2)
             .setting_toggle("through walls", xray)
             .hint("also behind walls and scenery (else hidden by whatever is nearer, as in gz)")
+            .log_label("hitboxes through walls:")
             .indent(2);
       },
       [this](StringSink& out) noexcept { status_text(out); });

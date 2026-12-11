@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "app/binds.hpp"
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
@@ -281,13 +282,16 @@ void FreecamFeature::on_ui_frame(render::CpuUiFrame& ui) noexcept {
   ui.guide.visible = true;
   ui.guide.alpha = 1.0f;
   if (ui_ == Ui::LinkControl) {  // following or not: Y is Link's here, so it isn't said
-    copy_to_array(ui.guide.text, std::string_view("L3 control camera  R3 hide controls"));
+    copy_to_array(ui.guide.text, app::tr("L3 control camera  R3 hide controls"));
     return;
   }
-  FixedString<192> bar(
-      "LS move  RS look  d-up/down height  ZL/ZR zoom  X faster  A back to Link\n"
-      "Y follow Link: ");
-  bar.cat(follow_link ? "on" : "off", "  L3 control Link  R3 hide controls  B done");
+  FixedString<192> bar;
+  auto bs = bar.sink();
+  const FixedString<8> follow(app::tr(follow_link ? "on" : "off"));
+  app::trf(bs,
+           "LS move  RS look  d-up/down height  ZL/ZR zoom  X faster  A back to Link\n"  // moving on top
+           "Y follow Link: %s  L3 control Link  R3 hide controls  B done",  // L3: what it does next
+           follow.c_str());
   copy_to_array(ui.guide.text, bar.view());
 
   // Where the camera is, in a small panel.
@@ -297,11 +301,11 @@ void FreecamFeature::on_ui_frame(render::CpuUiFrame& ui) noexcept {
   p.cols = render::kPanelCols;
   p.scale_units = app::core_settings().menu_scale;
   p.menu_opacity = app::core_settings().menu_opacity;
-  p.set_crumb("free camera");
+  p.set_crumb(app::tr("free camera"));
   usize row = 0;
-  panel_line(p, row++, render::RowKind::Title, "free camera", 0, true);
+  panel_line(p, row++, render::RowKind::Title, app::tr("free camera"), 0, true);
   panel_line(p, row++, render::RowKind::Gap, {}, 0, true);
-  panel_line(p, row++, render::RowKind::Heading, "camera", 0, false);
+  panel_line(p, row++, render::RowKind::Heading, app::tr("camera"), 0, false);
   static constexpr std::array<char, 3> kAxes{'x', 'y', 'z'};
   for (usize i = 0; i < 3; ++i) {
     FixedString<24> num;
@@ -322,6 +326,7 @@ void FreecamFeature::on_menu(app::MenuBuilder& root) noexcept {
     // A getter/setter pair: binding `enabled` directly would flip it before set_enabled() ran.
     d.check("free camera", [this]() noexcept { return enabled; },
             [this](bool on) noexcept { (void)set_enabled(on); })
+        .log_label("free camera:")
         .to_front();
   });
 }

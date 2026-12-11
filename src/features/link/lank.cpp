@@ -3,6 +3,7 @@
 #include <array>
 #include <cstring>
 
+#include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
@@ -224,14 +225,12 @@ void LankFeature::on_menu(app::MenuBuilder& root) noexcept {
           .action("apply and reload", on_apply_action)
           .hint("beta, edits the game's files in memory; reloads this map with link as the mode has him")
           .back("return")
-          .dynamic_value(
-              "applied",
-              [](StringSink& out) noexcept {
-                out.cat(kModeNames[static_cast<usize>(g_lank.mode_applied())]);
-                if (remake_feature().pending())
-                  out.cat(", reloading");
-              })
-          .footer_rows(1);
+          .blank()
+          .dynamic_value("", [](StringSink& out) noexcept {
+            const FixedString<32> mode(app::tr(kModeNames[static_cast<usize>(g_lank.mode_applied())]));
+            const FixedString<32> reloading(remake_feature().pending() ? app::tr(", reloading") : "");
+            app::trf(out, "applied: %s%s", mode.c_str(), reloading.c_str());
+          });
     });
   });
 }

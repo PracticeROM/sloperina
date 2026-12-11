@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "app/binds.hpp"
+#include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
@@ -583,28 +584,28 @@ void option_set(uptr actor, Opt o, bool on) noexcept {
 void option_label(uptr actor, Opt o, StringSink& out) noexcept {
   switch (o.kind) {
     case kOptVision:
-      out.cat("vision");
+      out.cat(app::tr("vision"));
       break;
     case kOptPath:
-      out.cat(guardview_feature().is_guard(actor) ? "patrol path" : "path");
+      out.cat(app::tr(guardview_feature().is_guard(actor) ? "patrol path" : "path"));
       break;
     case kOptInteract:
       interactview_feature().part_label(actor, static_cast<InteractViewFeature::Part>(o.part), out);
       break;
     case kOptDoorWatch:
-      out.cat("close timer watch");
+      out.cat(app::tr("close timer watch"));
       break;
     case kOptDrownWatch:
-      out.cat("drown timer watches");
+      out.cat(app::tr("drown timer watches"));
       break;
     case kOptRespawn:
-      out.cat("respawn point");
+      out.cat(app::tr("respawn point"));
       break;
     case kOptTrail:
-      out.cat("teleport trail");
+      out.cat(app::tr("teleport trail"));
       break;
     case kOptHit:
-      out.cat(kHitLabels[o.part]);
+      out.cat(app::tr(kHitLabels[o.part]));
       break;
   }
 }
@@ -635,6 +636,20 @@ std::string_view option_hint(uptr actor, Opt o) noexcept {
       return kHitHints[o.part];
   }
   return {};
+}
+
+// The name in the change notice ("": the feature posts its own).
+std::string_view option_log_label(uptr actor, Opt o) noexcept {
+  switch (o.kind) {
+    case kOptVision:
+      return "its vision:";
+    case kOptPath:
+      return guardview_feature().is_guard(actor) ? "its patrol path:" : "its path:";
+    case kOptHit:
+      return "its hitboxes:";
+    default:
+      return "";
+  }
 }
 
 // "open door" while it's shut, "close door" while it's open.
@@ -681,12 +696,14 @@ void open_options(uptr actor) noexcept {
            g_opts.labels[i].view(),
            [i]() noexcept { return option_on(g_opts.actor, g_opts.opts[i]); },
            [i](bool on) noexcept { option_set(g_opts.actor, g_opts.opts[i], on); })
-          .hint(option_hint(g_opts.actor, g_opts.opts[i]));
+          .hint(option_hint(g_opts.actor, g_opts.opts[i]))
+          .log_label(option_log_label(g_opts.actor, g_opts.opts[i]));
       if (g_opts.opts[i].kind == kOptDoorWatch)
         b.dynamic_value(
              "",
              [](StringSink& out) noexcept {
-               out.cat(interactview_feature().door_is_open(g_opts.actor) == 1 ? "close door" : "open door");
+               out.cat(app::tr(interactview_feature().door_is_open(g_opts.actor) == 1 ? "close door"
+                                                                                       : "open door"));
              },
              true, []() noexcept { act_door(g_opts.actor); })
             .hint("L: it opens by itself, or it shuts at once, even with link holding it open");
@@ -1071,8 +1088,8 @@ uptr PlacerFeature::describe_under(PanelText& t) noexcept {
   game::ActorInfo a{};
   if (mode == PlacerMode::Explore) {
     // "room 3: deku baba x2, chest x2": its name, and what's in it under it.
-    const std::string_view label =
-        g.place_at >= 0 ? std::string_view(data_places[g.place_at].label) : "no place chosen";
+    const std::string_view label = app::tr(
+        g.place_at >= 0 ? std::string_view(data_places[g.place_at].label) : "no place chosen");
     const usize cut = label.find(": ");
     t.under.assign(cut == std::string_view::npos ? label : std::string_view(label.data(), cut));
     if (cut != std::string_view::npos)
@@ -1080,67 +1097,61 @@ uptr PlacerFeature::describe_under(PanelText& t) noexcept {
     at = 0;
   } else if (at && game::actor_read(at, a)) {
     t.under.assign(a.name.view());
-    if (a.killable) {
-      t.stats.assign("life ");
-      t.stats.sink().cat(a.hp);
-      t.stats.push_back('/');
-      t.stats.sink().cat(a.max_hp);
+    if (a.killable) {  // none for one that can't be killed: its life is the default 100
+      auto ss = t.stats.sink();
       if (a.invincible)
-        t.stats.cat(", invincible");
+        app::trf(ss, "life %d/%d, invincible", static_cast<int>(a.hp), static_cast<int>(a.max_hp));
+      else
+        app::trf(ss, "life %d/%d", static_cast<int>(a.hp), static_cast<int>(a.max_hp));
     }
     const bool chest = a.name.view().find("TBox") != std::string_view::npos;
     FixedString<64> drop, check;
     if (game::actor_layout_string(at, "Drop__DropActor", drop)) {
-      t.holds.assign(chest ? "contains " : "drops ");
-      t.holds.cat(drop.view());
+      auto hs = t.holds.sink();
+      if (chest)
+        app::trf(hs, "contains %s", drop.c_str());
+      else
+        app::trf(hs, "drops %s", drop.c_str());
     } else if (chest) {
-      t.holds.assign("contents not in its layout");
+      t.holds.assign(app::tr("contents not in its layout"));
     }
-    if (game::actor_layout_string(at, "Drop__DropActor_Substitute", drop)) {
-      t.instead.assign(drop.view());
-      if (game::actor_layout_string(at, "Drop__CheckActor", check)) {
-        t.instead.cat(" if Link has ", check.view());
-      } else {
-        t.instead.assign("or ");
-        t.instead.cat(drop.view());
-      }
+    if (game::actor_layout_string(at, "Drop__DropActor_Substitute", drop)) {  // Link has it already
+      auto is = t.instead.sink();
+      if (game::actor_layout_string(at, "Drop__CheckActor", check))
+        app::trf(is, "%s if Link has %s", drop.c_str(), check.c_str());
+      else
+        app::trf(is, "or %s", drop.c_str());
     }
   } else {
     at = 0;
-    t.under.assign(g.grounded ? "nothing under the beam" : "no ground under the beam");
+    t.under.assign(app::tr(g.grounded ? "nothing under the beam" : "no ground under the beam"));
   }
   return at;
 }
 
 // Which kind is being stepped through, and where in it, into t.list and t.count.
 void PlacerFeature::describe_list(PanelText& t) noexcept {
-  const std::string_view kind_name = kPlacerKindNames[static_cast<usize>(listed())];
+  const FixedString<32> kind_name(app::tr(kPlacerKindNames[static_cast<usize>(listed())]));
+  auto ls = t.list.sink();
   if (mode == PlacerMode::Explore) {
-    t.list.assign("type: ");
-    t.list.append(g.explore_kind == kExploreAll ? std::string_view("all")
-                                              : kExploreNames[static_cast<usize>(g.explore_kind)]);
-    if (g.places_made && !g.n_places) {
-      t.count.assign("none in this map");
-    } else if (g.place_at >= 0 && g.places_at >= 0) {
-      t.count.sink().cat(g.places_at + 1);
-      t.count.cat(" of ");
-      t.count.sink().cat(static_cast<i64>(g.n_places));
-    }
+    const FixedString<32> type(app::tr(g.explore_kind == kExploreAll
+                                           ? std::string_view("all")
+                                           : kExploreNames[static_cast<usize>(g.explore_kind)]));
+    app::trf(ls, "type: %s", type.c_str());
+    auto cs = t.count.sink();
+    if (g.places_made && !g.n_places)
+      cs.cat(app::tr("none in this map"));
+    else if (g.place_at >= 0 && g.places_at >= 0)
+      app::trf(cs, "%d of %d", static_cast<int>(g.places_at + 1), static_cast<int>(g.n_places));
   } else if (g.cycle_made && !g.n_cycle) {
-    t.list.assign("no ");
-    t.list.cat(kind_name, " within ");
-    t.list.sink().cat(static_cast<i64>(kCycleRadius));
-    t.list.cat(" m");
+    app::trf(ls, "no %s within %d m", kind_name.c_str(), static_cast<int>(kCycleRadius));
+  } else if (g.target && g.cycle_at >= 0 && listed() == kPlacerAll) {
+    app::trf(ls, "%d of %d near", static_cast<int>(g.cycle_at + 1), static_cast<int>(g.n_cycle));
   } else if (g.target && g.cycle_at >= 0) {
-    t.list.sink().cat(g.cycle_at + 1);
-    t.list.cat(" of ");
-    t.list.sink().cat(static_cast<i64>(g.n_cycle));
-    if (listed() != kPlacerAll) {
-      t.list.cat(' ', kind_name);
-    }
-    t.list.cat(" near");
+    app::trf(ls, "%d of %d %s near", static_cast<int>(g.cycle_at + 1), static_cast<int>(g.n_cycle),
+             kind_name.c_str());
   } else {
-    t.list.assign(kind_name);
+    ls.cat(kind_name.view());
   }
 }
 
@@ -1181,7 +1192,7 @@ usize PlacerFeature::fill_panel(render::CpuUiFrame& ui, const PanelText& t, uptr
   const bool on_actor = mode != PlacerMode::Explore && at && game::actor_read(at, pa);
   const Vec3 where = on_actor ? pa.pos : g.spot;
   // Where it is, under a heading of its own: x, y, z one width each, so the panel doesn't jump.
-  const std::string_view heading = on_actor ? "position" : "cursor";
+  const std::string_view heading = app::tr(on_actor ? "position" : "cursor");
   p.put_text(0, row, heading, 0x9A968Cu);
   p.set_row_meta(row, render::RowKind::Heading, 0, false, heading);
   ++row;
@@ -1206,19 +1217,27 @@ usize PlacerFeature::fill_panel(render::CpuUiFrame& ui, const PanelText& t, uptr
 
 void PlacerFeature::fill_guide(render::CpuUiFrame& ui, bool has_opts) const noexcept {
   // The controls, in the game's control guide across the bottom.
-  static constexpr std::string_view kMove =
-      "LS move  d-up/down height  RS camera  ZL/ZR zoom  X faster  L3 back to Link\n";
-  FixedString<192> guide(kMove);
-  if (mode == PlacerMode::Place) {
-    guide.cat("d-left/right next  L/R turn  A spawn  Y kill/despawn  R3 hide controls  B done");
-  } else if (mode == PlacerMode::Look) {
-    guide.cat("d-left/right next  L/R kind  A go to  Y kill/despawn  ");
-    if (has_opts)
-      guide.cat("minus actor options  ");
-    guide.cat("R3 hide controls  B done");
+  static constexpr std::array<const char*, 3> kGuides = {
+      "LS move  d-up/down height  RS camera  ZL/ZR zoom  X faster  L3 back to Link\n"
+      "d-left/right next  L/R turn  A spawn  Y kill/despawn  R3 hide controls  B done",
+      "LS move  d-up/down height  RS camera  ZL/ZR zoom  X faster  L3 back to Link\n"
+      "d-left/right next  L/R kind  A go to  Y kill/despawn  R3 hide controls  B done",
+      "LS move  d-up/down height  RS camera  ZL/ZR zoom  X faster  L3 back to Link\n"
+      "d-left/right next  L/R kind  A go to  Y take Link: %s  R3 hide controls  B done",  // on / off
+  };
+  // browsing, on one with options: minus opens them
+  static constexpr const char* kOptionsGuide =
+      "LS move  d-up/down height  RS camera  ZL/ZR zoom  X faster  L3 back to Link\n"
+      "d-left/right next  L/R kind  A go to  Y kill/despawn  minus actor options  "
+      "R3 hide controls  B done";
+  FixedString<192> guide;
+  auto gs = guide.sink();
+  if (mode == PlacerMode::Explore) {
+    const FixedString<8> take(app::tr(take_link ? "on" : "off"));  // exploring: Y take Link, as it is now
+    app::trf(gs, kGuides[2], take.c_str());
   } else {
-    guide.cat("d-left/right next  L/R kind  A go to  Y take Link: ", take_link ? "on" : "off");
-    guide.cat("  R3 hide controls  B done");
+    gs.cat(app::tr(mode == PlacerMode::Look && has_opts ? kOptionsGuide
+                                                         : kGuides[mode == PlacerMode::Look ? 1 : 0]));
   }
   ui.guide.visible = true;
   ui.guide.alpha = 1.0f;
@@ -1231,12 +1250,12 @@ void PlacerFeature::on_ui_frame(render::CpuUiFrame& ui) noexcept {
 
   PanelText t;
   if (mode == PlacerMode::Explore) {
-    t.title.assign("explorer");
+    t.title.assign(app::tr("explorer"));
   } else if (mode == PlacerMode::Look) {
-    t.title.assign("browse actors");
+    t.title.assign(app::tr("browse actors"));
   } else {
-    t.title.assign("place ");
-    t.title.cat(spawn_actor.view());
+    auto ts = t.title.sink();
+    app::trf(ts, "place %s", spawn_actor.c_str());
   }
   const uptr at = describe_under(t);
   describe_list(t);

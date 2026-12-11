@@ -76,4 +76,8 @@ LangTable& lang_table() noexcept;
 
 inline std::string_view tr(std::string_view en) noexcept { return lang_table().translate(en); }
 
+// gz's TF: printf into `out` with the translation of `en_fmt` (the English one if its conversions
+// differ).
+void trf(StringSink& out, const char* en_fmt, ...) noexcept __attribute__((format(printf, 2, 3)));
+
 }  // namespace gz::app
