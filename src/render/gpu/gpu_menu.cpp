@@ -348,7 +348,6 @@ constinit i32 g_scale = 48;  // gz's scale: 16 a screen pixel per font pixel
 constinit f32 gpu_x = 0.0f, gpu_y = 0.0f;
 constinit f32 gpu_fade = 1.0f;
 constinit int style_force = -1;  // while a row is drawn as it was or will be (its text's change)
-constinit const Grid* g_cur = nullptr;
 
 int cell_x(int col) noexcept { return (static_cast<int>(kCellW) + col * static_cast<int>(kCellW)) * g_scale / kScaleOne; }
 
@@ -392,6 +391,7 @@ void faded_strip(f32 x0, f32 x1, f32 y, f32 h, f32 in, f32 out, u32 rgb, f32 alp
 
 struct MRow {
   const GRow* g = nullptr;
+  const std::array<u8, kCols>* align = nullptr;  // its numbers' alignment (plan_numbers), if it's a grid row
   int row = 0, cols = 0, kind = 0;
   f32 h = 0.0f;      // the row's height (pixels); gpu_x / gpu_y are its top-left
   f32 right = 0.0f;  // the content's right edge, from gpu_x
@@ -811,7 +811,7 @@ f32 menu_cells(const MRow& r, int from, bool draw) noexcept {
       if (w != c)
         x = pen + space_w;
       else if (!flow && c < r.switch_from && is_numeric_run(ch + w, we - w) &&
-               g_cur->align[static_cast<usize>(r.row)][static_cast<usize>(w)] == kColumnRight)
+               r.align && (*r.align)[static_cast<usize>(w)] == kColumnRight)
         x = col_x(r, we) - measure(face_at(r, w, style), r.em, std::string_view(ch + w, static_cast<usize>(we - w)));
       pen = x + menu_word(r, w, we - w, style, x, draw);
       note_selected(style, x, pen);
@@ -1236,6 +1236,7 @@ void find_crumbs(const Grid& g, MRow& r) noexcept {
 
 void set_row(const Grid& g, MRow& r, int row) noexcept {
   r.g = &g.rows[static_cast<usize>(row)];
+  r.align = &g.align[static_cast<usize>(row)];
   r.row = row;
   r.kind = kind_of(g, row);
   r.grid = r.g->grid;
@@ -1420,7 +1421,6 @@ void scroll_bar(f32 bx, f32 y, const f32* row_top, int row, int rows, int items,
 
 // the menu's rows in its grid's place (x, y, w, h), at alpha
 void draw_list(const Grid& g, f32 x, f32 y, f32 w, f32 h, f32 value_right, f32 alpha) noexcept {
-  g_cur = &g;
   const f32 cell = kCellW * fp_px;
   MRow r{};
   r.cols = g.cols;
