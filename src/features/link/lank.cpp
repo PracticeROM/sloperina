@@ -226,10 +226,6 @@ void LankFeature::on_menu(app::MenuBuilder& root) noexcept {
   });
 }
 
-void LankFeature::on_settings(app::SettingsVisitor& v) noexcept {
-  v.visit("lank", lank_enabled);
-  v.visit("lonk", lonk_enabled);
-}
 
 bool LankFeature::remote_lank(std::string_view args, StringSink& out) noexcept {
   if (iequals(args, "off") || iequals(args, "nothing")) {

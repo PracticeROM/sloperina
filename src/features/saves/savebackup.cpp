@@ -1345,9 +1345,9 @@ void SaveBackupFeature::on_menu(app::MenuBuilder& root) noexcept {
 }
 
 void SaveBackupFeature::on_settings(app::SettingsVisitor& v) noexcept {
-  v.visit("auto_backup_saves", auto_backup);
+  v.visit("save_backups", auto_backup);
   v.visit("save_backup_location", backup_location);
-  v.visit("save_backup_kinds", backup_kinds);
+  v.visit("save_backup_kinds", backup_kinds, 0, 2);
   v.visit("save_backup_hard_numbered", hard_numbered);
   v.visit_string("archive_folder", archive_folder);
 }

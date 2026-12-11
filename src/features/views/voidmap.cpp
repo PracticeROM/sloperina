@@ -1357,14 +1357,14 @@ void VoidMapFeature::on_menu(app::MenuBuilder& root) noexcept {
 }
 
 void VoidMapFeature::on_settings(app::SettingsVisitor& s) noexcept {
-  s.visit("voidmap_shown", shown);
-  s.visit("voidmap_ground", show_ground);
-  s.visit("voidmap_deadly", show_deadly);
-  s.visit("voidmap_ring", show_ring);
-  s.visit("voidmap_shift", show_shift);
-  s.visit("voidmap_areas", show_areas);
-  s.visit("voidmap_bounds", show_bounds);
-  s.visit("voidmap_xray", xray);
+  s.visit("voids_shown", shown);
+  s.visit("voids_ground", show_ground);
+  s.visit("voids_deadly", show_deadly);
+  s.visit("voids_ring", show_ring);
+  s.visit("voids_shift", show_shift);
+  s.visit("voids_areas", show_areas);
+  s.visit("voids_bounds", show_bounds);
+  s.visit("voids_xray", xray);
 }
 
 bool VoidMapFeature::remote_voidmap(std::string_view args, StringSink& out) noexcept {

@@ -326,13 +326,14 @@ inline PathRoute route_sd_path(std::string_view path, bool kaihen_active,
 // Base address of the loaded Nintendo SDK module (resolved from nn::fs::OpenFile).
 uptr sdk_module() noexcept;
 
-// Save-data commit interception: hooks main's import of nn::fs::CommitSaveData so `observer` hears
-// of every successful commit (with its mount name). Returns nullptr or an error message.
+// Save-data commit interception: hooks main's imports of nn::fs::CommitSaveData and nn::fs::Commit
+// so `observer` hears of every successful commit (with its mount name). Returns nullptr when either
+// is hooked, else an error message (also when the sdk's directory functions are missing).
 using SaveCommitObserver = void (*)(std::string_view mount) noexcept;
 const char* hook_save_commits(uptr main_base, SaveCommitObserver observer) noexcept;
 
-// Commits `mount` through the real nn::fs::CommitSaveData without notifying the observer; false if
-// the hook isn't installed or the commit failed.
+// Commits `mount` through the sdk's nn::fs::CommitSaveData without notifying the observer; false if
+// the hooks weren't installed or the commit failed.
 bool commit_save_data(const char* mount) noexcept;
 
 class SdFs final : public IFileSystem {
@@ -382,8 +383,8 @@ class SdFs final : public IFileSystem {
     return ScopeExit([this]() noexcept { unlock(); });
   }
   u32 session() const noexcept;
-  // The shared prologue of every path operation: mounts the SD card for an SD path, then picks
-  // the route (filling `wire` for PrivateSd); Rejected becomes InvalidPath.
+  // The shared prologue of every path operation: an SD path needs the SD card mounted (tried once),
+  // then picks the route (filling `wire` for PrivateSd); Rejected becomes InvalidPath.
   [[nodiscard]] Result<PathRoute, FsError> route(std::string_view path, char (&wire)[0x301]) noexcept;
   // kaiHEN path command `command` on `wire`, under the lock.
   u32 private_path_call(u32 command, const char (&wire)[0x301], const void* input = nullptr,
@@ -398,6 +399,7 @@ class SdFs final : public IFileSystem {
   void close_private(void* token, u8 kind) noexcept;
 
   bool mounted_ = false;
+  bool mount_tried_ = false;  // a failed mount isn't tried again
   std::atomic<u32> kaihen_session_{0};
   std::atomic_flag lock_flag_{};
   std::array<HandleSlot, kMaxPrivateHandles> slots_{};

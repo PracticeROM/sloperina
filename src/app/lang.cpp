@@ -1,9 +1,11 @@
 #include "app/lang.hpp"
 
 #include <array>
+#include <cstring>
 
 #include "core/hash.hpp"
 #include "core/string.hpp"
+#include "platform/log.hpp"
 
 namespace gz::app {
 
@@ -37,8 +39,8 @@ struct Decoded {
 };
 
 // `i` is just past an opening quote. Decodes the JSON string in place (it only ever shrinks),
-// NUL-terminates it and returns it with the index past its closing quote. Escapes \n, \t and \r
-// become spaces, \uXXXX and UTF-8 sequences (up to 4 bytes) fold to one ASCII character.
+// NUL-terminates it and returns it with the index past its closing quote. Escapes \n and \t become
+// spaces, \uXXXX and UTF-8 sequences (up to 4 bytes) fold to one ASCII character.
 Decoded decode_in_place(std::span<char> t, usize i) noexcept {
   const usize start = i;
   usize out = i;
@@ -52,7 +54,7 @@ Decoded decode_in_place(std::span<char> t, usize i) noexcept {
           cp = cp * 16u + hex_digit(t[i]);
         t[out++] = fold_codepoint(cp);
       } else {
-        t[out++] = (esc == 'n' || esc == 't' || esc == 'r') ? ' ' : esc;
+        t[out++] = (esc == 'n' || esc == 't') ? ' ' : esc;
       }
     } else if (c < 0x80u) {
       t[out++] = static_cast<char>(c);
@@ -70,34 +72,100 @@ Decoded decode_in_place(std::span<char> t, usize i) noexcept {
   return {{t.data() + start, out - start}, i + 1};
 }
 
-void extract_format_specs(std::string_view fmt, FixedString<32>& out) noexcept {
+// Calls pair(key, value) for each "key": "value" in the text, decoding it in place.
+template <typename Pair>
+void each_pair(std::span<char> text, Pair&& pair) noexcept {
+  std::string_view key{};
+  bool have_key = false;
+  bool after_colon = false;
+  for (usize i = 0; i < text.size() && text[i] != '\0';) {
+    const char c = text[i++];
+    if (c == '"') {
+      const Decoded d = decode_in_place(text, i);
+      if (d.next == std::string_view::npos)
+        return;
+      i = d.next;
+      if (have_key && after_colon) {
+        pair(key, d.str);
+        have_key = false;
+      } else {
+        key = d.str;
+        have_key = true;
+      }
+      after_colon = false;
+    } else if (c == ':') {
+      after_colon = have_key;
+    } else if (c == ',' || c == '{' || c == '}' || c == '[' || c == ']') {
+      have_key = false;
+      after_colon = false;
+    }
+  }
+}
+
+// The conversions of a format, in order ("%-12s %*d" -> "s*d"); length modifiers are skipped.
+void extract_format_specs(std::string_view fmt, FixedString<16>& out) noexcept {
   out.clear();
-  for (usize i = 0; i < fmt.size(); ++i) {
+  constexpr usize kMax = 15;
+  for (usize i = 0; i < fmt.size() && out.size() < kMax; ++i) {
     if (fmt[i] != '%')
       continue;
-    if (i + 1 < fmt.size() && fmt[i + 1] == '%') {
-      ++i;
-      continue;
-    }
     ++i;
-    while (i < fmt.size() && (fmt[i] == '-' || fmt[i] == '+' || fmt[i] == ' ' || fmt[i] == '#' ||
-                              fmt[i] == '0' || (fmt[i] >= '0' && fmt[i] <= '9') || fmt[i] == '.')) {
-      ++i;
+    auto stops = [](char c) noexcept {
+      return (c >= 'a' && c <= 'z' && c != 'l' && c != 'h' && c != 'z') || c == '%' || c == 'X';
+    };
+    for (; i < fmt.size() && !stops(fmt[i]); ++i) {
+      if (fmt[i] == '*' && out.size() + 1 < kMax)
+        out.push_back('*');
     }
-    while (i < fmt.size() && (fmt[i] == 'l' || fmt[i] == 'h' || fmt[i] == 'z')) {
+    if (i >= fmt.size())
+      break;
+    if (fmt[i] != '%')
       out.push_back(fmt[i]);
-      ++i;
-    }
-    if (i < fmt.size())
-      out.push_back(fmt[i]);
-    out.push_back(',');
+  }
+}
+
+constexpr usize kNameLen = 24;  // a language's name as the menu shows it
+constinit std::array<FixedString<kNameLen>, kLangCodes.size()> g_name_text{};
+constinit std::array<std::string_view, kLangCodes.size()> g_names{};
+constinit std::array<bool, kLangCodes.size()> g_found{};
+
+// The code's file (the new folder's, else the old one's), NUL-padded; an error if it can't be opened,
+// is empty or is 256 KiB or more.
+Result<GameBuf, platform::FsError> read_lang_file(platform::IFileSystem& fs,
+                                                  std::string_view code) noexcept {
+  Result<platform::ScopedFile, platform::FsError> file = Err(platform::FsError::NotFound);
+  for (const std::string_view dir : {platform::kSdDir, platform::kSdOldDir}) {
+    FixedString<128> path(dir);
+    path.cat("/lang/", code, ".json");
+    file = fs.open_scoped_file(path.view(), platform::OpenMode::Read);
+    if (file.has_value())
+      break;
+  }
+  if (!file.has_value())
+    return Err(file.error());
+  GZ_TRY(size, file->size());
+  if (size <= 0 || static_cast<u64>(size) >= LangTable::kMaxFileSize)
+    return Err(platform::FsError::BufferTooSmall);
+  const auto n = static_cast<usize>(size);
+  GameBuf buf = GameBuf::alloc(n + 1);
+  if (!buf)
+    return Err(platform::FsError::IoError);
+  const usize got = file->read_at(0, buf.span().first(n)).value_or(0);
+  std::memset(buf.data() + got, 0, n + 1 - got);
+  return GameBuf(buf.release(), got);
+}
+
+void set_names_to_codes() noexcept {
+  for (usize i = 0; i < kLangCodes.size(); ++i) {
+    g_name_text[i].assign(i == 0 ? std::string_view{"english"} : kLangCodes[i]);
+    g_names[i] = g_name_text[i].view();
   }
 }
 
 }  // namespace
 
 bool format_specs_compatible(std::string_view en, std::string_view translated) noexcept {
-  FixedString<32> a, b;
+  FixedString<16> a, b;
   extract_format_specs(en, a);
   extract_format_specs(translated, b);
   return a.view() == b.view();
@@ -140,36 +208,12 @@ void LangTable::insert(std::string_view key, std::string_view val) noexcept {
 bool LangTable::load_json(std::span<char> text) noexcept {
   clear();
   text_ = text;
-  std::string_view key{};
-  bool have_key = false;
-  bool after_colon = false;
-  int depth = 0;  // "language" names the file only at the top level; deeper it's a menu string
-  for (usize i = 0; i < text.size() && text[i] != '\0';) {
-    const char c = text[i++];
-    if (c == '"') {
-      const Decoded d = decode_in_place(text, i);
-      if (d.next == std::string_view::npos)
-        break;
-      i = d.next;
-      if (have_key && after_colon) {
-        if (depth == 1 && key == "language")
-          language_ = d.str;
-        else if (!key.empty() && !d.str.empty())
-          insert(key, d.str);
-        have_key = false;
-      } else {
-        key = d.str;
-        have_key = true;
-      }
-      after_colon = false;
-    } else if (c == ':') {
-      after_colon = have_key;
-    } else if (c == ',' || c == '{' || c == '}' || c == '[' || c == ']') {
-      depth += (c == '{') - (c == '}');
-      have_key = false;
-      after_colon = false;
-    }
-  }
+  each_pair(text, [this](std::string_view key, std::string_view val) noexcept {
+    if (key == "language")
+      language_ = val;
+    else if (!key.empty() && !val.empty())
+      insert(key, val);
+  });
   return count_ > 0;
 }
 
@@ -177,18 +221,62 @@ bool LangTable::load_from_fs(platform::IFileSystem& fs, std::string_view lang_co
   clear();
   if (lang_code.empty() || lang_code == "en")
     return true;
-  for (const std::string_view dir : {platform::kSdDir, platform::kSdOldDir}) {
-    FixedString<128> path(dir);
-    path.cat("/lang/", lang_code, ".json");
-    auto buf = platform::read_file_alloc(fs, path.view(), kMaxFileSize, 1);
+  auto buf = read_lang_file(fs, lang_code);
+  if (!buf.has_value()) {
+    platform::log_printf("lang: couldn't read %.*s.json", static_cast<int>(lang_code.size()),
+                         lang_code.data());
+    return false;
+  }
+  auto text = std::span<char>(reinterpret_cast<char*>(buf->data()), buf->size() + 1);
+  (void)load_json(text);  // clears, so adopt the buffer only afterwards
+  file_ = std::move(*buf);
+  std::string_view name = lang_code;
+  for (usize i = 1; i < kLangCodes.size(); ++i) {
+    if (kLangCodes[i] == lang_code && g_found[i])
+      name = g_names[i];
+  }
+  platform::log_printf("lang: %.*s, %d strings", static_cast<int>(name.size()), name.data(),
+                       static_cast<int>(count_));
+  return true;
+}
+
+void lang_scan(platform::IFileSystem& fs) noexcept {
+  set_names_to_codes();
+  int found = 0;
+  for (usize i = 1; i < kLangCodes.size(); ++i) {
+    g_found[i] = false;
+    auto buf = read_lang_file(fs, kLangCodes[i]);
     if (!buf.has_value())
       continue;
     auto text = std::span<char>(reinterpret_cast<char*>(buf->data()), buf->size() + 1);
-    const bool ok = load_json(text);  // clears, so adopt the buffer only afterwards
-    file_ = std::move(*buf);
-    return ok;
+    each_pair(text, [i](std::string_view key, std::string_view val) noexcept {
+      if (key == "language")
+        g_name_text[i].assign(val);
+    });
+    g_names[i] = g_name_text[i].view();
+    g_found[i] = true;
+    ++found;
   }
-  return false;
+  platform::log_printf("lang: %d language file%s found in %.*s/lang", found, found == 1 ? "" : "s",
+                       static_cast<int>(platform::kSdDir.size()), platform::kSdDir.data());
+}
+
+std::span<const std::string_view> lang_names() noexcept {
+  if (g_names[0].empty())
+    set_names_to_codes();
+  return g_names;
+}
+
+bool lang_found(usize index) noexcept {
+  return index == 0 || (index < kLangCodes.size() && g_found[index]);
+}
+
+i32 lang_index_of(std::string_view code) noexcept {
+  for (usize i = 1; i < kLangCodes.size(); ++i) {
+    if (kLangCodes[i] == code && g_found[i])
+      return static_cast<i32>(i);
+  }
+  return 0;
 }
 
 std::string_view LangTable::translate(std::string_view en) const noexcept {

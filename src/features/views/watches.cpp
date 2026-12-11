@@ -640,31 +640,192 @@ void WatchesFeature::on_menu(app::MenuBuilder& root) noexcept {
   });
 }
 
+namespace {
+
+// settings.ini's watch ids (0.0.18's watch list, append only) and the built-in each one is, if any.
+constexpr usize kFileWatches = 29;
+constexpr u8 kFileJsHeight = 17;
+constexpr u8 kFileFirstActorBound = 21;  // door closes, drown timer...: an actor's, never kept
+constexpr i8 kNoBuiltin = -1;
+constexpr std::array<i8, kFileWatches> kFileBuiltin = {{
+    0, 1, 2, 5, kNoBuiltin /* move angle */, 3, 4, kNoBuiltin /* camera angle */,
+    kNoBuiltin /* camera pitch */, kNoBuiltin /* camera dist */, kNoBuiltin /* input */,
+    kNoBuiltin /* stick */, 13, 12, 11, 9, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
+}};
+
+// 0.0.18's places, by number: top-centre (4) and bottom-centre (5) have no PanelCorner.
+constexpr i32 kFilePlaces = 7;
+constexpr std::array<i8, kFilePlaces> kFilePlace = {{
+    static_cast<i8>(render::PanelCorner::TopLeft), static_cast<i8>(render::PanelCorner::TopRight),
+    static_cast<i8>(render::PanelCorner::BottomLeft),
+    static_cast<i8>(render::PanelCorner::BottomRight), -1, -1,
+    static_cast<i8>(render::PanelCorner::Custom),
+}};
+
+constexpr i32 kPermilleMax = 1000;  // custom places, thousandths of the picture
+
+// watch_list=<id>:<display type>:<hidden>,... as last read or written, so watches the built-ins
+// don't have keep their place, type and label.
+struct FileWatchList {
+  usize count = 0;
+  std::array<u8, kFileWatches> ids{};
+  std::array<bool, kFileWatches> hidden{};  // by id
+  std::array<u8, kFileWatches> types{};     // by id
+  std::array<FixedString<kWatchLabelMax + 1>, kFileWatches> labels{};  // by id
+};
+constinit FileWatchList g_file_watches{};
+
+bool file_list_has(const FileWatchList& l, u8 id) noexcept {
+  for (usize i = 0; i < l.count; ++i) {
+    if (l.ids[i] == id)
+      return true;
+  }
+  return false;
+}
+
+void file_list_add(FileWatchList& l, u8 id) noexcept {
+  if (id < kFileWatches && id < kFileFirstActorBound && !file_list_has(l, id) && l.count < kFileWatches)
+    l.ids[l.count++] = id;
+}
+
+void visit_place(app::SettingsVisitor& v, std::string_view key, render::PanelCorner& corner) noexcept {
+  i32 file = 2;
+  for (i32 i = 0; i < kFilePlaces; ++i) {
+    if (kFilePlace[static_cast<usize>(i)] == static_cast<i8>(corner))
+      file = i;
+  }
+  v.visit(key, file, 0, kFilePlaces - 1);
+  if (v.is_loading() && kFilePlace[static_cast<usize>(file)] >= 0)
+    corner = static_cast<render::PanelCorner>(kFilePlace[static_cast<usize>(file)]);
+}
+
+// x and y are taken together, both in 0..1000.
+void visit_permille(app::SettingsVisitor& v, std::string_view key_x, std::string_view key_y, i32& x,
+                    i32& y) noexcept {
+  i32 fx = x, fy = y;
+  v.visit(key_x, fx);
+  v.visit(key_y, fy);
+  if (fx >= 0 && fx <= kPermilleMax && fy >= 0 && fy <= kPermilleMax) {
+    x = fx;
+    y = fy;
+  }
+}
+
+}  // namespace
+
+void WatchesFeature::load_watch_list(app::SettingsVisitor& v) noexcept {
+  FileWatchList& l = g_file_watches;
+  const auto list = v.read("watch_list");
+  const auto bits = v.read("watches");  // before watch_list: a bit per watch
+  if (list) {
+    l.count = 0;
+    std::string_view p = *list;
+    auto digits = [&p]() noexcept {
+      const i64 n = app::settings_int(p);
+      usize k = 0;
+      while (k < p.size() && p[k] >= '0' && p[k] <= '9')
+        ++k;
+      p = sv_slice(p, k);
+      return n;
+    };
+    while (!p.empty() && p[0] >= '0' && p[0] <= '9') {
+      const i64 id = digits();
+      i64 type = 0, hidden = 0;
+      if (!p.empty() && p[0] == ':') {
+        p = sv_slice(p, 1);
+        type = digits();
+      }
+      if (!p.empty() && p[0] == ':') {
+        p = sv_slice(p, 1);
+        hidden = digits();
+      }
+      if (id < static_cast<i64>(kFileWatches)) {
+        const auto w = static_cast<u8>(id);
+        file_list_add(l, w);
+        l.types[w] = static_cast<u8>(type < 0 || type > 15 ? 0 : type);
+        l.hidden[w] = hidden != 0;
+      }
+      if (!p.empty() && p[0] == ',')
+        p = sv_slice(p, 1);
+    }
+  } else if (bits) {
+    l.count = 0;
+    const auto mask = static_cast<u32>(app::settings_int(*bits));
+    for (u8 w = 0; w < kFileWatches; ++w) {
+      if ((mask >> w & 1u) != 0)
+        file_list_add(l, w);
+    }
+  } else {
+    return;
+  }
+  file_list_add(l, kFileJsHeight);  // always in the list (hide it to keep it off)
+  for (u8 w = 0; w < kFileWatches; ++w) {
+    FixedString<24> key("watch_label_");
+    key.cat(static_cast<int>(w));
+    const auto label = v.read(key.view());
+    l.labels[w].assign(label ? *label : std::string_view{});
+    if (kFileBuiltin[w] == kNoBuiltin || w >= kFileFirstActorBound)
+      continue;
+    BuiltinWatchEntry& b = store().builtins[static_cast<usize>(kFileBuiltin[w])];
+    b.enabled = file_list_has(l, w) && !l.hidden[w];
+    b.custom_label.assign(file_list_has(l, w) ? l.labels[w].view() : std::string_view{});
+  }
+}
+
+void WatchesFeature::save_watch_list(app::SettingsVisitor& v) noexcept {
+  FileWatchList& l = g_file_watches;
+  for (u8 w = 0; w < kFileWatches; ++w) {  // shown ones the list lacks go at its end
+    if (kFileBuiltin[w] != kNoBuiltin &&
+        store().builtins[static_cast<usize>(kFileBuiltin[w])].enabled)
+      file_list_add(l, w);
+  }
+  file_list_add(l, kFileJsHeight);
+  FixedString<kFileWatches * 9 + 1> text;
+  for (usize i = 0; i < l.count; ++i) {
+    const u8 w = l.ids[i];
+    if (kFileBuiltin[w] != kNoBuiltin) {
+      const BuiltinWatchEntry& b = store().builtins[static_cast<usize>(kFileBuiltin[w])];
+      l.hidden[w] = !b.enabled;
+      l.labels[w].assign(b.custom_label.view());
+    }
+    text.cat(i ? "," : "", static_cast<int>(w), ':', static_cast<int>(l.types[w]), ':',
+             static_cast<int>(l.hidden[w]));
+  }
+  v.write("watch_list", text.view());
+  for (u8 w = 0; w < kFileWatches; ++w) {
+    if (!file_list_has(l, w) || l.labels[w].empty())
+      continue;
+    FixedString<24> key("watch_label_");
+    key.cat(static_cast<int>(w));
+    v.write(key.view(), l.labels[w].view());
+  }
+}
+
 void WatchesFeature::on_settings(app::SettingsVisitor& v) noexcept {
   ensure_builtins_init();
+  if (v.is_loading())
+    load_watch_list(v);
+  else
+    save_watch_list(v);
   v.visit("watches_shown", show_hud);
-  v.visit("watches_corner", watches_corner);
-  v.visit("watches_x", watches_x);
-  v.visit("watches_y", watches_y);
-  v.visit("input_display_show", input_display_show);
-  v.visit("input_display_bg", input_display_bg);
-  v.visit("input_display_lstick", input_display_lstick);
-  v.visit("input_display_rstick", input_display_rstick);
-  v.visit("input_display_buttons", input_display_buttons);
-  v.visit("input_display_style", input_display_style);
-  v.visit("input_display_size", input_display_size);
-  v.visit("input_display_attach", input_display_attach);
-  v.visit("input_display_corner", input_display_corner);
-  v.visit("input_display_x", input_display_x);
-  v.visit("input_display_y", input_display_y);
-  u32 mask = 0;
-  for (usize i = 0; i < kBuiltinWatchCount; ++i) {
-    if (store().builtins[i].enabled)
-      mask |= (1u << i);
-  }
-  v.visit("watch_list", mask);
-  for (usize i = 0; i < kBuiltinWatchCount; ++i)
-    store().builtins[i].enabled = ((mask & (1u << i)) != 0);
+  visit_place(v, "watch_position", watches_corner);
+  visit_permille(v, "watch_x", "watch_y", watches_x, watches_y);
+  v.visit("input_display", input_display_show);
+  v.visit("input_display_background", input_display_bg);
+  i32 parts = static_cast<i32>(input_display_lstick) | static_cast<i32>(input_display_rstick) << 1 |
+              static_cast<i32>(input_display_buttons) << 2;
+  v.visit("input_display_parts", parts);
+  input_display_lstick = (parts & 1) != 0;
+  input_display_rstick = (parts >> 1 & 1) != 0;
+  input_display_buttons = (parts >> 2 & 1) != 0;
+  i32 style = static_cast<i32>(input_display_style);
+  v.visit("input_display_style", style);
+  // row, controller, minimal; another number: row
+  input_display_style = static_cast<render::InputDisplayStyle>(style >= 0 && style <= 2 ? style : 0);
+  v.visit("input_display_size", input_display_size, 0, 2);
+  visit_place(v, "input_display_position", input_display_corner);
+  v.visit("input_display_attach", input_display_attach, 0, 2);
+  visit_permille(v, "input_display_x", "input_display_y", input_display_x, input_display_y);
 }
 
 bool WatchesFeature::remote_watch(std::string_view /*args*/, StringSink& out) noexcept {

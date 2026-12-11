@@ -860,10 +860,10 @@ void LevitateFeature::on_menu(app::MenuBuilder& root) noexcept {
 }
 
 void LevitateFeature::on_settings(app::SettingsVisitor& v) noexcept {
-  v.visit("levitate_enabled", enabled);
+  v.visit("levitate", enabled);
   v.visit("levitate_through_walls", no_collision);
-  v.visit("levitate_speed", speed);
-  v.visit("levitate_move_speed", move_speed);
+  v.visit("levitate_speed", speed, 0, 50);
+  v.visit("levitate_move_speed", move_speed, 1, 50);
 }
 
 bool LevitateFeature::remote_levitate(std::string_view args, StringSink& out) noexcept {

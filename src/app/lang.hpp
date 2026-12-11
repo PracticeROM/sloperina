@@ -11,20 +11,32 @@
 
 namespace gz::app {
 
-inline constexpr std::array<std::string_view, 15> kLangCodes = {
-    "en", "de", "es", "fr", "it", "ja", "ko", "nl", "pt", "ru", "zh-Hans", "zh-Hant", "pl", "sv",
-    "tr",
+// English, then the codes whose sd:/sloperinaGZ/lang/<code>.json is looked for (settings.ini's
+// language=<code>).
+inline constexpr std::array<std::string_view, 19> kLangCodes = {
+    "en", "es", "fr", "de", "it", "pt", "nl", "pl", "sv", "da",
+    "no", "fi", "cs", "hu", "tr", "ro", "ca", "id", "custom",
 };
 
-// Checks that two printf-style format strings have identical conversion specifier sequences.
+// Looks for each code's file (the new folder, else the old one) and takes its "language" name.
+void lang_scan(platform::IFileSystem& fs) noexcept;
+// One per kLangCodes entry: "english", a found file's "language" (its code if it names none), or the
+// code of a file that wasn't found.
+std::span<const std::string_view> lang_names() noexcept;
+bool lang_found(usize index) noexcept;
+// The code's index in kLangCodes if its file was found, else 0 (English).
+i32 lang_index_of(std::string_view code) noexcept;
+
+// A translated printf format is used only if it has the English one's conversions in the same order
+// (length modifiers aside; '*' counts).
 bool format_specs_compatible(std::string_view en, std::string_view translated) noexcept;
 
 // Translation table for sd:/sloperinaGZ/lang/<code>.json (lang/template.json's layout).
 //
 // The file is kept whole in memory with its strings decoded in place, and every "key": "value" pair
 // at any depth is indexed by the MurmurHash3 of its English key in an open-addressing table
-// (all-zero, so the global lives in .bss). "language" names the language;
-// pairs with an empty value are untranslated and fall back to English.
+// (all-zero, so the global lives in .bss). "language", at any depth, names the language; pairs with
+// an empty value are untranslated and fall back to English.
 class LangTable {
  public:
   static constexpr usize kMaxFileSize = 256 * 1024;

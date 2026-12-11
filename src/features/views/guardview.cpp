@@ -723,8 +723,8 @@ void GuardViewFeature::on_menu(app::MenuBuilder& root) noexcept {
 }
 
 void GuardViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
-  s.visit("guardview_shown", shown);
-  s.visit("guardview_rails", show_rails);
+  s.visit("guard_vision", shown);
+  s.visit("guard_patrol_paths", show_rails);
 }
 
 bool GuardViewFeature::remote_guardview(std::string_view args, StringSink& out) noexcept {

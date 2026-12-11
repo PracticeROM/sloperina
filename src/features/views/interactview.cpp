@@ -1266,12 +1266,13 @@ void InteractViewFeature::on_menu(app::MenuBuilder& root) noexcept {
 }
 
 void InteractViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
-  s.visit("interactview_shown", shown);
-  s.visit("interactview_radius", parts[kRadius]);
-  s.visit("interactview_ztarget", parts[kZTarget]);
-  s.visit("interactview_break", parts[kBreak]);
-  s.visit("interactview_door", parts[kDoor]);
-  s.visit("interactview_xray", xray);
+  s.visit("interaction_ranges", shown);
+  i32 bits = 0;  // a bit per part
+  for (usize p = 0; p < kParts; ++p)
+    bits |= static_cast<i32>(parts[p]) << p;
+  s.visit("interaction_range_parts", bits);
+  for (usize p = 0; p < kParts; ++p)
+    parts[p] = (bits >> p & 1) != 0;
 }
 
 // "doortimer <name>": the door close watch put on the first door of that name (as its actor option

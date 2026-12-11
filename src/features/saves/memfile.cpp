@@ -1041,11 +1041,6 @@ bool MemfileFeature::import_slot(usize idx, platform::IFileSystem& fs,
 
 // --- Settings & Remote -------------------------------------------------------------------------
 
-void MemfileFeature::on_settings(app::SettingsVisitor& s) noexcept {
-  s.visit("memfile_fast_reload", fast_reload_);
-  s.visit("memfile_session", session_);
-  s.visit("memfile_actors", actors_);
-}
 
 bool MemfileFeature::remote_memfile(std::string_view args, StringSink& out) noexcept {
 

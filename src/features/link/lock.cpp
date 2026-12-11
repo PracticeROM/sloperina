@@ -54,9 +54,6 @@ void LockFeature::on_menu(app::MenuBuilder& root) noexcept {
   });
 }
 
-void LockFeature::on_settings(app::SettingsVisitor& v) noexcept {
-  v.visit("no_void_outs", no_void_outs);
-}
 
 bool LockFeature::remote_lock(std::string_view args, StringSink& out) noexcept {
   if (iequals(args, "x")) lock_x = !lock_x;

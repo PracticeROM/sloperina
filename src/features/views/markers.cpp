@@ -328,7 +328,7 @@ void MarkersFeature::on_overlay(render::Overlay3D& ov) noexcept {
 
 void MarkersFeature::on_settings(app::SettingsVisitor& v) noexcept {
   v.visit("markers_shown", show_markers);
-  v.visit("markers_beam", show_beams);
+  v.visit("marker_beams", show_beams);
 }
 
 // --- the menu -----------------------------------------------------------------------------------

@@ -69,12 +69,21 @@ u32 path_call(u32 session, u32 command, const char path[0x301], const void* inpu
                                .out_handle = out_handle});
 }
 
-using CommitSaveDataFn = u32 (*)(const char*);
-constinit CommitSaveDataFn g_real_commit = nullptr;
+using CommitFn = u32 (*)(const char*);
+constinit CommitFn g_sdk_commit_save = nullptr;
+constinit CommitFn g_next_commit_save = nullptr;
+constinit CommitFn g_next_commit = nullptr;
 constinit SaveCommitObserver g_commit_observer = nullptr;
 
 u32 hook_commit_save_data(const char* mount) {
-  const u32 rc = g_real_commit ? g_real_commit(mount) : 0u;
+  const u32 rc = g_next_commit_save ? g_next_commit_save(mount) : 0u;
+  if (rc == 0 && mount && g_commit_observer)
+    g_commit_observer(mount);
+  return rc;
+}
+
+u32 hook_commit(const char* mount) {
+  const u32 rc = g_next_commit ? g_next_commit(mount) : 0u;
   if (rc == 0 && mount && g_commit_observer)
     g_commit_observer(mount);
   return rc;
@@ -83,15 +92,30 @@ u32 hook_commit_save_data(const char* mount) {
 }  // namespace
 
 const char* hook_save_commits(uptr main_base, SaveCommitObserver observer) noexcept {
+  const uptr sdk = sdk_module();
+  if (!sdk)
+    return "sdk module not found";
+  if (!sd_fs().init_directory_api())
+    return "nn::fs directory functions not found in the sdk";
   g_commit_observer = observer;
-  // got_hook publishes g_real_commit before swapping the slot: a commit racing the install still
-  // reaches the real function.
-  return got_hook<CommitSaveDataFn>(main_base, "_ZN2nn2fs14CommitSaveDataEPKc",
-                                    &hook_commit_save_data, g_real_commit);
+  auto* commit_save =
+      reinterpret_cast<CommitFn>(got_export(sdk, "_ZN2nn2fs14CommitSaveDataEPKc"));
+  auto* commit = reinterpret_cast<CommitFn>(got_export(sdk, "_ZN2nn2fs6CommitEPKc"));
+  g_sdk_commit_save = commit_save;
+  // got_hook publishes the next function before swapping the slot: a commit racing the install
+  // still reaches it.
+  const char* e1 = commit_save ? got_hook<CommitFn>(main_base, "_ZN2nn2fs14CommitSaveDataEPKc",
+                                                    &hook_commit_save_data, g_next_commit_save,
+                                                    commit_save)
+                               : "CommitSaveData not in the sdk";
+  const char* e2 = commit ? got_hook<CommitFn>(main_base, "_ZN2nn2fs6CommitEPKc", &hook_commit,
+                                               g_next_commit, commit)
+                          : "Commit not in the sdk";
+  return e1 && e2 ? e1 : nullptr;
 }
 
 bool commit_save_data(const char* mount) noexcept {
-  return g_real_commit != nullptr && g_real_commit(mount) == 0;
+  return g_sdk_commit_save != nullptr && g_sdk_commit_save(mount) == 0;
 }
 
 uptr sdk_module() noexcept {
@@ -202,6 +226,9 @@ bool SdFs::mount() noexcept {
     mounted_ = true;
     return true;
   }
+  if (mount_tried_)
+    return false;
+  mount_tried_ = true;
   if (nn::fs::MountSdCard(kSdMount) == 0 || nn::fs::MountSdCardForDebug(kSdMount) == 0) {
     mounted_ = true;
     return true;
@@ -247,12 +274,12 @@ bool SdFs::mount() noexcept {
     rc = sd_ipc_call(root.get(), {.command = kFsOpenSd, .out_handle = sd.put()});
   }
   if (rc) {
-    log_printf("sdfs: kaiHEN SD mount failed (0x%08x)", rc);
+    log_printf("settings: kaiHEN SD mount failed (0x%08x)", rc);
     return false;
   }
   kaihen_session_.store(sd.release(), std::memory_order_release);
   mounted_ = true;
-  log_printf("sdfs: SD mounted through kaiHEN");
+  log_printf("settings: SD mounted through kaiHEN");
   return true;
 }
 
