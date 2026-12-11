@@ -220,9 +220,27 @@ void MemViewFeature::set_place(i32 place) noexcept {
 }
 
 void MemViewFeature::set_arrow(int dir) noexcept {
+  sync_arrow();
   arrow_ = dir < 0 ? 0 : 1;
   if (auto* p = app::menu_system().page(page_id_); p && header_item_ < p->items.size())
     p->items[header_item_].hint = kArrowHints[static_cast<usize>(arrow_)];
+}
+
+// gz's row of buttons: the arrows' row, come onto from another row, starts on the up arrow.
+void MemViewFeature::sync_arrow() noexcept {
+  auto* p = app::menu_system().page(page_id_);
+  if (!p || p->cursor == last_cursor_)
+    return;
+  last_cursor_ = p->cursor;
+  if (p->cursor == header_item_ && arrow_ != 0 && header_item_ < p->items.size()) {
+    arrow_ = 0;
+    p->items[header_item_].hint = kArrowHints[0];
+  }
+}
+
+void MemViewFeature::on_frame(bool /*menu_open*/) noexcept {
+  if (app::menu_system().current_page() == page_id_)
+    sync_arrow();
 }
 
 void MemViewFeature::scroll() noexcept {
@@ -375,6 +393,7 @@ bool MemViewFeature::row_edit() noexcept {
 
 // Scrolls a row at once, then on with menu select's repeat while it is held.
 void MemViewFeature::start_scroll() noexcept {
+  sync_arrow();
   scroll();
   edit_ = Edit::Scroll;
   app::menu_system().start_edit([this](u32 held, u32, u32) noexcept { return scroll_edit(held); },

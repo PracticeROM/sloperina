@@ -22,6 +22,7 @@ class MemViewFeature final : public app::Feature {
 
   std::string_view name() const noexcept override { return "memview"; }
   void on_menu(app::MenuBuilder& root) noexcept override;
+  void on_frame(bool menu_open) noexcept override;
   std::span<const app::FeatureVerb> remote_verbs() const noexcept override;
   bool remote_memview(std::string_view args, StringSink& out) noexcept;
 
@@ -45,6 +46,7 @@ class MemViewFeature final : public app::Feature {
   void page(int dir) noexcept;
   void set_place(i32 place) noexcept;
   void set_arrow(int dir) noexcept;
+  void sync_arrow() noexcept;
   void start_address_edit() noexcept;
   void start_row_edit(usize r) noexcept;
   void start_scroll() noexcept;
@@ -69,6 +71,7 @@ class MemViewFeature final : public app::Feature {
   usize edit_row_ = 0;
   Edit edit_ = Edit::None;
   i32 arrow_ = 0;
+  usize last_cursor_ = 0;  // the page's cursor when sync_arrow last looked
 };
 
 extern constinit MemViewFeature g_memview;

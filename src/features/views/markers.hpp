@@ -87,6 +87,8 @@ class MarkersFeature final : public app::Feature {
   i32 selected_marker() const noexcept;
   bool marker_cursor(i16& start, i16& len) const noexcept;
   void set_part(int dir) noexcept;
+  void show_part_hints() noexcept;
+  void sync_part() noexcept;
   void press(usize i) noexcept;
   void open_edit(usize i) noexcept;
   void move_axis(usize axis, int steps) noexcept;
@@ -97,6 +99,7 @@ class MarkersFeature final : public app::Feature {
   u16 edit_page_id_ = 0xFFFFu;
   usize first_row_ = 0;
   i32 part_ = 0;
+  usize last_cursor_ = 0;  // the list page's cursor when sync_part last looked
   i32 armed_ = -1;
   usize editing_ = 0;
   i32 step_ = 2;

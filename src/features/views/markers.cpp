@@ -418,6 +418,8 @@ void MarkersFeature::on_frame(bool /*menu_open*/) noexcept {
     rebuild_list_page();
   if (app::menu_system().current_page() != list_page_id_)
     armed_ = -1;
+  else
+    sync_part();
 }
 
 // --- drawing ------------------------------------------------------------------------------------
@@ -554,9 +556,14 @@ bool MarkersFeature::marker_cursor(i16& start, i16& len) const noexcept {
 }
 
 void MarkersFeature::set_part(int dir) noexcept {
+  sync_part();
   const i32 next = part_ + (dir < 0 ? -1 : 1);
   part_ = std::clamp(next, 0, kParts - 1);
   armed_ = -1;
+  show_part_hints();
+}
+
+void MarkersFeature::show_part_hints() noexcept {
   auto* p = app::menu_system().page(list_page_id_);
   if (!p)
     return;
@@ -564,7 +571,25 @@ void MarkersFeature::set_part(int dir) noexcept {
     p->items[k].hint = kPartHints[static_cast<usize>(part_)];
 }
 
+// gz's rows of buttons: the cursor coming onto a marker's row from a row that isn't one starts on
+// its first button; from another marker's row it stays on the same one.
+void MarkersFeature::sync_part() noexcept {
+  const auto* p = app::menu_system().page(list_page_id_);
+  if (!p || p->cursor == last_cursor_)
+    return;
+  const auto is_marker_row = [this](usize item) noexcept {
+    return item >= first_row_ && item - first_row_ < g_list.size();
+  };
+  const bool from_marker = is_marker_row(last_cursor_);
+  last_cursor_ = p->cursor;
+  if (is_marker_row(p->cursor) && !from_marker && part_ != 0) {
+    part_ = 0;
+    show_part_hints();
+  }
+}
+
 void MarkersFeature::press(usize i) noexcept {
+  sync_part();
   if (i >= g_list.size())
     return;
   if (part_ != kRemove)
