@@ -105,7 +105,7 @@ constexpr f32 kAngleUnitsPerTurn = 65536.0f;
 constexpr i32 kStickMax = 32767;
 constexpr u64 kLagTickHz = 60;
 
-// Link and his camera (oot26-tools, game.py): facing cos/sin, velocity (units a second); the
+// Link and his camera: facing cos/sin, velocity (units a second); the
 // camera's position, then look-at; the drawn position under the display object.
 constexpr u32 kLinkFacingCos = 0x328;
 constexpr u32 kLinkVelocity = 0x388;

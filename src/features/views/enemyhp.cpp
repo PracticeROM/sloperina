@@ -111,7 +111,7 @@ void report(const WalkCounts& c, usize n, uptr link) noexcept {
   game::ActorInfo l{};
   if (link && game::actor_read(link, l) && l.has_life)
     if (const auto h = game::link_health())
-      platform::log_printf("actors: Link's life %d/%d (link.c: %d/%d)", static_cast<int>(l.hp),
+      platform::log_printf("actors: Link's life %d/%d (his parameters: %d/%d)", static_cast<int>(l.hp),
                            static_cast<int>(l.max_hp), static_cast<int>(h->cur.read().value_or(0)),
                            static_cast<int>(h->max.read().value_or(0)));
 }
