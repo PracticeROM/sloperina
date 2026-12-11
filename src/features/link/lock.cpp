@@ -7,6 +7,7 @@
 #include "core/string.hpp"
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
+#include "render/cpu_ui.hpp"
 
 namespace gz::features {
 
@@ -32,15 +33,22 @@ void LockFeature::hold_set(bool on) noexcept {
   sync_slot();
 }
 
+// The menu's axis locks hold only in the map the first of them was set in.
 void LockFeature::on_frame(bool /*menu_open*/) noexcept {
-  // Release manual axis locks on map change.
-  if (const auto cur_map = game::current_map(); !cur_map.empty()) {
-    if (!last_map_.empty() && last_map_.view() != cur_map.view()) {
-      lock_x = false;
-      lock_y = false;
-      lock_z = false;
-    }
-    last_map_ = cur_map;
+  const bool any_lock = lock_x || lock_y || lock_z;
+  const auto gd = game::active_gamedata();
+  const auto map = gd.has_value() ? gd->get_str(game::field::kCurrentMap) : std::nullopt;
+  if (!any_lock) {
+    lock_map_set_ = false;
+  } else if (!lock_map_set_) {
+    lock_map_ = map.value_or(FixedString<64>{});
+    lock_map_set_ = true;
+  } else if (map.has_value() && map->view() != lock_map_.view()) {
+    lock_x = false;
+    lock_y = false;
+    lock_z = false;
+    lock_map_set_ = false;
+    render::post_notice("locks released: the map changed");
   }
   sync_slot();
 }
