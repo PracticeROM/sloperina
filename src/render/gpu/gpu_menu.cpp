@@ -204,12 +204,15 @@ bool numeric_word(std::string_view w) noexcept {
 
 // A line laid out on gz's cells: each run of text (up to two spaces) starts at its cell, its words a
 // space apart, and a number that padding puts in a column ends at its cell (gz's right-aligned
-// columns: x, y and z one width each). Returns its width.
+// columns: x, y and z one width each). Returns its width; with `at`, the x of its character `at`
+// goes to `at_x`.
 f32 draw_or_measure_cells(f32 x, f32 y, std::string_view s, FontFace face, i32 px, GpuColor col,
-                          bool draw) noexcept {
+                          bool draw, usize at = std::string_view::npos, f32* at_x = nullptr) noexcept {
   const f32 cw = text_cell_w(px);
   const f32 sp = measure_text(" ", face, px);
   f32 end = x;
+  if (at_x)
+    *at_x = x + static_cast<f32>(at) * cw;  // in the padding: its cell
   usize c = 0;
   while (c < s.size()) {
     if (s[c] == ' ') {
@@ -230,6 +233,10 @@ f32 draw_or_measure_cells(f32 x, f32 y, std::string_view s, FontFace face, i32 p
       f32 wx = w == c ? pen : pen + sp;
       if (w == c && padded && numeric_word(word))
         wx = x + static_cast<f32>(we) * cw - ww;
+      if (at_x && at >= w && at <= we)
+        *at_x = wx + measure_text(sv_slice(s, w, at - w), face, px);
+      else if (at_x && w > c && at == w - 1)  // the space before a word
+        *at_x = pen;
       if (draw)
         push_text(wx, y, word, face, px, col);
       pen = wx + ww;
@@ -338,7 +345,7 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
     if (rm.label[0] == '\0')
       continue;
     const std::string_view lbl(rm.label.data());
-    const f32 lw = (has_cells(lbl) ? draw_or_measure_cells(0.0f, 0.0f, lbl, FontFace::Bold, m.item_px, {}, false)
+    const f32 lw = (rm.grid || has_cells(lbl) ? draw_or_measure_cells(0.0f, 0.0f, lbl, FontFace::Bold, m.item_px, {}, false)
                                    : measure_text(lbl, FontFace::Bold, m.item_px)) +
                    m.check_shift + m.icon_col_w + static_cast<f32>(rm.indent) * m.indent_step;
     if (lw > label_col_w) label_col_w = lw;
@@ -575,10 +582,12 @@ f32 draw_row_cursor(RowCtx& c, const RowMeta& rm, f32 ry, f32 ind_x, f32 lbl_x) 
     const usize e = (s + static_cast<usize>(rm.cursor_len) <= full.size())
                         ? (s + static_cast<usize>(rm.cursor_len))
                         : full.size();
-    const f32 pre_w = measure_text(sv_slice(full, 0, s), FontFace::Bold, m.item_px);
-    const f32 sel_w = measure_text(sv_slice(full, s, e - s), FontFace::Bold, m.item_px);
-    cx_l = lbl_x + pre_w - 2.5f * fp_px;
-    cx_r = lbl_x + pre_w + sel_w + 2.5f * fp_px;
+    // where those characters are in the row as gz's cells lay it out
+    f32 x0 = lbl_x, x1 = lbl_x;
+    (void)draw_or_measure_cells(lbl_x, 0.0f, full, FontFace::Bold, m.item_px, {}, false, s, &x0);
+    (void)draw_or_measure_cells(lbl_x, 0.0f, full, FontFace::Bold, m.item_px, {}, false, e, &x1);
+    cx_l = x0 - 2.5f * fp_px;
+    cx_r = x1 + 2.5f * fp_px;
   }
   const f32 cy_t = ry + 0.5f * fp_px;
   const f32 cy_b = ry + m.item_row_h - 0.5f * fp_px;
@@ -755,8 +764,12 @@ void draw_row_item(RowCtx& c, const RowMeta& rm, f32 ry) noexcept {
   else if (rm.gfx_icon != 0)
     draw_row_gfx_icon(c, rm, ry, icon_x, text_rgb);
 
-  push_text_scaled(lbl_x, text_y, rm.label.data(), face, m.item_px,
-                   rgb_to_gpu(text_rgb, c.content_alpha), text_scale);
+  if (rm.grid)  // on gz's cells, so its columns line up from row to row
+    (void)draw_or_measure_cells(lbl_x, text_y, rm.label.data(), face, m.item_px,
+                                rgb_to_gpu(text_rgb, c.content_alpha), true);
+  else
+    push_text_scaled(lbl_x, text_y, rm.label.data(), face, m.item_px,
+                     rgb_to_gpu(text_rgb, c.content_alpha), text_scale);
 
   draw_row_value(c, rm, ry, text_y, face, text_rgb, is_toggle);
 }
