@@ -478,11 +478,13 @@ app::MenuBuilder& add_number(app::MenuBuilder& m, std::string_view label, const 
   m.int_range(label, r->value, r->min, std::numeric_limits<i32>::max(), 1, [r]() noexcept {
     if (r->known)
       r->set(r->data, r->value);
+    refresh_number(*r);
   });
   if (r->fill) {
     m.on_fill([r]() noexcept {
       if (r->known)
         r->fill(r->data);
+      refresh_number(*r);
     });
   }
   m.hint(r->fill ? kNumberFillHint : kNumberHint);
