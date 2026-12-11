@@ -143,6 +143,8 @@ class IFileSystem {
   virtual void close_dir(FsDirHandle h) noexcept = 0;
   [[nodiscard]] virtual Result<void, FsError> delete_tree(std::string_view path) noexcept = 0;
   virtual bool can_delete_tree() const noexcept = 0;
+  // The system's result code of the last call (0 when it worked or isn't known), for logs.
+  virtual u32 last_result() const noexcept { return 0; }
 
   [[nodiscard]] Result<ScopedFile, FsError> open_scoped_file(std::string_view path, OpenModes mode) noexcept;
   [[nodiscard]] Result<ScopedDir, FsError> open_scoped_dir(std::string_view path,
@@ -250,24 +252,6 @@ inline Result<ScopedDir, FsError> IFileSystem::open_scoped_dir(std::string_view 
   return file->write_at(size, data);
 }
 
-// Reads a whole file into a fresh heap buffer followed by `pad` zero bytes (e.g. 1 for a NUL
-// terminator); files larger than `max_size` fail with BufferTooSmall. The returned size excludes
-// the padding.
-[[nodiscard]] inline Result<GameBuf, FsError> read_file_alloc(IFileSystem& fs, std::string_view path,
-                                                usize max_size, usize pad = 0) noexcept {
-  GZ_TRY(file, fs.open_scoped_file(path, OpenMode::Read));
-  GZ_TRY(size, file.size());
-  if (size <= 0 || static_cast<u64>(size) > max_size)
-    return Err(FsError::BufferTooSmall);
-  const auto n = static_cast<usize>(size);
-  GameBuf buf = GameBuf::alloc(n + pad);
-  if (!buf)
-    return Err(FsError::IoError);
-  GZ_TRY(got, file.read_at(0, buf.span().first(n)));
-  std::memset(buf.data() + got, 0, n + pad - got);
-  return GameBuf(buf.release(), got);
-}
-
 enum class PathRoute : i8 {
   Sdk = 0,
   PrivateSd = 1,
@@ -326,15 +310,6 @@ inline PathRoute route_sd_path(std::string_view path, bool kaihen_active,
 // Base address of the loaded Nintendo SDK module (resolved from nn::fs::OpenFile).
 uptr sdk_module() noexcept;
 
-// Save-data commit interception: hooks main's import of nn::fs::CommitSaveData so `observer` hears
-// of every successful commit (with its mount name). Returns nullptr or an error message.
-using SaveCommitObserver = void (*)(std::string_view mount) noexcept;
-const char* hook_save_commits(uptr main_base, SaveCommitObserver observer) noexcept;
-
-// Commits `mount` through the real nn::fs::CommitSaveData without notifying the observer; false if
-// the hook isn't installed or the commit failed.
-bool commit_save_data(const char* mount) noexcept;
-
 class SdFs final : public IFileSystem {
  public:
   static constexpr usize kMaxPrivateHandles = 64;
@@ -363,6 +338,7 @@ class SdFs final : public IFileSystem {
   void close_dir(FsDirHandle h) noexcept override;
   [[nodiscard]] Result<void, FsError> delete_tree(std::string_view path) noexcept override;
   bool can_delete_tree() const noexcept override;
+  u32 last_result() const noexcept override { return last_rc_.load(std::memory_order_relaxed); }
 
   // Initializes dynamic nn::fs directory symbols from sdk_module() (called lazily).
   bool init_directory_api() noexcept;
@@ -382,8 +358,8 @@ class SdFs final : public IFileSystem {
     return ScopeExit([this]() noexcept { unlock(); });
   }
   u32 session() const noexcept;
-  // The shared prologue of every path operation: mounts the SD card for an SD path, then picks
-  // the route (filling `wire` for PrivateSd); Rejected becomes InvalidPath.
+  // The shared prologue of every path operation: an SD path needs the SD card mounted (tried once),
+  // then picks the route (filling `wire` for PrivateSd); Rejected becomes InvalidPath.
   [[nodiscard]] Result<PathRoute, FsError> route(std::string_view path, char (&wire)[0x301]) noexcept;
   // kaiHEN path command `command` on `wire`, under the lock.
   u32 private_path_call(u32 command, const char (&wire)[0x301], const void* input = nullptr,
@@ -392,12 +368,20 @@ class SdFs final : public IFileSystem {
   void* private_open(u32 command, const char (&wire)[0x301], int mode, u8 kind) noexcept;
   // An IPC call on the tagged handle `token` (kSdIpcBad when it's stale), under the lock.
   u32 private_handle_call(void* token, u8 kind, SdIpcRequest req) noexcept;
+  u32 note_call(void* token, u8 kind, SdIpcRequest req) noexcept { return note(private_handle_call(token, kind, req)); }
+  // Keeps `rc` for last_result().
+  u32 note(u32 rc) noexcept {
+    last_rc_.store(rc, std::memory_order_relaxed);
+    return rc;
+  }
   bool is_tagged(void* p) const noexcept;
   void* alloc_slot(u32 ipc_handle, u8 kind) noexcept;
   HandleSlot* lookup_slot(void* token, u8 kind) noexcept;
   void close_private(void* token, u8 kind) noexcept;
 
   bool mounted_ = false;
+  std::atomic<u32> last_rc_{0};
+  bool mount_tried_ = false;  // a failed mount isn't tried again
   std::atomic<u32> kaihen_session_{0};
   std::atomic_flag lock_flag_{};
   std::array<HandleSlot, kMaxPrivateHandles> slots_{};

@@ -99,7 +99,7 @@ void write_element(u8* dst, const Quad& q) noexcept {
 void ensure_ctrl_textures() noexcept {
   if (g_ctrl_init_tried || !g_ready || !g_dev)
     return;
-  const ControllerPicBatch* batch = game_image_controller_batch();
+  const SharedPicBatch* batch = game_image_shared_batch();
   if (!batch || !batch->ready || !batch->mem || batch->size == 0)
     return;
   g_ctrl_init_tried = true;
@@ -113,8 +113,8 @@ void ensure_ctrl_textures() noexcept {
   }
   g.pool_flush(&g_ctrl_pool, 0, batch->size);
   int made = 0;
-  for (int i = 0; i < 3; ++i) {
-    const auto& im = batch->pics[static_cast<usize>(i)];
+  for (usize i = 0; i < kSharedPics; ++i) {
+    const auto& im = batch->pics[i];
     if (im.size == 0)
       continue;
     NvnObj tb{};
@@ -123,17 +123,18 @@ void ensure_ctrl_textures() noexcept {
     g.tb_packaged_layout(&tb, im.layout.data());
     g.tb_storage(&tb, &g_ctrl_pool, static_cast<isize>(im.offset));
     if (g.tb_storage_size(&tb) > im.size || !g.texture_init(&g_ctrl_tex[i], &tb)) {
-      platform::log_raw("gpu_ui: failed to init controller texture");
+      platform::log_raw("gpu_ui: failed to init a game picture's texture");
       continue;
     }
-    g.texture_pool_register(&g_texture_pool, g_our_tex_id + 2 + i, &g_ctrl_tex[i], nullptr);
-    g_ctrl_handle[i] = g.texture_handle(g_dev, g_our_tex_id + 2 + i, g_our_smp_id);
+    const int id = g_our_tex_id + pic_tex_slot(i);
+    g.texture_pool_register(&g_texture_pool, id, &g_ctrl_tex[i], nullptr);
+    g_ctrl_handle[i] = g.texture_handle(g_dev, id, g_our_smp_id);
     g_ctrl_ok[i] = true;
     g_descriptors_dirty = true;
     ++made;
   }
   if (made > 0)
-    platform::log_raw("gpu_ui: registered controller textures in NVN");
+    platform::log_printf("gpu_ui: %d of the game's pictures registered in NVN", made);
 }
 
 }  // namespace
@@ -210,6 +211,7 @@ bool init_data_pool(AtlasInit& ai) noexcept {
   g_off_view = at; at += kSlots * kUniformSize;
   g_off_world = at; at += kSlots * kUniformSize;
   g_off_mask = at; at += kUniformSize;
+  g_off_materials = at; at += kSlots * kMaxMaterials * kUniformSize;
   at = round_up(at, kPage);
   const usize tex_desc = static_cast<usize>(dev_info(kInfoTexDescSize, 32));
   const usize smp_desc = static_cast<usize>(dev_info(kInfoSmpDescSize, 32));
@@ -221,7 +223,7 @@ bool init_data_pool(AtlasInit& ai) noexcept {
   at = round_up(at, kPage);
   g_off_elements = at; at += kSlots * kMaxQuads * kElementSize;
   g_off_staging = at; at += kAtlasStride * static_cast<usize>(kAtlasH);
-  g_off_icon_staging = at; at += static_cast<usize>(kIconSizePx * kIconSizePx * 4);
+  g_off_icon_staging = at; at += kSlots * static_cast<usize>(kIconSizePx * kIconSizePx * 4);
   at = round_up(at, atlas_align > kPage ? atlas_align : kPage);
   g_off_atlas = at; at += atlas_size;
   at = round_up(at, icon_atlas_align > kPage ? icon_atlas_align : kPage);
@@ -239,7 +241,7 @@ bool init_data_pool(AtlasInit& ai) noexcept {
   std::memset(g_data_mem.data(), 0, g_off_elements);
   std::memset(g_data_mem.data() + g_off_staging, 0, kAtlasStride * static_cast<usize>(kAtlasH));
   std::memset(g_data_mem.data() + g_off_icon_staging, 0,
-              static_cast<usize>(kIconSizePx * kIconSizePx * 4));
+              kSlots * static_cast<usize>(kIconSizePx * kIconSizePx * 4));
   g_data_gpu = g.pool.address(&g_data_pool);
 
   static constexpr f32 kCorners[8] = {0, 0, 1, 0, 0, 1, 1, 1};
@@ -356,6 +358,15 @@ bool gpu_ui_init(NvnDevice* device, NvnGetProcFn get_proc) noexcept {
 
 bool gpu_ui_ready() noexcept { return g_ready; }
 
+bool gpu_ui_can_init() noexcept {
+  return !g_ready && !g_failed && ui_shader_program(UiProgram::Solid) && ui_shader_program(UiProgram::Texture) &&
+         game_font_ready();
+}
+
+bool gpu_ui_fading() noexcept { return g_ready && gpu::guide_fading(); }
+
+bool gpu_ui_atlas_resetting() noexcept { return g_ready && g_atlas_full; }
+
 namespace {
 
 // The depth layer at w x h: an R8 render target, sampled as 1, 1, 1, R.
@@ -441,22 +452,35 @@ bool emit_ui_quads(const CpuUiFrame& frame, const Overlay3DList& ov, i32 tex_w,
                    i32 tex_h) noexcept {
   const bool has_3d = ov.has_camera && (!ov.lines.empty() || !ov.tris.empty() ||
                                         !ov.bars.empty() || !ov.labels.empty());
-  const bool has_ui = frame.menu.visible || frame.notice.visible || frame.watches.visible ||
+  const bool has_ui = frame.menu.visible || frame.watches.visible ||
                       frame.input_display.visible || frame.guide.visible ||
                       frame.log_notices.count > 0 || frame.splash.visible ||
-                      frame.pause_icon.visible;
+                      frame.pause_icon.visible || gpu::guide_fading();
+  const f32 fp_px = gpu::compute_fp_px(frame.scale_units, tex_h);
+  set_menu_rows_fit(gpu::menu_rows_for(tex_h, fp_px));  // the menu's rows, for the game thread
+  if (!has_3d)
+    scene_depth_ask_bars({});  // no bars: scene depth stops looking for the last ones
   if (!has_ui && !has_3d)
     return false;
 
   g_n_quads = 0;
+  g_n_mappings = 0;
   begin_frame_depth(ov, tex_w, tex_h);
-  const f32 fp_px = gpu::compute_fp_px(frame.scale_units, frame.menu.scale, tex_h);
   const f32 band_op = std::clamp(frame.opacity, 0.0f, 1.0f);
 
-  gpu::emit_overlay3d_gpu(ov, tex_w, tex_h);
-  const f32 br_offset = gpu::emit_hud_widgets_gpu(frame, tex_w, tex_h, fp_px, band_op);
-  gpu::emit_menu_panel_gpu(frame.menu, tex_w, tex_h);
-  gpu::emit_hud_overlays_gpu(frame, br_offset, tex_w, tex_h, fp_px, band_op);
+  const bool panels = frame.menu.visible || frame.watches.visible ||
+                      frame.input_display.visible || frame.log_notices.count > 0 ||
+                      frame.splash.visible || frame.guide.visible;
+  gpu::emit_overlay3d_gpu(ov, tex_w, tex_h, panels, frame.pause_icon.visible);
+  gpu::emit_pause_icon_gpu(frame.pause_icon, tex_w, tex_h);
+  const f32 watches_top = gpu::emit_hud_widgets_gpu(frame, tex_w, tex_h, fp_px, band_op);
+  gpu::emit_hud_overlays_gpu(frame, watches_top, tex_w, tex_h, fp_px);
+  gpu::emit_menu_panel_gpu(frame.menu, tex_w, tex_h);  // last: over everything else
+  static constinit bool warned = false;
+  if (g_n_quads >= kFrameQuads && !warned) {
+    platform::log_printf("gpu drawing: more than %d quads in a frame; the rest left out", static_cast<int>(kFrameQuads));
+    warned = true;
+  }
   return g_n_quads != 0 || g_frame_depth_clear;
 }
 
@@ -479,8 +503,9 @@ void upload_dirty_glyphs(NvnCommandBuffer* cmd) noexcept {
 
 }
 
-// Upload at most 1 newly decoded 64x64 RGBA8 game icon per present frame.
-void upload_one_icon(NvnCommandBuffer* cmd) noexcept {
+// Upload at most 1 newly decoded 64x64 RGBA8 game icon per present frame, from the render slot's own
+// staging place: the slot's fence is waited before it is used again, so the GPU has copied it by then.
+void upload_one_icon(NvnCommandBuffer* cmd, usize slot) noexcept {
   const u32 cur_icon_ver = game_image_atlas_version();
   if (cur_icon_ver != g_last_icon_ver) {
     bool uploaded_one = false;
@@ -493,12 +518,13 @@ void upload_one_icon(NvnCommandBuffer* cmd) noexcept {
       if (!px)
         continue;
       constexpr usize kIconBytes = static_cast<usize>(kIconSizePx * kIconSizePx * 4);
-      std::memcpy(g_data_mem.data() + g_off_icon_staging, px, kIconBytes);
+      const usize staging = g_off_icon_staging + slot * kIconBytes;
+      std::memcpy(g_data_mem.data() + staging, px, kIconBytes);
       if (g.cmd_copy_stride)
         g.cmd_copy_stride(cmd, 0);
       const NvnRegion reg{(islot % kIconAtlasCols) * kIconSizePx,
                           (islot / kIconAtlasCols) * kIconSizePx, 0, kIconSizePx, kIconSizePx, 1};
-      g.cmd_copy_to_texture(cmd, g_data_gpu + g_off_icon_staging, &g_icon_atlas, nullptr, &reg, 0);
+      g.cmd_copy_to_texture(cmd, g_data_gpu + staging, &g_icon_atlas, nullptr, &reg, 0);
       g.cmd_barrier(cmd, (NvnBarrierBit::OrderPrimitives | NvnBarrierBit::OrderFragments |
                           NvnBarrierBit::InvalidateTexture)
                              .raw());
@@ -515,7 +541,8 @@ void upload_one_icon(NvnCommandBuffer* cmd) noexcept {
 struct DrawState {
   int prog = -1;
   int tex = 0;
-  bool mask = false;
+  int material = 0;     // -1 the Link mask, 0 the plain material, else 1 + a mapping
+  usize materials = 0;  // where this frame's mappings are in the data pool
 };
 
 // Binds the pipeline state, the pixel view and the glyph atlas shared by every pass.
@@ -539,24 +566,34 @@ void bind_frame(NvnCommandBuffer* cmd, usize view_at) noexcept {
 
 // Draws `q` from its element at `elem_at`; false when command memory runs short.
 bool draw_quad(NvnCommandBuffer* cmd, const Quad& q, usize elem_at, DrawState& st) noexcept {
-  if (g.cmd_free && g.cmd_free(cmd) < kCmdReserve)
+  if (g.cmd_free && g.cmd_free(cmd) < kCmdReserve) {
+    static constinit bool warned = false;
+    if (!warned)
+      platform::log_printf("gpu drawing: out of command memory in a frame of %u quads; the rest left out",
+                           static_cast<unsigned>(g_n_quads));
+    warned = true;
     return false;
+  }
   const int want_prog = q.textured ? 1 : 0;
   if (want_prog != st.prog) {
     g.cmd_program(cmd, &g_programs[want_prog], kStagesGraphics);
     st.prog = want_prog;
   }
-  if (q.mask != st.mask) {
-    st.mask = q.mask;
-    g.cmd_uniform(cmd, kStageFragment, 4, g_data_gpu + (q.mask ? g_off_mask : g_off_material), 64);
+  const int material = q.mask ? -1 : static_cast<int>(q.material);
+  if (material != st.material) {
+    st.material = material;
+    const usize at = material < 0   ? g_off_mask
+                     : material > 0 ? st.materials + static_cast<usize>(material - 1) * kUniformSize
+                                    : g_off_material;
+    g.cmd_uniform(cmd, kStageFragment, 4, g_data_gpu + at, 64);
   }
   if (q.textured && static_cast<int>(q.tex_slot) != st.tex) {
     st.tex = static_cast<int>(q.tex_slot);
     NvnHandle h = g_atlas_handle;
     if (st.tex == 1)
       h = g_icon_handle;
-    else if (st.tex >= 2 && st.tex <= 4)
-      h = g_ctrl_handle[st.tex - 2];
+    else if (is_pic_tex_slot(st.tex))
+      h = g_ctrl_handle[pic_of_tex_slot(st.tex)];
     else if (st.tex == kTexSlotLayer)
       h = g_layer_handle;
     g.cmd_texture(cmd, kStageFragment, 8, h);
@@ -569,7 +606,8 @@ bool draw_quad(NvnCommandBuffer* cmd, const Quad& q, usize elem_at, DrawState& s
 struct LayerPass {
   NvnCommandBuffer* cmd;
   NvnTexture* target;
-  i32 tex_w, tex_h;
+  i32 tex_w, tex_h;  // the visible area's size
+  i32 vx, vy;        // its origin in the target, as the viewport counts it
   usize elems_base, view_at, world_at;
   bool clear_depth;
   bool after_composite;
@@ -695,8 +733,8 @@ void draw_layer_colour(LayerPass& pass, usize k) noexcept {
                          .raw());
 
   g.cmd_targets(cmd, 1, &pass.target, nullptr, nullptr, nullptr);
-  g.cmd_viewport(cmd, 0, 0, pass.tex_w, pass.tex_h);
-  g.cmd_scissor(cmd, 0, 0, pass.tex_w, pass.tex_h);
+  g.cmd_viewport(cmd, pass.vx, pass.vy, pass.tex_w, pass.tex_h);
+  g.cmd_scissor(cmd, pass.vx, pass.vy, pass.tex_w, pass.tex_h);
   GpuColor c = g_layer_colours[k];
   c.a = 1.0f;
   st = DrawState{-1, -1};
@@ -705,8 +743,13 @@ void draw_layer_colour(LayerPass& pass, usize k) noexcept {
 }
 
 // Writes view/element data for the slot, draws the depth layers, then every other quad.
-void record_quad_draws(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32 tex_h,
-                       usize slot) noexcept {
+void record_quad_draws(NvnCommandBuffer* cmd, const GpuTarget& tgt, usize slot) noexcept {
+  NvnTexture* target = tgt.tex;
+  const i32 tex_w = tgt.area.w;
+  const i32 tex_h = tgt.area.h;
+  const bool lower_left = g.device_origin && g.device_origin(g_dev) == kOriginLowerLeft;
+  const i32 vx = tgt.area.x;
+  const i32 vy = lower_left ? tgt.tex_h - tgt.area.y - tgt.area.h : tgt.area.y;
   const f32 sw = static_cast<f32>(tex_w);
   const f32 sh = static_cast<f32>(tex_h);
   const f32 view[16] = {2.0f / sw, 0, 0, 0, 0, -2.0f / sh, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1};
@@ -718,6 +761,15 @@ void record_quad_draws(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32
   const usize elems_base = g_off_elements + slot * kMaxQuads * kElementSize;
   for (usize i = 0; i < g_n_quads; ++i)
     write_element(g_data_mem.data() + elems_base + i * kElementSize, g_quads[i]);
+  // The frame's colour mappings, in its slot's place: the texture's black and white to two colours.
+  const usize materials = g_off_materials + slot * kMaxMaterials * kUniformSize;
+  for (usize m = 0; m < g_n_mappings; ++m) {
+    const GpuColor b = g_mappings[m].black, w = g_mappings[m].white;
+    f32 words[16] = {w.r - b.r, w.g - b.g, w.b - b.b, w.a - b.a, b.r, b.g, b.b, b.a, 1, 1};
+    const u32 discard_clear = 0x2u;
+    std::memcpy(&words[10], &discard_clear, 4);
+    std::memcpy(g_data_mem.data() + materials + m * kUniformSize, words, sizeof(words));
+  }
 
   g.cmd_render_enable(cmd, true);
   // The scene-tested colours first, against the scene depth as the game left it; then the depth
@@ -725,7 +777,7 @@ void record_quad_draws(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32
   // the game's isn't copied in yet: all go against the cleared depth.
   const bool layered = g_frame_depth && (g_n_layer_colours > 0 || g_frame_depth_clear);
   if (layered) {
-    LayerPass pass{cmd, target, tex_w, tex_h, elems_base, view_at, world_at,
+    LayerPass pass{cmd, target, tex_w, tex_h, vx, vy, elems_base, view_at, world_at,
                    g_frame_depth_clear, false};
     const bool scene_first = !g_frame_depth_clear;
     if (scene_first) {
@@ -750,10 +802,11 @@ void record_quad_draws(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32
 
   NvnTexture* rt = target;
   g.cmd_targets(cmd, 1, &rt, nullptr, nullptr, nullptr);
-  g.cmd_viewport(cmd, 0, 0, tex_w, tex_h);
-  g.cmd_scissor(cmd, 0, 0, tex_w, tex_h);
+  g.cmd_viewport(cmd, vx, vy, tex_w, tex_h);
+  g.cmd_scissor(cmd, vx, vy, tex_w, tex_h);
   bind_frame(cmd, view_at);
   DrawState st{};
+  st.materials = materials;
   for (usize i = 0; i < g_n_quads; ++i) {
     const Quad& q = g_quads[i];
     if ((q.depth_tested && layered) || q.world)
@@ -761,16 +814,23 @@ void record_quad_draws(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32
     if (!draw_quad(cmd, q, elems_base + i * kElementSize, st))
       break;
   }
+  // The game's descriptor pools back, for its next frame's commands.
+  if (tgt.game_texture_pool)
+    g.cmd_texture_pool(cmd, tgt.game_texture_pool);
+  if (tgt.game_sampler_pool)
+    g.cmd_sampler_pool(cmd, tgt.game_sampler_pool);
 }
 
 }  // namespace
 
-bool gpu_ui_render(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32 tex_h, usize slot_idx,
+bool gpu_ui_render(NvnCommandBuffer* cmd, const GpuTarget& target, usize slot_idx,
                    const CpuUiFrame& frame, const Overlay3DList& ov) noexcept {
-  if (!g_ready || !cmd || !target || tex_w <= 0 || tex_h <= 0)
+  if (!g_ready || !cmd || !target.tex || target.area.w <= 0 || target.area.h <= 0)
     return false;
   ensure_ctrl_textures();
-  if (!emit_ui_quads(frame, ov, tex_w, tex_h))
+  game_font_begin_draw();
+  gpu::reset_full_atlas();
+  if (!emit_ui_quads(frame, ov, target.area.w, target.area.h))
     return false;
 
   if (g_descriptors_dirty) {
@@ -778,8 +838,8 @@ bool gpu_ui_render(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32 tex
     g_descriptors_dirty = false;
   }
   upload_dirty_glyphs(cmd);
-  upload_one_icon(cmd);
-  record_quad_draws(cmd, target, tex_w, tex_h, slot_idx % kSlots);
+  upload_one_icon(cmd, slot_idx % kSlots);
+  record_quad_draws(cmd, target, slot_idx % kSlots);
   return true;
 }
 

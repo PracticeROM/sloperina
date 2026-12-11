@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <cstring>
 #include <string_view>
 
+#include "platform/log.hpp"
 #include "render/gpu/gpu_state.hpp"
 
 namespace gz::render {
@@ -42,28 +44,78 @@ void paint_tri_mask(u8* base, i32 ax, i32 ay, i32 w, i32 h) noexcept {
 
 namespace gpu {
 
-// Shelf-allocates a w x h slot (plus 1px gutter), resetting the atlas map when full.
-void alloc_atlas_slot(i32 w, i32 h, i32& ax, i32& ay) noexcept {
-  auto reset = [] {
-    g_atlas_count = 0;
-    g_atlas_cx = 1;
-    g_atlas_cy = 1;
-    g_atlas_row_h = 0;
-  };
-  if (g_atlas_count >= g_atlas_map.size())
-    reset();
-  if (g_atlas_cx + w + 1 >= kAtlasW) {
-    g_atlas_cx = 1;
-    g_atlas_cy += g_atlas_row_h + 1;
-    g_atlas_row_h = 0;
+void mark_dirty(i32 ay, i32 h) noexcept;
+
+namespace {
+
+usize atlas_hash(u32 key) noexcept {
+  const u32 h = key * 2654435761u;
+  return (h ^ h >> 15) & (kAtlasSlots - 1);
+}
+
+const AtlasEntry* atlas_find(u32 key) noexcept {
+  for (usize probe = 0, i = atlas_hash(key); probe < kAtlasSlots; ++probe, i = (i + 1) & (kAtlasSlots - 1)) {
+    const u16 at = g_atlas_index[i];
+    if (at == 0)
+      return nullptr;
+    if (g_atlas_map[at - 1u].key == key)
+      return &g_atlas_map[at - 1u];
   }
-  if (g_atlas_cy + h + 1 >= kAtlasH)
-    reset();
-  ax = g_atlas_cx;
-  ay = g_atlas_cy;
-  g_atlas_cx += w + 1;
-  if (h > g_atlas_row_h)
-    g_atlas_row_h = h;
+  return nullptr;
+}
+
+// A new entry for `key` (alloc_atlas_slot has made sure there's room).
+AtlasEntry& atlas_add(u32 key) noexcept {
+  const usize n = g_atlas_count++;
+  usize i = atlas_hash(key);
+  while (g_atlas_index[i] != 0)
+    i = (i + 1) & (kAtlasSlots - 1);
+  g_atlas_index[i] = static_cast<u16>(n + 1);
+  return g_atlas_map[n];
+}
+
+}  // namespace
+
+// Shelf-allocates a w x h slot (plus a 1px gutter, cleared); false when the atlas is full (it
+// starts afresh at the next frame: reset_full_atlas).
+bool alloc_atlas_slot(i32 w, i32 h, i32& ax, i32& ay) noexcept {
+  if (g_atlas_full || g_atlas_count >= g_atlas_map.size()) {
+    g_atlas_full = true;
+    return false;
+  }
+  i32 x = g_atlas_cx, y = g_atlas_cy, row_h = g_atlas_row_h;
+  if (x + w + 1 >= kAtlasW) {
+    x = 1;
+    y += row_h + 1;
+    row_h = 0;
+  }
+  if (y + h + 1 >= kAtlasH) {
+    g_atlas_full = true;
+    return false;
+  }
+  ax = x;
+  ay = y;
+  g_atlas_cx = x + w + 1;
+  g_atlas_cy = y;
+  g_atlas_row_h = h > row_h ? h : row_h;
+  u8* staging = g_data_mem.data() + g_off_staging;
+  for (i32 r = 0; r <= h; ++r)
+    std::memset(staging + static_cast<usize>(y + r) * kAtlasStride + static_cast<usize>(x) * 2u, 0,
+                static_cast<usize>(w + 1) * 2u);
+  mark_dirty(y, h + 1);
+  return true;
+}
+
+void reset_full_atlas() noexcept {
+  if (!g_atlas_full)
+    return;
+  g_atlas_count = 0;
+  g_atlas_index.fill(0);
+  g_atlas_cx = 1;
+  g_atlas_cy = 1;
+  g_atlas_row_h = 0;
+  g_atlas_full = false;
+  platform::log_raw("gpu drawing: the glyph atlas was full; started afresh");
 }
 
 void mark_dirty(i32 ay, i32 h) noexcept {
@@ -74,19 +126,18 @@ void mark_dirty(i32 ay, i32 h) noexcept {
 const AtlasEntry* get_or_paint_shape(u32 key, i32 w, i32 h,
                                      void (*paint)(u8* staging_base, i32 ax, i32 ay, i32 w,
                                                    i32 h) noexcept) noexcept {
-  for (usize i = 0; i < g_atlas_count; ++i) {
-    if (g_atlas_map[i].key == key)
-      return &g_atlas_map[i];
-  }
+  if (const AtlasEntry* found = atlas_find(key))
+    return found;
   if (w <= 0 || h <= 0 || w >= kAtlasW - 4 || h >= kAtlasH - 4)
     return nullptr;
   i32 ax, ay;
-  alloc_atlas_slot(w, h, ax, ay);
+  if (!alloc_atlas_slot(w, h, ax, ay))
+    return nullptr;
 
   paint(g_data_mem.data() + g_off_staging, ax, ay, w, h);
   mark_dirty(ay, h);
 
-  AtlasEntry& e = g_atlas_map[g_atlas_count++];
+  AtlasEntry& e = atlas_add(key);
   e = AtlasEntry{key, ax, ay, w, h};
   return &e;
 }
@@ -95,19 +146,18 @@ const AtlasEntry* get_or_paint_shape_arg(
     u32 key, i32 w, i32 h,
     void (*paint)(u8* staging_base, i32 ax, i32 ay, i32 w, i32 h, const void* arg) noexcept,
     const void* arg) noexcept {
-  for (usize i = 0; i < g_atlas_count; ++i) {
-    if (g_atlas_map[i].key == key)
-      return &g_atlas_map[i];
-  }
+  if (const AtlasEntry* found = atlas_find(key))
+    return found;
   if (w <= 0 || h <= 0 || w >= kAtlasW - 4 || h >= kAtlasH - 4)
     return nullptr;
   i32 ax, ay;
-  alloc_atlas_slot(w, h, ax, ay);
+  if (!alloc_atlas_slot(w, h, ax, ay))
+    return nullptr;
 
   paint(g_data_mem.data() + g_off_staging, ax, ay, w, h, arg);
   mark_dirty(ay, h);
 
-  AtlasEntry& e = g_atlas_map[g_atlas_count++];
+  AtlasEntry& e = atlas_add(key);
   e = AtlasEntry{key, ax, ay, w, h};
   return &e;
 }
@@ -125,6 +175,44 @@ void push_ctrl_image(int dev, f32 x, f32 y, f32 w, f32 h, const f32 st[4], GpuCo
   q.tex_slot = static_cast<u8>(2 + dev);
 }
 
+bool game_pic_ready(GamePic pic) noexcept {
+  const usize i = static_cast<usize>(pic) - 1;
+  return pic != GamePic::None && i < kSharedPics && g_ctrl_ok[i];
+}
+
+void push_game_pic(GamePic pic, f32 x, f32 y, f32 w, f32 h, const f32 crop[4], GpuColor col) noexcept {
+  if (!game_pic_ready(pic) || w <= 0.0f || h <= 0.0f || g_n_quads >= kFrameQuads)
+    return;
+  const usize i = static_cast<usize>(pic) - 1;
+  Quad& q = g_quads[g_n_quads++];
+  q = make_quad(x, y, w, h, col);
+  q.u0 = crop[0];
+  q.v0 = crop[1];
+  q.u1 = crop[2];
+  q.v1 = crop[3];
+  q.textured = true;
+  q.tex_slot = pic_tex_slot(i);
+}
+
+void push_game_pic_mapped(GamePic pic, f32 x, f32 y, f32 w, f32 h, const f32 crop[4], GpuColor black,
+                          GpuColor white, f32 alpha) noexcept {
+  const auto same = [](GpuColor a, GpuColor b) noexcept {
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+  };
+  usize m = 0;
+  while (m < g_n_mappings && !(same(g_mappings[m].black, black) && same(g_mappings[m].white, white)))
+    ++m;
+  if (m == g_n_mappings) {
+    if (g_n_mappings == kMaxMaterials)
+      return;
+    g_mappings[g_n_mappings++] = ColourMapping{black, white};
+  }
+  const usize before = g_n_quads;
+  push_game_pic(pic, x, y, w, h, crop, GpuColor{1.0f, 1.0f, 1.0f, alpha});
+  if (g_n_quads > before)
+    g_quads[g_n_quads - 1].material = static_cast<u8>(m + 1);
+}
+
 void push_atlas_entry(const AtlasEntry* ae, f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept {
   if (!ae || g_n_quads >= kFrameQuads)
     return;
@@ -137,86 +225,166 @@ void push_atlas_entry(const AtlasEntry* ae, f32 x, f32 y, f32 w, f32 h, GpuColor
   q.textured = true;
 }
 
-const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept {
-  for (usize i = 0; i < g_atlas_count; ++i) {
-    if (g_atlas_map[i].key == rg.key)
-      return &g_atlas_map[i];
-  }
+namespace {
+
+constexpr u32 kPlainGlyph = 1u << 19;  // in a glyph's key: the glyph alone, without its shadow
+constexpr f32 kShadowAlpha = 0.55f;
+
+// A glyph and its shadow as one image: the shadow is the glyph again, black at kShadowAlpha, `d`
+// texels right and down (a soft shadow that grows with the type), under the glyph. Where the glyph
+// covers g and the shadow s, the glyph in colour C over the shadow is C g / a at coverage
+// a = g + s (1 - g): the texel's luminance is g / a and its coverage a. `plain`: the glyph alone.
+const AtlasEntry* atlas_glyph(const RasterGlyph& rg, bool plain) noexcept {
+  const u32 key = plain ? rg.key | kPlainGlyph : rg.key;
+  if (const AtlasEntry* found = atlas_find(key))
+    return found;
   if (!rg.bitmap || rg.w <= 0 || rg.h <= 0)
     return nullptr;
-
-  const i32 pw = rg.w + 2;
-  const i32 ph = rg.h + 2;
+  const i32 em = static_cast<i32>((rg.key >> 20) & 0xFFu);
+  const f32 dd = static_cast<f32>(em) / 14.0f > 1.0f ? static_cast<f32>(em) / 14.0f : 1.0f;
+  const i32 d = plain ? 0 : static_cast<i32>(dd + 0.5f);
+  const i32 pw = rg.w + d;
+  const i32 ph = rg.h + d;
   i32 ax, ay;
-  alloc_atlas_slot(pw, ph, ax, ay);
-
-  // Bake glyph + 1px dark drop shadow into RG8 staging buffer (R = luminance, G = alpha).
+  if (!alloc_atlas_slot(pw, ph, ax, ay))
+    return nullptr;
+  const u32 shadow_alpha = static_cast<u32>(kShadowAlpha * 255.0f + 0.5f);
   u8* staging = g_data_mem.data() + g_off_staging;
   for (i32 y = 0; y < ph; ++y) {
     u8* row = staging + static_cast<usize>(ay + y) * kAtlasStride + static_cast<usize>(ax) * 2u;
     for (i32 x = 0; x < pw; ++x) {
-      const u8 fg = (x < rg.w && y < rg.h)
-                        ? rg.bitmap[static_cast<usize>(y) * static_cast<usize>(rg.w) +
-                                    static_cast<usize>(x)]
+      const u32 g = x < rg.w && y < rg.h
+                        ? rg.bitmap[static_cast<usize>(y) * static_cast<usize>(rg.w) + static_cast<usize>(x)]
                         : 0u;
-      const u8 sh = (x >= 1 && y >= 1 && (x - 1) < rg.w && (y - 1) < rg.h)
-                        ? static_cast<u8>(
-                              (rg.bitmap[static_cast<usize>(y - 1) * static_cast<usize>(rg.w) +
-                                         static_cast<usize>(x - 1)] *
-                               190u) /
-                              255u)
-                        : 0u;
-      const u32 out_a = fg + ((sh * (255u - fg)) / 255u);
-      const u8 lum = out_a > 0 ? static_cast<u8>((fg * 255u) / out_a) : 0u;
-      row[static_cast<usize>(x) * 2u + 0u] = lum;
-      row[static_cast<usize>(x) * 2u + 1u] = static_cast<u8>(out_a > 255u ? 255u : out_a);
+      const u32 sh = !plain && x >= d && y >= d
+                         ? rg.bitmap[static_cast<usize>(y - d) * static_cast<usize>(rg.w) +
+                                     static_cast<usize>(x - d)] *
+                               shadow_alpha / 255u
+                         : 0u;
+      const u32 cov = g + sh * (255u - g) / 255u;
+      row[static_cast<usize>(x) * 2u + 0u] = static_cast<u8>(cov ? (g * 255u + cov / 2u) / cov : 255u);
+      row[static_cast<usize>(x) * 2u + 1u] = static_cast<u8>(cov);
     }
   }
   mark_dirty(ay, ph);
-
-  AtlasEntry& e = g_atlas_map[g_atlas_count++];
-  e = AtlasEntry{rg.key, ax, ay, pw, ph};
+  AtlasEntry& e = atlas_add(key);
+  e = AtlasEntry{key, ax, ay, pw, ph};
   return &e;
 }
 
+}  // namespace
+
+const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept { return atlas_glyph(rg, false); }
+const AtlasEntry* get_atlas_glyph_plain(const RasterGlyph& rg) noexcept { return atlas_glyph(rg, true); }
+
+// The text's width, kerned, its pen moving in 1/64 pixel as gz's does.
 f32 measure_text(std::string_view text, FontFace face, i32 px_h) noexcept {
-  f32 w = 0.0f;
+  f32 icons = 0.0f;
+  i32 x64 = 0;
   u32 prev = 0;
-  for (char ch : text) {
-    const u32 cp = static_cast<u8>(ch);
+  for (usize i = 0; i < text.size(); ++i) {
+    const u32 cp = static_cast<u8>(text[i]);
+    if (is_text_icon(static_cast<u8>(cp))) {
+      int cells = 1;
+      i += text_icon_len(text, i, cells) - 1;
+      icons += draw_text_icon(static_cast<u8>(cp), cells, 0.0f, 0.0f, px_h, {}, false);
+      prev = 0;
+      continue;
+    }
     if (prev != 0)
-      w += static_cast<f32>(game_font_kern(face, prev, cp, px_h));
+      x64 += game_font_kern64(face, prev, cp, px_h);
     const auto* rg = game_font_glyph(face, cp, px_h);
+    if (!rg)
+      rg = game_font_glyph(FontFace::Regular, '?', px_h);
     if (rg)
-      w += static_cast<f32>(rg->advance);
+      x64 += rg->advance64;
     prev = cp;
   }
-  return w;
+  return icons + static_cast<f32>(x64) / 64.0f;
+}
+
+namespace {
+
+// The middle of the text's capitals, from the top of its line: where an icon among it is centred.
+f32 text_icon_mid(FontFace face, i32 px_h) noexcept {
+  const i32 asc = game_font_ascent(face, px_h);
+  if (const auto* h = game_font_glyph(face, 'H', px_h); h && h->h > 0)
+    return static_cast<f32>(asc + h->yoff) + static_cast<f32>(h->h) * 0.5f;
+  return static_cast<f32>(px_h) * 0.5f;
+}
+
+}  // namespace
+
+// One glyph (with its shadow) at the pen x, its baseline at `baseline`: pixel-aligned, as the glyph
+// was rasterised. Returns its advance in 1/64 pixel (0 when it has no glyph).
+i32 push_glyph(FontFace face, u32 cp, i32 px_h, f32 x, f32 baseline, GpuColor c) noexcept {
+  const auto* rg = game_font_glyph(face, cp, px_h);
+  if (!rg)
+    return 0;
+  if (const auto* ae = get_atlas_glyph(*rg))
+    push_atlas_entry(ae, static_cast<f32>(static_cast<i32>(x + 0.5f) + rg->xoff), baseline + static_cast<f32>(rg->yoff),
+                     static_cast<f32>(ae->w), static_cast<f32>(ae->h), c);
+  return rg->advance64;
+}
+
+// `text` at x with its baseline at `baseline`: one face (a character it lacks as
+// the regular '?'), kerned, the pen in 1/64 pixel. Returns its width.
+f32 push_run(f32 x, f32 baseline, std::string_view text, FontFace face, i32 px_h, GpuColor c) noexcept {
+  i32 x64 = 0;
+  for (usize i = 0; i < text.size(); ++i) {
+    const u32 cp = static_cast<u8>(text[i]);
+    FontFace f = face;
+    u32 shown = cp;
+    if (!game_font_glyph(face, cp, px_h)) {
+      f = FontFace::Regular;
+      shown = '?';
+    }
+    x64 += push_glyph(f, shown, px_h, x + static_cast<f32>(x64) / 64.0f, baseline, c);
+    if (i + 1 < text.size())
+      x64 += game_font_kern64(face, cp, static_cast<u8>(text[i + 1]), px_h);
+  }
+  return static_cast<f32>(x64) / 64.0f;
 }
 
 void push_text_scaled(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h, GpuColor c,
                       f32 scale_about_start) noexcept {
   const i32 asc = game_font_ascent(face, px_h);
   const f32 mid_y = y + static_cast<f32>(px_h) * 0.5f;
-  f32 cx = 0.0f;
+  const bool plain = scale_about_start == 1.0f;
+  f32 icons = 0.0f;
+  i32 x64 = 0;
   u32 prev = 0;
-  for (char ch : text) {
-    const u32 cp = static_cast<u8>(ch);
+  for (usize i = 0; i < text.size(); ++i) {
+    const u32 cp = static_cast<u8>(text[i]);
+    if (is_text_icon(static_cast<u8>(cp))) {
+      int cells = 1;
+      i += text_icon_len(text, i, cells) - 1;
+      const f32 cx = icons + static_cast<f32>(x64) / 64.0f;
+      const f32 icon_mid = mid_y + (text_icon_mid(face, px_h) - static_cast<f32>(px_h) * 0.5f) * scale_about_start;
+      icons += draw_text_icon(static_cast<u8>(cp), cells, x + cx * scale_about_start, icon_mid,
+                              static_cast<i32>(static_cast<f32>(px_h) * scale_about_start + 0.5f), c, true) /
+               scale_about_start;
+      prev = 0;
+      continue;
+    }
     if (prev != 0)
-      cx += static_cast<f32>(game_font_kern(face, prev, cp, px_h));
+      x64 += game_font_kern64(face, prev, cp, px_h);
     const auto* rg = game_font_glyph(face, cp, px_h);
     if (!rg) {
       prev = cp;
       continue;
     }
-    if (const auto* ae = get_atlas_glyph(*rg)) {
-      const f32 gx = cx + static_cast<f32>(rg->xoff);
+    const f32 pen = icons + static_cast<f32>(x64) / 64.0f;
+    if (plain) {
+      push_glyph(face, cp, px_h, x + pen, y + static_cast<f32>(asc), c);
+    } else if (const auto* ae = get_atlas_glyph(*rg)) {
+      const f32 gx = pen + static_cast<f32>(rg->xoff);
       const f32 gy = static_cast<f32>(asc + rg->yoff) - static_cast<f32>(px_h) * 0.5f;
       push_atlas_entry(ae, x + gx * scale_about_start, mid_y + gy * scale_about_start,
                        static_cast<f32>(ae->w) * scale_about_start,
                        static_cast<f32>(ae->h) * scale_about_start, c);
     }
-    cx += static_cast<f32>(rg->advance);
+    x64 += rg->advance64;
     prev = cp;
   }
 }

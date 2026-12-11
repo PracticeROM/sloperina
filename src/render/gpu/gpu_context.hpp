@@ -18,6 +18,8 @@
 namespace gz::render::gpu {
 
 inline constexpr usize kMaxQuads = 4096;
+// A frame's colour mappings (push_game_pic_mapped), besides the plain material.
+inline constexpr usize kMaxMaterials = 8;
 // Colours a frame's depth-tested quads may have: each is a layer pass, composited at the end
 // (its element is one of the last kLayerColours).
 inline constexpr usize kLayerColours = 16;
@@ -62,6 +64,7 @@ struct Quad {
   bool world = false;         // its matrix gives world points: drawn with the camera's view
   bool triangle = false;      // only (0, 0), (w, 0), (0, h)
   u8 layer = 0;
+  u8 material = 0;  // 0 the plain material, else 1 + one of the frame's colour mappings
 };
 
 constexpr usize round_up(usize v, usize a) noexcept { return (v + a - 1u) & ~(a - 1u); }
@@ -114,17 +117,14 @@ inline f32 dist_seg(f32 px, f32 py, f32 ax, f32 ay, f32 bx, f32 by) noexcept {
   return fast_sqrtf(dx * dx + dy * dy);
 }
 
-inline f32 compute_fp_px(i32 scale_units, i32 legacy_scale, i32 tex_h) noexcept {
-  f32 units = 0.0f;
-  if (scale_units > 0) {
-    units = static_cast<f32>(scale_units);
-  } else {
-    units = (tex_h >= 900) ? 40.0f : 32.0f;
-    if (legacy_scale >= 3)
-      units = 48.0f;
-  }
-  const f32 res_scale = static_cast<f32>(tex_h) / 1080.0f;
-  return (units / static_cast<f32>(kScaleOne)) * res_scale;
+// Screen pixels per font pixel: the menu's size (2x, 2.5x, 3x) or, at auto, 1x per 360 lines of
+// the visible area (3x at 1080), never more than 3x.
+inline f32 compute_fp_px(i32 scale_units, i32 area_h) noexcept {
+  const i32 auto_scale = std::clamp(area_h / 360, 1, 3);
+  i32 units = scale_units > 0 ? scale_units : auto_scale * kScaleOne;
+  if (units > 3 * kScaleOne)
+    units = 3 * kScaleOne;
+  return static_cast<f32>(units) / static_cast<f32>(kScaleOne);
 }
 
 inline f32 ticks_to_ms(u64 dt) noexcept {
@@ -145,8 +145,6 @@ void push_rect(f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept;
 Quad make_quad(f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept;
 void push_rect_outline(f32 x, f32 y, f32 w, f32 h, f32 t, GpuColor c) noexcept;
 void draw_band(f32 x, f32 y, f32 w, f32 h, f32 fl, f32 fr, f32 ft, f32 fb, f32 alpha) noexcept;
-void draw_faded_strip(f32 x0, f32 x1, f32 y, f32 h, f32 fl_frac, f32 fr_frac, u32 rgb,
-                      f32 alpha) noexcept;
 
 const AtlasEntry* get_or_paint_shape(u32 key, i32 w, i32 h,
                                      void (*paint)(u8* base, i32 ax, i32 ay, i32 w,
@@ -157,14 +155,36 @@ const AtlasEntry* get_or_paint_shape_arg(
     const void* arg) noexcept;
 
 void push_ctrl_image(int dev, f32 x, f32 y, f32 w, f32 h, const f32 st[4], GpuColor col) noexcept;
+// One of the game's pictures (game_image.hpp's shared batch): whether it can be drawn, and drawn as a
+// w x h quad at (x, y), its part crop (s0, t0, s1, t1), times col.
+bool game_pic_ready(GamePic pic) noexcept;
+void push_game_pic(GamePic pic, f32 x, f32 y, f32 w, f32 h, const f32 crop[4], GpuColor col) noexcept;
+// As push_game_pic, the picture's black and white mapped to `black` and `white` (at `alpha`), as the
+// game's materials do. Nothing when the frame has used all its mappings.
+void push_game_pic_mapped(GamePic pic, f32 x, f32 y, f32 w, f32 h, const f32 crop[4], GpuColor black,
+                          GpuColor white, f32 alpha) noexcept;
 void push_atlas_entry(const AtlasEntry* ae, f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept;
+// A glyph's atlas entry, its shadow (gz's: em / 14 pixels right and down) baked in; or the glyph alone.
 const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept;
+const AtlasEntry* get_atlas_glyph_plain(const RasterGlyph& rg) noexcept;
+
+// A full atlas (a lookup found no room) starts afresh at the next frame, once the GPU is done with
+// both slots' copies of it.
+void reset_full_atlas() noexcept;
 
 f32 measure_text(std::string_view text, FontFace face, i32 px_h) noexcept;
 // Draws `text` scaled uniformly by `scale` about its left edge / vertical centre.
 void push_text_scaled(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h, GpuColor c,
                       f32 scale = 1.0f) noexcept;
 void push_text(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h, GpuColor c) noexcept;
+// One glyph with its shadow, pixel-aligned at pen x on `baseline`; its advance in 1/64 pixel.
+i32 push_glyph(FontFace face, u32 cp, i32 px_h, f32 x, f32 baseline, GpuColor c) noexcept;
+// A run of text on `baseline` from x (one face, kerned, a missing character the regular '?'); its
+// width.
+f32 push_run(f32 x, f32 baseline, std::string_view text, FontFace face, i32 px_h, GpuColor c) noexcept;
+// Every quad pushed until it is set back to 1 is scaled by s about (ox, oy) (a row's text growing as
+// the cursor comes to it).
+void set_quad_scale(f32 s, f32 ox, f32 oy) noexcept;
 void push_line(f32 x0, f32 y0, f32 x1, f32 y1, f32 width, GpuColor col) noexcept;
 void push_tri_2d(f32 ax, f32 ay, f32 bx, f32 by, f32 cx, f32 cy, GpuColor col) noexcept;
 
@@ -185,22 +205,43 @@ void push_line_tested(f32 x0, f32 y0, f32 d0, f32 x1, f32 y1, f32 d1, f32 width,
 void push_world_face(Vec3 corner, Vec3 u, Vec3 v, bool triangle, GpuColor col,
                      bool scene) noexcept;
 
-// --- Shapes & rich text (gpu_shapes.cpp) -------------------------------------------------------
-void draw_checkbox(f32 x, f32 y, f32 sz, bool on, u32 rgb, f32 alpha) noexcept;
-void draw_chevron(f32 x, f32 y, f32 h, bool right, GpuColor col) noexcept;
+// --- Shapes (gpu_shapes.cpp) -------------------------------------------------------------------
 void draw_disc(f32 cx, f32 cy, f32 radius, GpuColor col) noexcept;
-f32 draw_or_measure_glyph(u32 cp, f32 x, f32 y, i32 px_h, GpuColor c, bool draw) noexcept;
-f32 draw_or_measure_rich_text(f32 x, f32 y, std::string_view text, FontFace face, i32 px_h,
-                              GpuColor text_col, GpuColor dim_col, bool draw) noexcept;
-f32 draw_or_measure_controls(f32 x, f32 y, i32 px_h, const TextPanel& panel, bool draw) noexcept;
 void draw_centred_glyph(u32 cp, i32 em, f32 cx, f32 cy, GpuColor col, bool shadow = false) noexcept;
+// gz's shapes as its game style draws them: a chevron of height h pointing dir (0 right,
+// 1 left, 2 up, 3 down) with its middle at (cx, cy); a thin cross or plus; the folder, floppy and padlock
+// icons in a w x h place; the rounded checkbox (on: the game's gold with a tick); a button glyph centred
+// on (cx, cy) over its shadow.
+void draw_gz_chevron(int dir, f32 h, f32 cx, f32 cy, GpuColor col) noexcept;
+void draw_gz_cross(bool plus, i32 size, f32 cx, f32 cy, GpuColor col) noexcept;
+void draw_gz_boxed_icon(u8 c, f32 x, f32 y, f32 w, f32 h, GpuColor col) noexcept;
+void draw_gz_checkbox(f32 x, f32 y, i32 size, bool on, GpuColor col) noexcept;
+void draw_gz_centred_glyph(u32 cp, i32 gem, f32 cx, f32 cy, GpuColor col) noexcept;
+// gz's icons as characters in a line of text (the checkbox 0x01/0x02, render::gfx_icon's codes, the
+// game's picture 0x0E and its number): a cell of the text's em wide, two when 0x03 follows.
+bool is_text_icon(u8 k) noexcept;
+// The bytes the icon at `at` takes and its cells.
+usize text_icon_len(std::string_view text, usize at, int& cells) noexcept;
+f32 text_cell_w(i32 px_h) noexcept;
+// Draws icon k in `cells` cells from `left`, its middle at mid_y; returns its width.
+f32 draw_text_icon(u8 k, int cells, f32 left, f32 mid_y, i32 em, GpuColor col, bool draw) noexcept;
 
 // --- Panel & overlay emitters ------------------------------------------------------------------
 void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept;
+// The control guide's lines on their band across the picture's foot, at alpha.
+void emit_guide_band_gpu(std::string_view text, i32 tex_w, i32 tex_h, f32 fp_px, f32 alpha) noexcept;
+i32 menu_rows_for(i32 area_h, f32 fp_px) noexcept;
+// The watches and the input display; returns the watches' top edge when they're in the bottom-right
+// corner (the notices go above them), else -1.
 f32 emit_hud_widgets_gpu(const CpuUiFrame& frame, i32 tex_w, i32 tex_h, f32 fp_px,
                          f32 band_op) noexcept;
-void emit_hud_overlays_gpu(const CpuUiFrame& frame, f32 br_offset, i32 tex_w, i32 tex_h, f32 fp_px,
-                           f32 band_op) noexcept;
-void emit_overlay3d_gpu(const Overlay3DList& ov, i32 tex_w, i32 tex_h) noexcept;
+void emit_hud_overlays_gpu(const CpuUiFrame& frame, f32 watches_top, i32 tex_w, i32 tex_h, f32 fp_px) noexcept;
+// The world overlays, under the panels: with `panels`, their share of the frame's quads is kept.
+void emit_overlay3d_gpu(const Overlay3DList& ov, i32 tex_w, i32 tex_h, bool panels,
+                        bool pause_icon) noexcept;
+// The controls bar is still fading out (drawn with nothing else).
+bool guide_fading() noexcept;
+// Frame advance's pause icon, under the panels.
+void emit_pause_icon_gpu(const PauseIconState& pause, i32 tex_w, i32 tex_h) noexcept;
 
 }  // namespace gz::render::gpu

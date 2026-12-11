@@ -32,6 +32,8 @@ class AgeFeature final : public app::Feature {
 
   void set_child(bool child) noexcept;
   void reload_scene() noexcept;
+  // The menus' "reload map": says so, reloads the map and closes the menu so it can be watched.
+  void reload_map() noexcept;
   bool reload_map_as(int age) noexcept;
   bool warp_to_silent(std::string_view map_name, std::string_view last_start,
                       bool have_pos) noexcept;

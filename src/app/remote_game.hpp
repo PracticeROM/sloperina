@@ -5,6 +5,7 @@
 #include "core/math.hpp"
 #include "core/string.hpp"
 #include "core/types.hpp"
+#include "game/actors.hpp"
 
 // Game state read by remote scripts: the conditions of "wait until" / "repeat until" and the
 // per-frame "trace" line.
@@ -57,5 +58,17 @@ bool game_paused() noexcept;
 
 // "t y= vy= hs= x= z= hand= zr= paused= lock= ground= act= wpn=" for this frame.
 void trace_text(StringSink& out) noexcept;
+
+// "screen= wheel= dialog= msg= event= frame= map= link= x= y= z= facing= vy= hs= hand= zr= lock=
+// ground= act= wpn= held= menu= game_paused= warp=", with `held` for held=.
+void status_text(StringSink& out, bool held) noexcept;
+
+// place near / wait until actor / event's starter: how many of the nearest actors are looked
+// through, within this many metres.
+inline constexpr usize kNearSearch = 64;
+inline constexpr f32 kNearRadius = 60.0f;
+
+// The nearest running actor named exactly `name` within `radius` metres, into `out` if given.
+bool nearest_named(std::string_view name, f32 radius, game::ActorNear* out = nullptr) noexcept;
 
 }  // namespace gz::app::remote

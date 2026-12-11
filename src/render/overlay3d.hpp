@@ -15,6 +15,25 @@ namespace gz::render {
 
 // Every overlay colour (the `rgba` fields and arguments) is packed 0xAARRGGBB (rgba_to_gpu()).
 
+// Who draws a line or face. The shared lists keep this order: the lines of the placer, the save
+// position, drowned animals' respawn points, the markers, the cucco trail, the rest (the hookshot),
+// void out, guard vision, interaction ranges, hitboxes, then the air walls and void areas; the
+// faces of void out, guard vision, interaction ranges, hitboxes, the trail, then the void areas.
+// When a list is full the later ones are cut.
+enum class OverlaySource : u8 {
+  Placer,
+  SavePos,
+  Respawn,
+  Markers,
+  Trail,
+  Other,
+  VoidMap,
+  Guards,
+  Interact,
+  Hitboxes,
+  Walls,
+};
+
 // Lines and faces without `depth_test` are hidden where Link is nearer, when the list has a
 // `link_box`.
 struct OverlayLine {
@@ -25,6 +44,7 @@ struct OverlayLine {
   bool depth_test = false;  // hidden where the scenery is nearer
   bool xray = false;
   bool hit = false;  // drawn at the list's hit_fade
+  u8 rank = 0;       // its place in the list (OverlaySource)
 };
 
 // A triangle a, b, c; with `parallelogram`, the parallelogram a, b, b + c - a, c.
@@ -37,6 +57,8 @@ struct OverlayTri {
   bool xray = false;
   bool parallelogram = false;
   bool hit = false;  // drawn at the list's hit_fade
+  u8 rank = 0;       // its place in the list (OverlaySource)
+  u16 mark = 0;      // a void area's: the walls' lines in the list before its own
 };
 
 struct OverlayBar {
@@ -46,7 +68,6 @@ struct OverlayBar {
   i32 hp = 0;
   i32 max_hp = 0;
   f32 hp_frac = 0.0f;
-  f32 trail_frac = 0.0f;
   // The bar's colours are fixed by the renderer (red fill and gold damage trail).
   i32 probe_slot = 0;
   bool xray = false;
@@ -67,7 +88,9 @@ struct OverlayLinkBox {
 };
 
 inline constexpr usize kMaxOverlayLines = 2048;
-inline constexpr usize kMaxOverlayTris = 3072;
+// Room for every feature's own face budget at once: void out 960, void areas 160, guards 1200,
+// interaction ranges 900, hitboxes 2400, cucco trail 384.
+inline constexpr usize kMaxOverlayTris = 960 + 160 + 1200 + 900 + 2400 + 384;
 inline constexpr usize kMaxOverlayBars = 32;
 inline constexpr usize kMaxOverlayLabels = 64;
 
@@ -116,7 +139,9 @@ struct ProjectedLine {
   f32 near = 0.0f;  // the smaller of the two
 };
 
-// Unified 3D world-space overlay builder shared by all visualization features.
+// Unified 3D world-space overlay builder shared by all visualization features. A line is kept only
+// if some of it is on the picture of the camera set first (none: no line is kept); only those count
+// against the list's size.
 class Overlay3D {
  public:
   constexpr explicit Overlay3D(Overlay3DList& list) noexcept : list_(list) {}
@@ -139,8 +164,18 @@ class Overlay3D {
   void beam(Vec3 base, f32 radius, f32 height, u32 rgba, bool depth_test = false,
             f32 width = 2.0f, bool xray = false) noexcept;
   void set_link_box(std::optional<OverlayLinkBox> box) noexcept { list_.link_box = box; }
-  // Marks the lines and faces added from now on as `hit`.
-  void set_hit(bool hit) noexcept { hit_ = hit; }
+  // Marks the lines and faces added from now on as `hit`, and as OverlaySource::Other's until
+  // set_source. The runtime calls set_hit(false) before each feature draws.
+  void set_hit(bool hit) noexcept {
+    set_source(OverlaySource::Other);
+    hit_ = hit;
+  }
+  // The lines and faces added from now on are `source`'s: they take their place in the lists, and
+  // past a list's size those of later sources make way for them, the last added first.
+  void set_source(OverlaySource source) noexcept;
+  // With OverlaySource::Walls: a void area's faces from here on are dropped when the lines its
+  // outline began with did not fit (the walls stop once the list is full).
+  void begin_group() noexcept { group_mark_ = walls_lines_; }
   const Mat44* view_proj() const noexcept { return list_.has_camera ? &list_.view_proj : nullptr; }
   void bar(const OverlayBar& b) noexcept;
   void label(Vec3 pos, std::string_view text, u32 rgba) noexcept;
@@ -151,9 +186,29 @@ class Overlay3D {
   usize label_count() const noexcept { return list_.labels.size(); }
 
  private:
+  // Since the list was last put in order: [later, evict) holds the later sources' items (in order),
+  // [evict, from) items added while it was full, in their places (the latest first), [from, end)
+  // those added while there was room.
+  struct Pending {
+    usize later = 0;
+    usize evict = 0;
+    usize from = 0;
+  };
+  template <typename T, usize N>
+  bool add(FixedVec<T, N>& v, Pending& p, const T& item) noexcept;
+
   Overlay3DList& list_;
   bool hit_ = false;
+  OverlaySource source_ = OverlaySource::Other;
+  Pending lines_at_{};
+  Pending tris_at_{};
+  u16 walls_lines_ = 0;
+  u16 group_mark_ = 0;
 };
+
+// Whether some of the line a-b is on the picture of view_proj: in front of the near plane and of
+// the camera's 0.05, and inside the picture's edges.
+bool line_on_picture(const Mat44& vp, Vec3 a, Vec3 b) noexcept;
 
 // Draws onto an Overlay3D within a line and a face budget, depth-tested, or through the scenery
 // when xray. Lines and faces past their budget are dropped.
@@ -169,12 +224,19 @@ class BudgetedOverlay {
   constexpr BudgetedOverlay() noexcept = default;
   constexpr BudgetedOverlay(Overlay3D& ov, bool xray, const Style& style) noexcept
       : ov_(&ov), xray_(xray), style_(style) {}
+  // Draws nothing but counts the lines and faces within the budget.
+  static constexpr BudgetedOverlay counting(const Style& style) noexcept {
+    BudgetedOverlay b;
+    b.style_ = style;
+    return b;
+  }
 
   void line(Vec3 a, Vec3 b, u32 rgb) noexcept {
-    if (!ov_ || lines_ >= style_.max_lines)
+    if (lines_ >= style_.max_lines)
       return;
     ++lines_;
-    ov_->line(a, b, rgb, !xray_, style_.line_width, xray_);
+    if (ov_)
+      ov_->line(a, b, rgb, !xray_, style_.line_width, xray_);
   }
   void tri(Vec3 a, Vec3 b, Vec3 c, u32 rgb) noexcept { tri(a, b, c, rgb, style_.face_alpha); }
   void tri(Vec3 a, Vec3 b, Vec3 c, u32 rgb, f32 alpha) noexcept {
@@ -187,15 +249,17 @@ class BudgetedOverlay {
       ov_->quad(a, b, c, d, palette::with_alpha(rgb, alpha), !xray_, xray_);
   }
 
+  usize lines() const noexcept { return lines_; }
+  usize faces() const noexcept { return faces_; }
   usize lines_left() const noexcept { return style_.max_lines - lines_; }
   bool lines_full() const noexcept { return lines_ >= style_.max_lines; }
 
  private:
   bool take_face() noexcept {
-    if (!ov_ || faces_ >= style_.max_faces)
+    if (faces_ >= style_.max_faces)
       return false;
     ++faces_;
-    return true;
+    return ov_ != nullptr;
   }
 
   Overlay3D* ov_ = nullptr;

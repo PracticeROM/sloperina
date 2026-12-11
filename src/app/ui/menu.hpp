@@ -20,11 +20,14 @@
 namespace gz::app {
 
 inline constexpr usize kMaxMenuPages = 256;
-inline constexpr usize kMaxItemsPerPage = 64;
+inline constexpr usize kMaxItemsPerPage = 512;
 // Page items come in chunks of kMenuChunkItems from one pool of kMenuChunks shared by every page.
 inline constexpr usize kMenuChunkItems = 8;
 inline constexpr usize kMenuChunks = 512;
-inline constexpr usize kMaxMenuDepth = 8;
+inline constexpr usize kMaxMenuDepth = 16;
+inline constexpr u16 kNoMenuPage = 0xFFFFu;
+// A number whose value isn't known: shown "-", left/right do nothing.
+inline constexpr i32 kNumUnknown = INT32_MIN;
 
 // Zero-heap, trivially-copyable small-buffer callable for MenuBuilder actions & callbacks.
 //
@@ -89,6 +92,8 @@ struct ToggleData {
   SmallAction<> on_change{};
   SmallFn<bool(), 16> get{};
   SmallFn<void(bool), 16> set{};
+  // A value shown after the label, or none.
+  SmallFn<void(StringSink&), 16> text{};
 
   bool has_binding() const noexcept { return ptr != nullptr || (bool(get) && bool(set)); }
   bool read() const noexcept { return ptr ? *ptr : get(); }
@@ -112,6 +117,30 @@ struct IntRangeData {
 };
 struct ActionData {
   SmallAction<> fn{};
+  // A value shown after the label ("label  value"), or none.
+  SmallFn<void(StringSink&), 16> text{};
+};
+// A number read and written through the game: unknown (kNumUnknown) shows "-" and doesn't move;
+// with a maximum, single steps wrap round and it's shown "< v > / max"; L runs `fill` if there is
+// one.
+struct NumberData {
+  SmallFn<i32(), 16> get{};
+  SmallFn<void(i32), 16> set{};
+  SmallFn<i32(), 16> max{};  // none: no maximum (kNumUnknown: not known now)
+  i32 min_val = 0;
+  SmallAction<16> fill{};
+  void (*format)(i32 val, StringSink& out) noexcept = nullptr;  // the value shown, if not a number
+};
+// Buttons in a row: d-left/right picks `part`, L presses it (held: again and again with
+// press_repeat), each part with its own hint. `text` is the row's whole line.
+struct ButtonsData {
+  SmallFn<void(int), 16> press{};
+  SmallFn<void(StringSink&), 16> text{};
+  std::span<const std::string_view> part_hints{};
+  u8 n_parts = 0;
+  u8 part = 0;
+  bool first_part = false;  // moved onto: its first part (no column carried over)
+  bool press_repeat = false;
 };
 struct BackData {};
 struct BindData {
@@ -148,21 +177,35 @@ struct DynamicValueData {
 };
 
 using MenuItemPayload = std::variant<LabelData, HeadingData, SubmenuData, ToggleData, IntRangeData,
-                                     ActionData, BackData, BindData, ChoiceData, DynamicValueData>;
+                                     ActionData, BackData, BindData, ChoiceData, DynamicValueData,
+                                     NumberData, ButtonsData>;
 
 // Under -fno-exceptions a non-trivial alternative makes std::visit emit the
 // valueless_by_exception -> abort() path (rejected by the lib/imports.txt link check).
 static_assert(std::is_trivially_copyable_v<MenuItemPayload> &&
               std::is_trivially_destructible_v<MenuItemPayload>);
 
+struct MenuItem;
+// The part of a selected row's line that shows the cursor: true with its start and length.
+using MenuCursorFn = bool (*)(const MenuItem& it, i16& start, i16& len) noexcept;
+
 struct MenuItem {
   std::string_view label{};
-  std::string_view hint{};
+  std::string_view hint{};  // none set: the kind's default; "": no hint
+  // The name in the notice when it changes (none set: the label; "": no notice).
+  std::string_view log_label{};
+  // The hint while the row is edited (start_edit without a hint), and whether the menu then shows
+  // only that hint.
+  std::string_view edit_hint{};
+  bool edit_alone = false;
   u8 indent = 0;
   u8 gfx_icon = 0;
   bool grid = false;
   u8 squeeze_from = 0;
   render::GamePic icon = render::GamePic::None;
+  MenuCursorFn cursor = nullptr;
+  // d-up/down on the row: true if it used them (a list inside the row scrolled).
+  SmallFn<bool(int), 16> on_move{};
   MenuItemPayload data = LabelData{};
 };
 
@@ -212,6 +255,12 @@ class MenuItems {
 
 struct MenuPage {
   std::string_view title{};
+  // The page return goes to, plus one (0: none, return closes the menu): the last page that added a
+  // row opening it (`linked`), else the page it was last opened from.
+  u16 parent_plus1 = 0;
+  bool linked = false;
+  u16 parent() const noexcept { return parent_plus1 ? static_cast<u16>(parent_plus1 - 1u) : kNoMenuPage; }
+  void set_parent(u16 id) noexcept { parent_plus1 = id == kNoMenuPage ? u16{0} : static_cast<u16>(id + 1u); }
   MenuItems items{};
   SmallAction<> on_enter{};
   usize cursor = 0;
@@ -219,6 +268,17 @@ struct MenuPage {
   usize pinned = 0;
   usize pinned_end = 0;
   usize footer = 0;
+  // A page of text: d-up/down scroll it, L presses the selected row (its return).
+  bool scroll_text = false;
+  // A list inside this page (the watches): rows [inner_first, + inner_rows) show inner_items
+  // things from inner_top on, with a scroll bar of their own beside them; the panel is kept as
+  // wide as inner_widest (at inner_indent) as it scrolls.
+  i32 inner_first = 0;
+  i32 inner_rows = 0;
+  i32 inner_items = 0;
+  i32 inner_top = 0;
+  std::string_view inner_widest{};
+  u8 inner_indent = 0;
 };
 
 // Modal per-frame input handler for a row being edited in place; returns false to stop editing.
@@ -243,27 +303,47 @@ class MenuSystem {
   void set_open(bool o) noexcept;
   void toggle_open() noexcept { set_open(!open_); }
 
-  void set_visible_rows(usize rows) noexcept;
+  // Goes to `page_id`, wherever it is: an edit ends; return goes to its parent.
   void goto_page(u16 page_id) noexcept;
+  // `parent` adds a row that opens `page_id`: return from it goes there.
+  void link_page(u16 page_id, u16 parent) noexcept;
+  // Puts the cursor of the page on screen on `index`, as it is (a line of text too).
+  void show_item(usize index) noexcept;
   // Opens the menu on `page_id` alone: return or B closes the menu.
   void open_alone(u16 page_id) noexcept;
   void refresh_page(u16 page_id) noexcept;
 
   void start_edit(MenuEditFn fn, std::string_view hint, bool alone = false) noexcept;
+  // Edits the selected row with its own edit hint and edit_alone.
+  void start_edit(MenuEditFn fn) noexcept;
   void stop_edit() noexcept;
 
-  void handle_input(u32 fired, bool select_pressed, bool back_pressed) noexcept;
+  // An item's line on the menu's grid (the log's copy of the menu, the widths).
+  static void item_line(const MenuItem& it, StringSink& out) noexcept;
+  // The layout of a menu shown over the pages (the keyboard): its lines' widest (from column 0) and its
+  // hints give its hint rows, its width in cells and its breadcrumb (the pages on screen, then `title`),
+  // as a page's are set when it is drawn; the crumb's lines '\n' apart.
+  struct OverLayout {
+    usize hint_rows = 1;
+    usize cols = 0;
+    usize title_rows = 1;
+    FixedString<192> crumb;
+  };
+  OverLayout over_layout(std::string_view title, usize items_w, std::span<const std::string_view> hints) const noexcept;
+
   // Leaves the page on screen for the one under it (closes the menu at the top).
   void go_back() noexcept;
   void handle_binds(BindManager& bm, u32 held, u32 pressed) noexcept;
-  void render(render::TextPanel& out, i32 scale) const noexcept;
+  void render(render::TextPanel& out, i32 scale) noexcept;
 
   u16 root_page() const noexcept { return 0; }
-  u16 current_page() const noexcept { return stack_.empty() ? 0 : stack_.back(); }
-  // The pages from the root to the one on screen.
+  u16 current_page() const noexcept { return current_; }
+  // The pages from the topmost (the root, or a page with no parent) to the one on screen, by
+  // their parents.
   std::span<const u16> page_stack() const noexcept { return stack_.span(); }
   bool editing() const noexcept { return bool(edit_fn_); }
-  // Opens the menu on the last page of `chain` (root first), return going back through the rest.
+  // Opens the menu (where it was) and goes to the last page of `chain` (root first), as a remote
+  // "open": return goes to that page's parent.
   void open_chain(std::span<const u16> chain) noexcept;
   // As the return button: up a page, closing the menu from the root.
   void back() noexcept { go_back(); }
@@ -289,28 +369,53 @@ class MenuSystem {
     usize avail = 1;
   };
   ScrollLayout compute_scroll_layout(const MenuPage& p) const noexcept;
+  void render_rows(render::TextPanel& out, i32 scale) const noexcept;
+  // stack_ again from current_ and the parents.
+  void rebuild_chain() noexcept;
+  // The breadcrumb's rows and the most rows any hint of the page takes, in the grid's cells.
+  struct Measured {
+    usize title_rows = 0;  // (all zero, so the menu stays in .bss)
+    usize hint_rows = 0;
+    usize hint_w = 0;
+    usize items_w = 0;
+    usize wrap_w = 0;
+    std::array<FixedString<65>, 3> crumb{};
+  };
+  Measured measure(const MenuPage& p) const noexcept;
+  // measure(), again only for another page, when its items change, with a button held, or every
+  // 30 frames (values that change by themselves).
+  const Measured& measured(const MenuPage& p) const noexcept;
 
   void ensure_valid_cursor(MenuPage& p) noexcept;
   void update_scroll(MenuPage& p) noexcept;
   void move_cursor(int delta) noexcept;
   void adjust_item(int delta, bool big = false) noexcept;
   void activate_item() noexcept;
+  void change(int delta, bool big) noexcept;
+  void activate() noexcept;
 
-  static constexpr usize kDefaultVisibleRows = 16;
-  usize effective_visible_rows() const noexcept {
-    return visible_rows_ != 0 ? visible_rows_ : kDefaultVisibleRows;
-  }
+  // The panel's rows that fit under the HUD's D-pad: what the render thread found at its scale,
+  // else the grid's whole height.
+  usize effective_visible_rows() const noexcept;
 
   FixedVec<MenuPage, kMaxMenuPages> pages_{};
   FixedVec<u16, kMaxMenuDepth> stack_{};
+  u16 current_ = 0;
   bool open_ = false;
-  usize visible_rows_ = 0;  // 0 -> kDefaultVisibleRows (keeps g_menu in .bss)
-  mutable i8 nav_dir_ = 0;
   bool select_held_ = false;
   bool select_used_as_mod_ = false;
   MenuEditFn edit_fn_{};
+  // The row the edit is on: the cursor leaving it ends the edit.
+  u16 edit_page_ = 0;
+  usize edit_row_ = 0;
   std::string_view edit_hint_{};
   bool edit_alone_ = false;
+  mutable Measured measured_{};
+  mutable const MenuPage* measured_for_ = nullptr;
+  mutable usize measured_n_ = 0;  // 0: none measured yet
+  mutable u32 measured_age_ = 0;
+  mutable u32 measured_key_ = 0;  // the breadcrumb's pages and the edit's hint measured with
+  bool input_held_ = false;
 };
 
 MenuSystem& menu_system() noexcept;

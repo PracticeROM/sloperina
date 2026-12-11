@@ -214,16 +214,51 @@ void cct_reset_state_for_test() noexcept {
   g_restore_wait_logged = false;
 }
 
-std::optional<CctHandles> link_cct() noexcept {
-  CctHandles out{};
-  return resolve_cct(out) ? std::optional{out} : std::nullopt;
-}
-
 bool cct_set_position(const CctHandles& cct, Vec3 pos) noexcept {
   const auto& env = active_env();
   if (!cct.property || !env || !pos.bounded(kMaxWorldCoord))
     return false;
   do_set_position(env, cct.property, &pos);
+  return true;
+}
+
+namespace {
+
+// The controller property's own rotation setter (its vtable slot 0x110), when slot 0xE8 is the
+// position setter this build is known by.
+using SetRotationFn = void(uptr, const f32*);
+SetRotationFn* cct_rotation_setter(const GameEnv& env) noexcept {
+  constexpr u32 kVtSetPosition = 0xE8u, kVtSetRotation = 0x110u;
+  const uptr vt = env.main_base + env.build->vt_cct_property;
+  if (!env.mem->is_mapped(vt + kVtSetPosition, kVtSetRotation - kVtSetPosition + 8u,
+                          platform::MemPerm::Read) ||
+      env.mem->read_ptr(vt + kVtSetPosition).value_or(0) != env.main_base + env.build->cct_set_position) {
+    return nullptr;
+  }
+  const uptr fn = env.mem->read_ptr(vt + kVtSetRotation).value_or(0);
+  return fn > env.main_base && env.in_main_code(fn) ? reinterpret_cast<SetRotationFn*>(fn) : nullptr;
+}
+
+}  // namespace
+
+bool cct_teleport(Vec3 position, const f32* rotation) noexcept {
+  const auto& env = active_env();
+  CctHandles cur{};
+  constexpr f32 kLimit = 100000.0f;
+  if (!env || !resolve_cct(cur) ||
+      !(position.x > -kLimit && position.x < kLimit && position.y > -kLimit && position.y < kLimit &&
+        position.z > -kLimit && position.z < kLimit)) {
+    return false;
+  }
+  do_set_position(env, cur.property, &position);
+  if (rotation) {
+    // After the position: the setter keeps the pending one.
+    if (g_hooks && g_hooks->set_rotation)
+      g_hooks->set_rotation(cur.property, rotation);
+    else if (auto* set_rotation = cct_rotation_setter(env))
+      set_rotation(cur.property, rotation);
+  }
+  (void)cct_reset_vertical_velocity(cur.actor);
   return true;
 }
 

@@ -58,7 +58,7 @@ BUTTON_ITEM = {"Fairy Slingshot": "SlingShot", "Fairy Bow": "Bow", "Arrow Fire":
                "Hookshot": "Hookshot", "Longshot": "Longshot", "Hammer": "Hammer",
                "Lens of Truth": "GlassTruth", "Din’s Fire": "DinFire", "Farore’s Wind": "FaroreWind",
                "Nayru’s Love": "NayruLove", "Iron Boots": "HeavyBoot", "Hover Boots": "HoverBoot"}
-# equipment slot -> the gamedata.h hash of the String64 save field that holds what is worn there
+# equipment slot -> the name (game/generated/data.h) of the String64 save field hash that holds what is worn there
 GD_STR = {"sword": "GD_STR_SWORD", "shield": "GD_STR_SHIELD", "tunic": "GD_STR_TUNIC", "boots": "GD_STR_BOOTS"}
 # gear title -> (equipment slot, the value that slot holds when it is worn)
 WORN_GEAR = {"Kokiri Sword": ("sword", "Weapon_Sword_Kokiri"), "Master Sword": ("sword", "Weapon_Sword_Master"),

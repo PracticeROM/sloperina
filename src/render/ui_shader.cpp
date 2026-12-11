@@ -135,10 +135,8 @@ bool ui_shader_load() noexcept {
   if (g_loaded.load(std::memory_order_acquire))
     return true;
   GameBuf data = game::romfs_read_zs(kShaderFile);
-  if (!data) {
-    platform::log_raw("ui_shader: failed to read MergeShader from RomFS");
-    return false;
-  }
+  if (!data)
+    return false;  // (the game's files said why)
 
   BfshaFile f{data.data(), data.size(), false};
   static constexpr OptionSpec kSolid[] = {
@@ -170,7 +168,8 @@ bool ui_shader_load() noexcept {
     ok = static_cast<bool>(g_kept);
   }
   if (!ok) {
-    platform::log_raw("ui_shader: MergeShader layout not recognized");
+    platform::log_printf("ui shader: %.*s isn't the shader this module knows", static_cast<int>(kShaderFile.size()),
+                         kShaderFile.data());
     return false;
   }
 
@@ -193,7 +192,7 @@ bool ui_shader_load() noexcept {
     }
   }
   g_loaded.store(true, std::memory_order_release);
-  platform::log_printf("ui_shader: loaded MergeShader programs %d and %d", found[0], found[1]);
+  platform::log_printf("ui shader: programs %d and %d of the game's MergeShader", found[0], found[1]);
   return true;
 }
 

@@ -19,7 +19,7 @@ class PositionFeature final : public app::Feature {
   bool remote_place(std::string_view args, StringSink& out) noexcept;
   bool remote_pos(std::string_view args, StringSink& out) noexcept;
 
-  void save_now() noexcept;
+  bool save_now() noexcept;  // false: Link not found
   bool load_now() noexcept;
   void set_saved(f64 x, f64 y, f64 z, f64 facing_degrees) noexcept;
   bool goto_pos(f64 x, f64 y, f64 z) noexcept;

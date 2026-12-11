@@ -107,12 +107,14 @@ void render_native_watches(IUiCanvas& canvas, const WatchFrame& watches, i32 scr
   const i32 panel_w = theme::kWatchPanelW;
   const i32 panel_h = static_cast<i32>(watches.count) * row_h + pad * 2;
 
-  i32 x = watches.x;
-  i32 y = watches.y;
+  i32 x = screen_w * watches.x / 1000;  // thousandths
+  i32 y = screen_h * watches.y / 1000;
   if (watches.corner != PanelCorner::Custom) {
     const bool right = watches.corner == PanelCorner::TopRight || watches.corner == PanelCorner::BottomRight;
-    const bool bottom = watches.corner == PanelCorner::BottomLeft || watches.corner == PanelCorner::BottomRight;
-    x = right ? screen_w - panel_w - theme::kCornerMarginPx : theme::kCornerMarginPx;
+    const bool bottom = watches.corner == PanelCorner::BottomLeft || watches.corner == PanelCorner::BottomRight ||
+                        watches.corner == PanelCorner::BottomCentre;
+    const bool centre = watches.corner == PanelCorner::TopCentre || watches.corner == PanelCorner::BottomCentre;
+    x = centre ? (screen_w - panel_w) / 2 : right ? screen_w - panel_w - theme::kCornerMarginPx : theme::kCornerMarginPx;
     y = bottom ? screen_h - panel_h - theme::kCornerMarginPx : theme::kCornerMarginPx;
   }
 
@@ -199,8 +201,6 @@ void render_native_frame(IUiCanvas& canvas, const CpuUiFrame& frame, i32 screen_
   render_native_watches(canvas, frame.watches, screen_w, screen_h, frame.opacity);
   render_native_input_display(canvas, frame.input_display, screen_w, screen_h, frame.opacity);
   render_native_menu(canvas, frame.menu, screen_w, screen_h, frame.opacity);
-  if (frame.notice.visible)
-    render_native_menu(canvas, frame.notice, screen_w, screen_h, frame.opacity);
   render_native_log_notices(canvas, frame.log_notices, screen_w, screen_h, frame.opacity);
   render_native_guide(canvas, frame.guide, screen_w, screen_h, frame.opacity);
 }

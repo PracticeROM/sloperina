@@ -1,5 +1,7 @@
 #include "game/romfs.hpp"
 
+#include <array>
+
 #include "core/binary.hpp"
 #include "core/string.hpp"
 #include "game/zstd.hpp"
@@ -95,32 +97,125 @@ GameBuf romfs_read(std::string_view path) noexcept {
 
 namespace {
 
-constinit GameBuf g_zsdic_pack{};
-constinit ZstdDict g_zsdic{};
-constinit bool g_zsdic_tried = false;
+constexpr std::string_view kZsDicPath = "content:/Pack/ZsDic.pack.zs";
+constexpr usize kMaxDicts = 8;
+constexpr u32 kDictMagic = 0xEC30A437u;  // the zstd dictionary magic
 
-// zs.zsdic from Pack/ZsDic.pack.zs, parsed once and kept for every later read.
-const ZstdDict* get_zs_dict() noexcept {
-  if (!g_zsdic_tried) {
-    g_zsdic_tried = true;
-    if (GameBuf raw = romfs_read("content:/Pack/ZsDic.pack.zs"))
-      g_zsdic_pack = zstd_decompress(raw.span());
-    if (g_zsdic_pack)
-      g_zsdic = ZstdDict::load(sarc_find_member(g_zsdic_pack.span(), "zs.zsdic"));
+struct LoadedDict {
+  u32 id = 0;
+  ZstdDict dict{};
+};
+
+// The game's dictionaries: one is loaded the first time a frame asks for its ID, and kept until
+// romfs_release (the fonts need only zs.zsdic, ID 1, and only at start-up).
+constinit std::array<LoadedDict, kMaxDicts> g_dicts{};
+constinit usize g_dict_count = 0;
+
+const ZstdDict* load_dict(u32 id) noexcept {
+  if (g_dict_count == kMaxDicts)
+    return nullptr;
+  GameBuf packed = romfs_read(kZsDicPath);
+  if (!packed) {
+    platform::log_printf("game files: can't read %.*s", static_cast<int>(kZsDicPath.size()),
+                         kZsDicPath.data());
+    return nullptr;
   }
-  return g_zsdic ? &g_zsdic : nullptr;
+  const char* why = nullptr;
+  GameBuf sarc = zstd_decompress(packed.span(), nullptr, &why);
+  packed = GameBuf{};
+  if (!sarc) {
+    platform::log_printf("game files: %.*s: %s", static_cast<int>(kZsDicPath.size()),
+                         kZsDicPath.data(), why ? why : "error");
+    return nullptr;
+  }
+  ZstdDict dict{};
+  constexpr std::array<std::string_view, 4> kNames = {"zs.zsdic", "pack.zsdic", "bcett.byml.zsdic",
+                                                       "bkprb.zsdic"};
+  for (usize i = 0; i < kNames.size() && !dict; ++i) {
+    const auto member = sarc_find_member(sarc.span(), kNames[i]);
+    if (member.size() >= 8 && load_le<u32>(member.data()) == kDictMagic &&
+        load_le<u32>(member.data() + 4) == id)
+      dict = ZstdDict::load(member);  // it copies what it keeps
+  }
+  if (!dict) {
+    platform::log_printf("game files: no zstd dictionary %u in %.*s", static_cast<unsigned>(id),
+                         static_cast<int>(kZsDicPath.size()), kZsDicPath.data());
+    return nullptr;
+  }
+  g_dicts[g_dict_count] = LoadedDict{id, std::move(dict)};
+  return &g_dicts[g_dict_count++].dict;
+}
+
+const ZstdDict* dict_for(u32 id) noexcept {
+  for (usize i = 0; i < g_dict_count; ++i) {
+    if (g_dicts[i].id == id)
+      return &g_dicts[i].dict;
+  }
+  return load_dict(id);
 }
 
 }  // namespace
 
-GameBuf romfs_read_zs(std::string_view path) noexcept {
-  GameBuf raw = romfs_read(path);
-  if (!raw)
-    return {};
+void romfs_release() noexcept {
+  while (g_dict_count)
+    g_dicts[--g_dict_count] = LoadedDict{};
+}
 
-  // Try plain zstd first; if it needs a dictionary (FHD dict_id_flag != 0), pass zs.zsdic.
-  const bool wants_dict = raw.size() >= 5 && (raw.data()[4] & 0x03u) != 0;
-  return zstd_decompress(raw.span(), wants_dict ? get_zs_dict() : nullptr);
+GameBuf romfs_read_zs(std::string_view path) noexcept {
+  GameBuf packed = romfs_read(path);
+  if (!packed) {
+    platform::log_printf("game files: can't read %.*s", static_cast<int>(path.size()), path.data());
+    return {};
+  }
+  const char* why = nullptr;
+  GameBuf out{};
+  const usize size = zstd_content_size(packed.span());
+  const u32 id = zstd_frame_dict_id(packed.span());
+  const ZstdDict* dict = nullptr;
+  if (!size)
+    why = "no size in its frame header";
+  else if (size > kMaxRomfsFile)
+    why = "its frame header claims too much";
+  else if (id && (dict = dict_for(id)) == nullptr)
+    why = "its zstd dictionary didn't load";
+  else
+    out = zstd_decompress(packed.span(), size, dict, &why);
+  if (!out)
+    platform::log_printf("game files: %.*s: %s", static_cast<int>(path.size()), path.data(),
+                         why ? why : "error");
+  return out;
+}
+
+RomFile RomFile::open(std::string_view path) noexcept {
+  FixedString<0x301> cpath(path);
+  nn::fs::FileHandle fh{};
+  RomFile f;
+  if (nn::fs::OpenFile(&fh, cpath.c_str(), kFsRead) == 0) {
+    f.handle_ = fh.handle;
+    f.open_ = true;
+  }
+  return f;
+}
+
+i64 RomFile::size() const noexcept {
+  long size = 0;
+  if (!open_ || nn::fs::GetFileSize(&size, nn::fs::FileHandle{handle_}) != 0)
+    return -1;
+  return static_cast<i64>(size);
+}
+
+usize RomFile::read_at(u64 at, std::span<u8> out) const noexcept {
+  unsigned long got = 0;
+  if (!open_ || nn::fs::ReadFile(&got, nn::fs::FileHandle{handle_}, static_cast<long>(at), out.data(),
+                                 static_cast<unsigned long>(out.size())) != 0)
+    return 0;
+  return static_cast<usize>(got);
+}
+
+void RomFile::close() noexcept {
+  if (open_)
+    nn::fs::CloseFile(nn::fs::FileHandle{handle_});
+  open_ = false;
 }
 
 }  // namespace gz::game

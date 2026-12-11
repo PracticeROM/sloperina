@@ -18,10 +18,12 @@ namespace {
 constexpr u32 kActorMgrRoot = 0x38;
 constexpr u32 kNodeLeft = 0x00;
 constexpr u32 kNodeRight = 0x08;
-constexpr u32 kNodeActor = 0x20;    // entry+0x28 where node is at entry+0x08
-constexpr u32 kNodeNextDup = 0x30;  // entry+0x38 duplicate-key chain
+constexpr u32 kEntryNode = 0x08;  // the node's place in its entry
 constexpr u32 kEntryActor = 0x28;
 constexpr u32 kEntryNextDup = 0x38;
+constexpr u32 kEntrySize = 0x40;
+constexpr int kWalkMaxDepth = 64;
+constexpr int kWalkMaxVisits = 4096;
 
 constexpr u32 kActorId = 0x18;
 constexpr u32 kActorName = 0x20;
@@ -48,7 +50,8 @@ constexpr u32 kLifeTimers = 0x230;
 constexpr u32 kTimerSlots = 0x50;
 constexpr u32 kTimerSlotSize = 0x10;
 constexpr u32 kTimerSlotCount = 4;
-constexpr u32 kMainCodeSize = 0x3C80000u;
+constexpr uptr kMainSizeMax = 0x5000000u;  // main's image is smaller than this
+constexpr u32 kLifeReadable = 0x1C78;      // the Life component's fields read here end before it
 
 constexpr u32 kPreInstanceId = 0x88;
 constexpr u32 kPreDynamic = 0xB0;
@@ -83,62 +86,78 @@ struct ActorCreateArg {
 };
 static_assert(sizeof(ActorCreateArg) == 0xA0, "ActorCreateArg must be 0xA0 bytes");
 
+bool readable(const GameEnv& env, uptr addr, usize size) noexcept {
+  return addr != 0 && (addr & 7u) == 0 && env.mem->is_mapped(addr, size, platform::MemPerm::Read);
+}
+
+bool in_main(const GameEnv& env, uptr addr) noexcept {
+  return addr >= env.main_base && addr - env.main_base < kMainSizeMax;
+}
+
+// The actor tree in order, as the game walks it: an iterative walk with a stack of the nodes still
+// to visit, each node's whole same-key chain, at most kWalkMaxVisits entries in all; a tree deeper
+// than kWalkMaxDepth isn't one any more and ends the walk. `visit` returns false to stop.
 template <typename Visitor>
 void walk_actor_tree(const GameEnv& env, Visitor&& visit) noexcept {
   if (!env || !env.build->actor_mgr_ptr)
     return;
-  const auto root = env.follow_main(env.build->actor_mgr_ptr, {0, kActorMgrRoot});
-  if (!root)
+  auto& mem = *env.mem;
+  const uptr mgr = mem.read_ptr(env.main_base + env.build->actor_mgr_ptr).value_or(0);
+  if (!readable(env, mgr + kActorMgrRoot, 8))
     return;
-
-  FixedVec<platform::GamePtr<void>, 64> stack{};
-  (void)stack.push_back(env.ptr(*root));
-  usize visited = 0;
-  while (!stack.empty() && visited < 1024) {
-    const auto node = stack.back();
-    stack.pop_back();
-    ++visited;
-
-    if (auto right = node.follow(kNodeRight); right.has_value())
-      (void)stack.push_back(*right);
-    if (auto left = node.follow(kNodeLeft); left.has_value())
-      (void)stack.push_back(*left);
-
-    if (auto actor = node.follow(kNodeActor); actor.has_value()) {
-      if (!visit(*actor))
+  std::array<uptr, kWalkMaxDepth> stack{};
+  int depth = 0;
+  int visits = 0;
+  uptr node = mem.read_ptr(mgr + kActorMgrRoot).value_or(0);
+  while ((node || depth) && visits < kWalkMaxVisits) {
+    while (node && depth < kWalkMaxDepth) {
+      if (!readable(env, node, 16))
         return;
+      stack[static_cast<usize>(depth++)] = node;
+      node = mem.read_ptr(node + kNodeLeft).value_or(0);
     }
-
-    auto dup = node.follow(kNodeNextDup);
-    for (int d = 0; d < 16 && dup.has_value(); ++d) {
-      if (auto da = dup->follow(kEntryActor); da.has_value()) {
-        if (!visit(*da))
+    if (node)
+      return;
+    node = stack[static_cast<usize>(--depth)];
+    for (uptr entry = node - kEntryNode; entry && visits < kWalkMaxVisits;
+         entry = mem.read_ptr(entry + kEntryNextDup).value_or(0)) {
+      ++visits;
+      if (!readable(env, entry, kEntrySize))
+        break;
+      if (const uptr actor = mem.read_ptr(entry + kEntryActor).value_or(0))
+        if (!visit(env.ptr(actor)))
           return;
-      }
-      dup = dup->follow(kEntryNextDup);
     }
+    node = mem.read_ptr(node + kNodeRight).value_or(0);
   }
 }
 
-// The vtable of a life component's timers, when it's the same as Link's own (a valid timer set).
+// The Life component itself, when its fields can be read.
+uptr life_of(const GameEnv& env, uptr actor) noexcept {
+  const uptr comps = readable(env, actor + off::kActorComponents, 8)
+                         ? env.mem->read_ptr(actor + off::kActorComponents).value_or(0)
+                         : 0;
+  const uptr life = readable(env, comps + off::kCompBase, 8)
+                        ? env.mem->read_ptr(comps + off::kCompBase).value_or(0)
+                        : 0;
+  return life && readable(env, life, kLifeReadable) ? life : 0;
+}
+
+// The life component's timed invincibility object, when it's the class Link's is.
 uptr life_timers(const GameEnv& env, uptr life) noexcept {
-  const uptr timers = env.mem->read<uptr>(life + kLifeTimers).value_or(0);
-  const uptr vt = timers >= 0x1000u ? env.mem->read<uptr>(timers).value_or(0) : 0;
-  if (vt < env.main_base || vt - env.main_base >= kMainCodeSize)
+  auto& mem = *env.mem;
+  const uptr timers = mem.read_ptr(life + kLifeTimers).value_or(0);
+  if (!readable(env, timers, kTimerSlots + kTimerSlotCount * kTimerSlotSize))
     return 0;
-  static uptr link_seen = 0, link_vt = 0;
+  const uptr vt = mem.read_ptr(timers).value_or(0);
+  if (!in_main(env, vt))
+    return 0;
   const uptr link = link_actor();
-  if (link != link_seen) {
-    link_seen = link;
-    link_vt = 0;
-    const uptr comps = link ? env.mem->read<uptr>(link + off::kActorComponents).value_or(0) : 0;
-    const uptr link_life = comps >= 0x1000u ? env.mem->read<uptr>(comps + off::kCompBase).value_or(0) : 0;
-    const uptr link_timers =
-        link_life >= 0x1000u ? env.mem->read<uptr>(link_life + kLifeTimers).value_or(0) : 0;
-    if (link_timers >= 0x1000u)
-      link_vt = env.mem->read<uptr>(link_timers).value_or(0);
-  }
-  return link_vt && vt == link_vt ? timers : 0;
+  const uptr link_life = link ? life_of(env, link) : 0;
+  const uptr link_timers = link_life ? mem.read_ptr(link_life + kLifeTimers).value_or(0) : 0;
+  if (!readable(env, link_timers, 8) || mem.read_ptr(link_timers).value_or(0) != vt)
+    return 0;
+  return timers;
 }
 
 // Whether the life component is invincible now (a timer running, or a reason in either ring);
@@ -162,8 +181,9 @@ bool life_invincible(const GameEnv& env, uptr life, bool& from_start) noexcept {
     const i32 capacity = mem.read<i32>(ring + kRingCapacity).value_or(0);
     const i32 first = mem.read<i32>(ring + kRingFirst).value_or(-1);
     const uptr data = mem.read<uptr>(ring + kRingData).value_or(0);
-    if (capacity <= 0 || count > capacity || first < 0 || first >= capacity || data < 0x1000u ||
-        (data & 3))
+    if (capacity <= 0 || count > capacity || first < 0 || first >= capacity || data == 0 ||
+        (data & 3) ||
+        !mem.is_mapped(data, static_cast<usize>(capacity) * 4u, platform::MemPerm::Read))
       continue;
     for (i32 i = 0; i < count && i < kRingLookMax; ++i)
       if (mem.read<u32>(data + static_cast<uptr>((first + i) % capacity) * 4u).value_or(0) ==
@@ -176,6 +196,8 @@ bool life_invincible(const GameEnv& env, uptr life, bool& from_start) noexcept {
 bool read_actor_info(const GameEnv& env, platform::GamePtr<void> actor, ActorInfo& info) noexcept {
   info = {};
   info.ptr = actor.addr();
+  if (!readable(env, actor.addr(), off::kActorPos + 12))
+    return false;
   if (auto id = actor.read_at<u32>(kActorId); id.has_value())
     info.id = *id;
   if (auto st = actor.read_at<u32>(kActorState); st.has_value())
@@ -184,39 +206,50 @@ bool read_actor_info(const GameEnv& env, platform::GamePtr<void> actor, ActorInf
     info.pos = *pos;
 
   if (auto name_ptr = actor.follow(kActorName); name_ptr.has_value()) {
-    u8 raw[48]{};
-    if (env.mem->read_bytes(name_ptr->addr(), std::span<u8>{raw, sizeof(raw) - 1}).has_value()) {
-      raw[sizeof(raw) - 1] = 0;
-      info.name.assign(reinterpret_cast<const char*>(raw));
+    if (const auto name = env.read_cstr<64>(name_ptr->addr()))  // (one at a region's end too)
+      info.name.assign(name->view());
+  }
+  if (info.name.empty())
+    info.name.assign("?");
+
+  // A Life component's vtable isn't required to be vt_life (Link's): an enemy's may be a kind of
+  // it. Its two parameter objects (current and max life, the value at +8) must be objects of the
+  // game's, with a vtable in main.
+  auto& mem = *env.mem;
+  const uptr addr = actor.addr();
+  const bool comps_ok = readable(env, addr + off::kActorComponents, 8);
+  const uptr comps = comps_ok ? mem.read_ptr(addr + off::kActorComponents).value_or(0) : 0;
+  const bool slot_ok = comps_ok && readable(env, comps + off::kCompBase, 8);
+  const uptr life = slot_ok ? mem.read_ptr(comps + off::kCompBase).value_or(0) : 0;
+  if (!slot_ok) {
+    info.life_read = LifeRead::NoComponents;
+  } else if (!life) {
+    info.life_read = LifeRead::NoLifeComponent;
+  } else if (!readable(env, life, kLifeMax + 8)) {
+    info.life_read = LifeRead::Unreadable;
+  } else {
+    const uptr cur = mem.read_ptr(life + kLifeCurrent).value_or(0);
+    const uptr top = mem.read_ptr(life + kLifeMax).value_or(0);
+    if (readable(env, cur, kParamValue + 4) && readable(env, top, kParamValue + 4) &&
+        in_main(env, mem.read_ptr(cur).value_or(0)) && in_main(env, mem.read_ptr(top).value_or(0))) {
+      info.hp = mem.read<i32>(cur + kParamValue).value_or(0);
+      info.max_hp = mem.read<i32>(top + kParamValue).value_or(0);
+      info.has_life = true;
+      info.life_read = LifeRead::Ok;
+    } else {
+      info.life_read = LifeRead::NoValues;
     }
   }
-
-  auto comps = actor.follow(off::kActorComponents);
-  if (comps.has_value()) {
-    if (auto death = comps->follow(kComponentsDeath); death.has_value()) {
-      auto owner = death->read_at<uptr>(kDeathActor);
-      info.killable = owner.has_value() && *owner == actor.addr();
-    }
-    if (auto life = comps->follow(off::kCompBase); life.has_value()) {
-      bool vt_ok = true;
-      if (env.build->vt_life) {
-        auto vt = life->read_at<uptr>(0);
-        vt_ok = vt.has_value() && *vt == env.main_base + env.build->vt_life;
-      }
-      if (vt_ok) {
-        auto cur = env.read_at<i32>(life->addr(), {kLifeCurrent}, kParamValue);
-        auto mx = env.read_at<i32>(life->addr(), {kLifeMax}, kParamValue);
-        if (cur.has_value() && mx.has_value()) {
-          info.hp = *cur;
-          info.max_hp = *mx;
-          info.has_life = true;
-        }
-        bool from_start = false;
-        info.invincible = life_invincible(env, life->addr(), from_start);
-        if (from_start)
-          info.killable = false;
-      }
-    }
+  if (info.has_life) {
+    bool from_start = false;
+    if (const uptr l = life_of(env, addr))
+      info.invincible = life_invincible(env, l, from_start);
+    const uptr death = readable(env, comps + kComponentsDeath, 8)
+                           ? mem.read_ptr(comps + kComponentsDeath).value_or(0)
+                           : 0;
+    const bool has_death = death && readable(env, death, kDeathActor + 8) &&
+                           mem.read_ptr(death + kDeathActor).value_or(0) == addr;
+    info.killable = !from_start && has_death;
   }
   info.killable = info.killable && info.has_life && info.max_hp > 0;
   return true;
@@ -320,11 +353,10 @@ usize actors_named(std::string_view name, std::span<uptr> out) noexcept {
   if (!env || name.empty() || out.empty())
     return 0;
   usize count = 0;
+  // Any state, as the game keeps them (an enemy still underground included).
   walk_actor_tree(env, [&](platform::GamePtr<void> actor) noexcept {
     if (count >= out.size())
       return false;
-    if (!is_running(actor))
-      return true;
     ActorInfo info{};
     if (read_actor_info(env, actor, info) && info.name.view() == name)
       out[count++] = actor.addr();
@@ -335,19 +367,22 @@ usize actors_named(std::string_view name, std::span<uptr> out) noexcept {
 
 usize actors_near_point(Vec3 center, f32 radius, std::span<ActorNear> out) noexcept {
   const auto& env = active_env();
-  if (!env || out.empty() || radius <= 0.0f)
+  if (!env || out.empty())
     return 0;
-  const f32 r2 = radius * radius;
+  const uptr link = link_actor();
   usize count = 0;
+  // Running actors with a name, Link left out.
   walk_actor_tree(env, [&](platform::GamePtr<void> actor) noexcept {
-    if (!is_running(actor))
+    if (actor.addr() == link || !is_running(actor))
+      return true;
+    const uptr name = env.mem->read_ptr(actor.addr() + kActorName).value_or(0);
+    if (!name || !env.mem->is_mapped(name, 8, platform::MemPerm::Read))
       return true;
     auto pos = actor.read_at<Vec3>(off::kActorPos);
     if (!pos.has_value())
       return true;
-    const Vec3 d = *pos - center;
-    const f32 d2 = d.len_sq();
-    if (d2 > r2)
+    const f32 distance = (*pos - center).length();
+    if (!(distance <= radius))  // (a position that isn't a number: left out)
       return true;
 
     ActorInfo info{};
@@ -356,7 +391,7 @@ usize actors_near_point(Vec3 center, f32 radius, std::span<ActorNear> out) noexc
     const ActorNear entry{
         .ptr = actor.addr(),
         .pos = info.pos,
-        .distance = fast_sqrtf(d2),
+        .distance = distance,
         .name = info.name,
         .hp = info.hp,
         .max_hp = info.max_hp,
@@ -401,20 +436,45 @@ bool actor_read(uptr target, ActorInfo& out) noexcept {
   return found;
 }
 
+void actor_combat(uptr actor, bool& invincible, bool& killable) noexcept {
+  invincible = killable = false;
+  const auto& env = active_env();
+  if (!env || !actor)
+    return;
+  ActorInfo info{};
+  bool from_start = false;
+  if (const uptr life = life_of(env, actor))
+    invincible = life_invincible(env, life, from_start);
+  if (from_start || !read_actor_info(env, env.ptr(actor), info) || !info.has_life || info.max_hp <= 0)
+    return;
+  const uptr comps = env.mem->read_ptr(actor + off::kActorComponents).value_or(0);
+  const uptr death = readable(env, comps + kComponentsDeath, 8)
+                         ? env.mem->read_ptr(comps + kComponentsDeath).value_or(0)
+                         : 0;
+  killable = death && readable(env, death, kDeathActor + 8) &&
+             env.mem->read_ptr(death + kDeathActor).value_or(0) == actor;
+}
+
 bool actor_pack_name(uptr actor, FixedString<64>& out) noexcept {
   out.clear();
   const auto& env = active_env();
-  const auto name_p = env ? env.ptr(actor).follow(kActorPackName) : platform::GamePtr<void>{};
-  const auto name = name_p ? env.read_cstr<64>(name_p->addr()) : std::nullopt;
-  // A pack name is [A-Za-z0-9_]+ and must end within 63 characters.
-  if (!name || name->empty() || name->size() >= 63)
+  const auto name_p = env && actor ? env.ptr(actor).follow(kActorPackName) : platform::GamePtr<void>{};
+  std::array<u8, 64> raw{};
+  if (!name_p || !env.mem->read_bytes(name_p->addr(), raw).has_value())
     return false;
-  for (const char c : name->view()) {
+  // A pack name is [A-Za-z0-9_]+, ended within its 64 bytes.
+  for (usize i = 0; i < raw.size(); ++i) {
+    const char c = static_cast<char>(raw[i]);
+    if (!c) {
+      if (!i)
+        return false;
+      out.assign({reinterpret_cast<const char*>(raw.data()), i});
+      return true;
+    }
     if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'))
       return false;
   }
-  out = *name;
-  return true;
+  return false;
 }
 
 std::optional<u64> actor_instance_id(uptr actor) noexcept {
@@ -506,7 +566,7 @@ bool actor_layout_string(uptr actor, std::string_view key, FixedString<64>& out)
   auto node_off = pre->read_at<u32>(kPreDynamic + 8u);
   auto node_type = pre->read_at<u32>(kPreDynamic + 12u);
   if (!file.has_value() || !node_off.has_value() || !node_type.has_value() || *file == 0 ||
-      (*file & 3u) != 0 || *node_type != kBymlDict) {
+      (*file & 3u) != 0 || (*node_off & 3u) != 0 || *node_type != kBymlDict) {
     return false;
   }
   auto magic = env.ptr<u32>(*file).read();
@@ -552,17 +612,29 @@ ActorKillResult actor_kill(uptr actor) noexcept {
   if (actor == link_actor())
     return ActorKillResult::NotAllowed;
 
-  if (const auto death = env.follow(actor, {off::kActorComponents, kComponentsDeath})) {
-    if (env.read_ptr(*death + kDeathActor) == actor) {
-      uptr death_addr = *death;
-      const bool ok = call_game<bool(uptr*, u32, u32)>(env.main_base, env.build->death_request,
-                                                       &death_addr, kDeathFallIntoAbyss, 0u);
-      return ok ? ActorKillResult::Death : ActorKillResult::DeathRefused;
-    }
+  auto& mem = *env.mem;
+  const uptr comps = readable(env, actor + off::kActorComponents, 8)
+                         ? mem.read_ptr(actor + off::kActorComponents).value_or(0)
+                         : 0;
+  uptr death = readable(env, comps + kComponentsDeath, 8)
+                   ? mem.read_ptr(comps + kComponentsDeath).value_or(0)
+                   : 0;
+  if (death && readable(env, death, kDeathActor + 8) &&
+      in_main(env, mem.read_ptr(death).value_or(0)) &&
+      mem.read_ptr(death + kDeathActor).value_or(0) == actor) {
+    const bool ok = call_game<bool(uptr*, u32, u32)>(env.main_base, env.build->death_request,
+                                                     &death, kDeathFallIntoAbyss, 0u);
+    platform::log_printf("actors: death request (FallIntoAbyss) to %s %#lx: %s", info.name.c_str(),
+                         static_cast<unsigned long>(actor), ok ? "taken" : "refused");
+    return ok ? ActorKillResult::Death : ActorKillResult::DeathRefused;
   }
   if (!is_deletable_name(info.name.view()))
     return ActorKillResult::NotAllowed;
-  return delete_actor(env, actor) ? ActorKillResult::Deleted : ActorKillResult::DeleteRefused;
+  const bool ok = delete_actor(env, actor);
+  platform::log_printf("actors: delete request to %s %#lx (no Death component): %s",
+                       info.name.c_str(), static_cast<unsigned long>(actor),
+                       ok ? "taken" : "refused");
+  return ok ? ActorKillResult::Deleted : ActorKillResult::DeleteRefused;
 }
 
 ActorKillResult actor_despawn(uptr actor) noexcept {
@@ -577,7 +649,10 @@ ActorKillResult actor_despawn(uptr actor) noexcept {
       !(is_deletable_name(n) || n.starts_with("Enemy_") || n.starts_with("Animal_"))) {
     return ActorKillResult::NotAllowed;
   }
-  return delete_actor(env, actor) ? ActorKillResult::Deleted : ActorKillResult::DeleteRefused;
+  const bool ok = delete_actor(env, actor);
+  platform::log_printf("actors: despawn (delete request) to %s %#lx: %s", info.name.c_str(),
+                       static_cast<unsigned long>(actor), ok ? "taken" : "refused");
+  return ok ? ActorKillResult::Deleted : ActorKillResult::DeleteRefused;
 }
 
 bool actor_remove(uptr actor) noexcept {
@@ -585,7 +660,10 @@ bool actor_remove(uptr actor) noexcept {
   ActorInfo info{};
   if (!env || !actor_read(actor, info) || actor == link_actor())
     return false;
-  return delete_actor(env, actor);
+  const bool ok = delete_actor(env, actor);
+  platform::log_printf("actors: delete request to %s %#lx: %s", info.name.c_str(),
+                       static_cast<unsigned long>(actor), ok ? "taken" : "refused");
+  return ok;
 }
 
 bool actor_spawn(std::string_view name, Vec3 pos, f32 yaw_degrees, u32* result) noexcept {
@@ -650,7 +728,10 @@ bool actor_own_horse(uptr horse) noexcept {
     return false;
   call_game<void(uptr, uptr)>(env.main_base, env.build->owned_horse_register, mgr, horse);
   auto owned_id = env.ptr<u32>(mgr + kHorseMgrOwned).read();
-  return owned_id.has_value() && *owned_id == info.id;
+  const bool owned = owned_id.has_value() && *owned_id == info.id;
+  platform::log_printf("actors: %s %#lx as the owned horse: %s", info.name.c_str(),
+                       static_cast<unsigned long>(horse), owned ? "taken" : "refused");
+  return owned;
 }
 
 bool actor_calm_horse(uptr horse) noexcept {
@@ -664,17 +745,6 @@ bool actor_calm_horse(uptr horse) noexcept {
   if (!bits || (*bits & kQuadrupedCanRodeo) == 0)
     return false;
   return env.mem->write<u32>(*quad + kQuadrupedBits, *bits & ~kQuadrupedCanRodeo).has_value();
-}
-
-uptr actor_component(platform::IMemory& mem, uptr actor, u32 comp_off) noexcept {
-  const auto aligned = [&](uptr addr) noexcept -> uptr {
-    const auto p = mem.read_ptr(addr);
-    return (p && *p >= 0x1000u && (*p & 7u) == 0) ? *p : 0;
-  };
-  if (actor < 0x1000u || (actor & 7u) != 0)
-    return 0;
-  const uptr comps = aligned(actor + off::kActorComponents);
-  return comps ? aligned(comps + comp_off) : 0;
 }
 
 }  // namespace gz::game

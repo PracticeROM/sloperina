@@ -7,6 +7,7 @@
 #include "app/binds.hpp"
 #include "app/settings.hpp"
 #include "app/ui/menu.hpp"
+#include "platform/log.hpp"
 
 namespace gz::app {
 
@@ -42,8 +43,8 @@ class MenuBuilder {
 
   MenuBuilder& blank() noexcept { return label("", false); }
 
+  // A return row: not indented, and the group goes on after it.
   MenuBuilder& back(std::string_view text = "return") noexcept {
-    grouping_ = false;
     push(MenuItem{.label = text, .indent = 0, .data = BackData{}});
     return *this;
   }
@@ -62,13 +63,15 @@ class MenuBuilder {
     const auto sub_id = sys_.create_page(title);
     if (!sub_id.has_value())
       return MenuBuilder(sys_, kNoPage);
-    push(item(title, SubmenuData{.target_page = *sub_id}));
+    if (push(item(title, SubmenuData{.target_page = *sub_id})))
+      sys_.link_page(*sub_id, page_id_);
     return MenuBuilder(sys_, *sub_id);
   }
 
   // A submenu row opening the existing page `target`.
   MenuBuilder& submenu_link(std::string_view title, u16 target) noexcept {
-    push(item(title, SubmenuData{.target_page = target}));
+    if (push(item(title, SubmenuData{.target_page = target})))
+      sys_.link_page(target, page_id_);
     return *this;
   }
 
@@ -88,13 +91,9 @@ class MenuBuilder {
     return *this;
   }
 
-  // A toggle backed by a persisted setting: also marks the settings file dirty on change.
-  MenuBuilder& setting_toggle(std::string_view text, bool& bound,
-                              SmallAction<16> on_change = {}) noexcept {
-    return toggle(text, bound, [on_change]() noexcept {
-      core_settings().dirty = true;
-      on_change();
-    });
+  // A toggle backed by a setting in settings.ini.
+  MenuBuilder& setting_toggle(std::string_view text, bool& bound, SmallAction<> on_change = {}) noexcept {
+    return toggle(text, bound, on_change);
   }
 
   MenuBuilder& check(std::string_view text, SmallFn<bool(), 16> get,
@@ -143,20 +142,40 @@ class MenuBuilder {
     return *this;
   }
 
-  // Choices backed by a persisted setting: also mark the settings file dirty on change.
+  // Choices backed by a setting in settings.ini.
   template <typename T>
     requires(std::same_as<T, i32> || std::is_enum_v<T>)
   MenuBuilder& setting_choice(std::string_view text, T& bound,
                               std::span<const std::string_view> options,
-                              SmallAction<16> on_change = {}) noexcept {
-    return choice(text, bound, options, [on_change]() noexcept {
-      core_settings().dirty = true;
-      on_change();
-    });
+                              SmallAction<> on_change = {}) noexcept {
+    return choice(text, bound, options, on_change);
   }
 
   MenuBuilder& action(std::string_view text, SmallAction<> fn) noexcept {
     push(item(text, ActionData{.fn = fn}));
+    return *this;
+  }
+
+  // A number read and written through `get` / `set` (kNumUnknown: not known), from `min_v` up to
+  // `max` (none: no maximum); `fill` runs on L.
+  MenuBuilder& number(std::string_view text, SmallFn<i32(), 16> get, SmallFn<void(i32), 16> set,
+                      i32 min_v = 0, SmallFn<i32(), 16> max = {}, SmallAction<16> fill = {}) noexcept {
+    push(item(text, NumberData{.get = get, .set = set, .max = max, .min_val = min_v, .fill = fill}));
+    return *this;
+  }
+
+  // An action row with a value shown after its label.
+  MenuBuilder& action_value(std::string_view text, SmallAction<> fn,
+                            SmallFn<void(StringSink&), 16> value) noexcept {
+    push(item(text, ActionData{.fn = fn, .text = value}));
+    return *this;
+  }
+
+  // Buttons in a row: `n_parts` buttons, d-left/right picks one, L presses it (`press(part)`);
+  // `line` writes the row's text.
+  MenuBuilder& buttons(std::string_view text, u8 n_parts, SmallFn<void(int), 16> press,
+                       SmallFn<void(StringSink&), 16> line = {}) noexcept {
+    push(item(text, ButtonsData{.press = press, .text = line, .n_parts = n_parts}));
     return *this;
   }
 
@@ -177,6 +196,74 @@ class MenuBuilder {
   }
 
   // --- Modifiers of the last row ---------------------------------------------------------------
+
+  // The name in the notice when the row changes ("": no notice).
+  MenuBuilder& log_label(std::string_view text) noexcept {
+    if (MenuItem* it = last_item())
+      it->log_label = text;
+    return *this;
+  }
+
+  // The hint while the row is being edited (MenuSystem::start_edit without a hint); `alone`: the
+  // menu then shows only it.
+  MenuBuilder& edit_hint(std::string_view text, bool alone = false) noexcept {
+    if (MenuItem* it = last_item()) {
+      it->edit_hint = text;
+      it->edit_alone = alone;
+    }
+    return *this;
+  }
+
+  // A value shown after a checkbox's or an action's label.
+  MenuBuilder& value(SmallFn<void(StringSink&), 16> fn) noexcept {
+    if (auto* t = last_as<ToggleData>())
+      t->text = fn;
+    else if (auto* a = last_as<ActionData>())
+      a->text = fn;
+    return *this;
+  }
+
+  // d-up/down on the row first go to `fn`, which returns true if it used them.
+  MenuBuilder& on_move(SmallFn<bool(int), 16> fn) noexcept {
+    if (MenuItem* it = last_item())
+      it->on_move = fn;
+    return *this;
+  }
+
+  // The part of the row's line that shows the cursor while selected.
+  MenuBuilder& item_cursor(MenuCursorFn fn) noexcept {
+    if (MenuItem* it = last_item())
+      it->cursor = fn;
+    return *this;
+  }
+
+  // A buttons row's hint for each part; `repeat`: L held presses again; `first`: moved onto, the
+  // first part is picked.
+  MenuBuilder& part_hints(std::span<const std::string_view> hints, bool repeat = false,
+                          bool first = false) noexcept {
+    if (auto* b = last_as<ButtonsData>()) {
+      b->part_hints = hints;
+      b->press_repeat = repeat;
+      b->first_part = first;
+    }
+    return *this;
+  }
+
+  // A buttons row's part picked when the page is built (as import/export starts on export).
+  MenuBuilder& start_part(u8 part) noexcept {
+    if (auto* b = last_as<ButtonsData>())
+      b->part = part < b->n_parts ? part : u8{0};
+    return *this;
+  }
+
+  // A number's value as shown (in place of the number; no "/ max" then).
+  MenuBuilder& number_format(void (*fn)(i32 val, StringSink& out) noexcept) noexcept {
+    if (auto* nd = last_as<NumberData>())
+      nd->format = fn;
+    else if (auto* ir = last_as<IntRangeData>())
+      ir->format = fn;
+    return *this;
+  }
 
   MenuBuilder& hint(std::string_view text) noexcept {
     if (MenuItem* it = last_item())
@@ -263,6 +350,28 @@ class MenuBuilder {
     return *this;
   }
 
+  // A page of text: d-up/down scroll it, L presses its selected row (the return).
+  MenuBuilder& scroll_text(bool on = true) noexcept {
+    if (MenuPage* p = page())
+      p->scroll_text = on;
+    return *this;
+  }
+
+  // A list inside the page: rows [first, + rows) show `items` things from `top` on, with a scroll
+  // bar of their own; the panel is kept as wide as `widest` (at `indent`).
+  MenuBuilder& inner_list(i32 first, i32 rows, i32 items, i32 top, std::string_view widest = {},
+                          u8 indent = 0) noexcept {
+    if (MenuPage* p = page()) {
+      p->inner_first = first;
+      p->inner_rows = rows;
+      p->inner_items = items;
+      p->inner_top = top;
+      p->inner_widest = widest;
+      p->inner_indent = indent;
+    }
+    return *this;
+  }
+
   MenuBuilder& footer_rows(usize n) noexcept {
     if (MenuPage* p = page())
       p->footer = n;
@@ -276,8 +385,6 @@ class MenuBuilder {
   }
 
  private:
-  static void mark_dirty() noexcept { core_settings().dirty = true; }
-
   MenuPage* page() const noexcept { return sys_.page(page_id_); }
 
   MenuItem item(std::string_view text, MenuItemPayload data) const noexcept {
@@ -286,7 +393,17 @@ class MenuBuilder {
 
   bool push(const MenuItem& it) noexcept {
     MenuPage* p = page();
-    return p && p->items.push_back(it);
+    if (!p)
+      return false;
+    if (p->items.full()) {  // said in the log each time: which of the two limits it met
+      if (p->items.size() >= kMaxItemsPerPage)
+        platform::log_printf("menu %.*s: more than %d items", static_cast<int>(p->title.size()), p->title.data(),
+                             static_cast<int>(kMaxItemsPerPage));
+      else
+        platform::log_printf("menu pool full (%.*s)", static_cast<int>(p->title.size()), p->title.data());
+      return false;
+    }
+    return p->items.push_back(it);
   }
 
   MenuItem* last_item() noexcept {

@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <variant>
 
 #include "core/alloc.hpp"
@@ -50,8 +52,48 @@ static void test_fixed_string_and_parse() {
   assert(fmt == "-12.35");
   fmt.clear();
   fmt.cat(Fixed{-0.0001, 2});
-  assert(fmt == "0.00");
+  assert(fmt == "-0.00");
   fmt.clear();
+  // Fixed is printf's "%.*f", digit for digit: ties to even on the exact binary value, the sign of
+  // anything negative, every digit of large values, inf and nan.
+  {
+    const auto same = [](f64 v, int d) {
+      FixedString<512> ours;
+      ours.cat(Fixed{v, d});
+      std::array<char, 512> want{};
+      std::snprintf(want.data(), want.size(), "%.*f", d, v);
+      if (ours.view() != std::string_view(want.data())) {
+        std::printf("Fixed{%a, %d}: %s, printf %s\n", v, d, ours.c_str(), want.data());
+        assert(false);
+      }
+    };
+    const f64 kCases[] = {0.0,     -0.0,    0.5,     1.5,     2.5,      -2.5,    0.125,
+                          0.375,   2.675,   1.005,   -0.004,  -0.0004,  0.0005,  -0.4,
+                          123.456, 9.9995,  99.5,    999999.5, 1e15,    -1e15,   1.5e15,
+                          3e16,    1e20,    -2.5e22, 3.4028234663852886e38, 1.7976931348623157e308,
+                          5e-324,  -5e-324, 2.2250738585072014e-308, 0.1,  1.0 / 3,  -2.0 / 3,
+                          4294967295.5, 18446744073709551616.0, 0.05, 0.15, 0.25, 0.35};
+    for (const f64 v : kCases)
+      for (int d = 0; d <= 9; ++d)
+        same(v, d);
+    u64 x = 0x9E3779B97F4A7C15ull;
+    for (int i = 0; i < 20000; ++i) {  // random values of every size, and halves at 0..3 places
+      x ^= x << 13;
+      x ^= x >> 7;
+      x ^= x << 17;
+      const f64 v = std::bit_cast<f64>(x);
+      if (v == v)
+        same(v, static_cast<int>(x % 7));
+      const f64 h = (static_cast<f64>(static_cast<i64>(x % 2000001) - 1000000) + 0.5) /
+                    static_cast<f64>(1u << (x >> 40 & 3));
+      same(h, static_cast<int>(x >> 50 & 3));
+      same(static_cast<f64>(static_cast<f32>(h)), 3);
+    }
+    same(std::numeric_limits<f64>::infinity(), 2);
+    same(-std::numeric_limits<f64>::infinity(), 0);
+    same(std::numeric_limits<f64>::quiet_NaN(), 3);
+    same(-std::numeric_limits<f64>::quiet_NaN(), 3);
+  }
   fmt.cat(Pad{7, 3, '0'});
   assert(fmt == "007");
   fmt.clear();
@@ -108,6 +150,28 @@ static void test_allocators() {
   pool.free(b);
   pool.free(a);
   pool.free(c);
+  assert(pool.free_bytes() == initial_free);
+
+  // The pool: 16-byte headers, best fit, a freed block merged with both neighbours.
+  assert(initial_free == 1024 - 16);
+  u8* m1 = static_cast<u8*>(pool.alloc(64));
+  u8* m2 = static_cast<u8*>(pool.alloc(256));
+  u8* m3 = static_cast<u8*>(pool.alloc(64));
+  u8* m4 = static_cast<u8*>(pool.alloc(128));
+  u8* m5 = static_cast<u8*>(pool.alloc(16));
+  assert(m2 == m1 + 64 + 16 && m3 == m2 + 256 + 16 && m4 == m3 + 64 + 16);
+  pool.free(m2);
+  pool.free(m4);
+  u8* q = static_cast<u8*>(pool.alloc(100));  // the 128 hole fits best (first fit would take the 256 one)
+  assert(q == m4);
+  pool.shrink(q, 32);  // the tail goes back
+  assert(pool.would_fit(256, [](const void*) noexcept { return false; }));
+  assert(!pool.would_fit(600, [](const void*) noexcept { return false; }));
+  assert(pool.would_fit(600, [&](const void* blk) noexcept { return blk == m3 || blk == q || blk == m5; }));
+  pool.free(m1);
+  pool.free(m3);
+  pool.free(q);
+  pool.free(m5);
   assert(pool.free_bytes() == initial_free);
 }
 

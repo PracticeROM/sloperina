@@ -81,7 +81,19 @@ bool pouch_equip_shield_now(std::string_view item) noexcept;
 // Reads (and optionally sets) one of the 4 item button Enum slots (0..3).
 bool pouch_button(usize slot, std::string_view choice, u32* prev_out = nullptr) noexcept;
 
-// Computes the current tier level of an upgrade from PouchData stock counts (-1 if unknown).
+// The upgrade's level from the pouch: the level whose items are exactly the ones held, else the
+// level with the most items all held; 0 when none is held, -1 when no level fits.
 i32 upgrade_level(UpgradeKind kind) noexcept;
+// Every pouch item the upgrade uses, once each; returns how many.
+usize upgrade_pouch_items(UpgradeKind kind, std::array<std::string_view, 8>& out) noexcept;
+bool upgrade_level_has(UpgradeKind kind, usize level, std::string_view item) noexcept;
+
+// Link's equipment component (its vtable and owner checked), and the pouch manager owning it
+// while that component is Link's (0 when not found).
+uptr link_equip_component() noexcept;
+uptr link_equip_owner() noexcept;
+// The game's EquipSlot(component, slot) (slot 0xD: EquipOcarina) and re-apply of all worn gear.
+void equip_slot_now(uptr component, i32 slot) noexcept;
+void equip_all_now(uptr owner) noexcept;
 
 }  // namespace gz::game

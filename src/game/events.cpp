@@ -9,6 +9,7 @@
 #include "game/offsets.hpp"
 #include "game/patch_abi.hpp"
 #include "platform/libc_imports.hpp"
+#include "platform/log.hpp"
 #include "platform/memory.hpp"
 
 namespace gz::game {
@@ -56,6 +57,30 @@ bool add_param(std::string_view name, u32 type, const void* value) noexcept {
   return true;
 }
 
+// The event manager's fields: its running event, its flags, the running event's name and that string's
+// capacity.
+constexpr u32 kMgrEvent = 0x68;
+constexpr u32 kMgrFlags = 0xB8;
+constexpr u32 kMgrBusy = 1u << 14;
+constexpr u32 kMgrEventName = 0xC0;
+constexpr u32 kMgrEventNameCap = 0xC8;
+
+// What the manager's acceptance (1.1.1 main+0xD7A9D0) refuses on: its flags' bit 0, the running event's
+// name other than the request's, or any running event for a request that isn't a sub-event.
+void log_refusal(const GameEnv& env, uptr manager) noexcept {
+  const u32 flags = env.read_or<u32>(manager + kMgrFlags);
+  const uptr name = env.read_or<uptr>(manager + kMgrEventName);
+  const u32 cap = env.read_or<u32>(manager + kMgrEventNameCap);
+  FixedString<64> pending("?");
+  if (name && cap) {
+    if (const auto text = env.read_cstr<64>(name)) {
+      pending.assign(sv_slice(text->view(), 0, cap - 1));
+    }
+  }
+  platform::log_printf("event request refused with manager flags %x, running event \"%s\", event running %d",
+                       static_cast<unsigned>(flags), pending.c_str(), env.read_or<uptr>(manager + kMgrEvent) != 0 ? 1 : 0);
+}
+
 template <typename SetupFn>
 bool submit_event_request(std::string_view event_name, SetupFn&& setup) noexcept {
   const auto& env = active_env();
@@ -81,22 +106,23 @@ bool submit_event_request(std::string_view event_name, SetupFn&& setup) noexcept
   if (!setup(env))
     return false;
 
-  return call_game<bool(void*, void*)>(env.main_base, env.build->event_req_submit,
-                                       reinterpret_cast<void*>(mgr->addr()), g_request.data());
+  const bool ok = call_game<bool(void*, void*)>(env.main_base, env.build->event_req_submit,
+                                                reinterpret_cast<void*>(mgr->addr()), g_request.data());
+  if (!ok)
+    log_refusal(env, mgr->addr());
+  return ok;
 }
 
-constexpr u32 kMgrEvent = 0x68;
-constexpr u32 kMgrFlags = 0xB8;
-constexpr u32 kMgrBusy = 1u << 14;
 constexpr isize kFlowCountOff = -8;
 constexpr u32 kFlowIndexOff = 0x60;
-constexpr u32 kFlowNameOff = 0x28;
+constexpr u32 kFlowNameOff = 0x8;
 constexpr u32 kFlowPlayer = 0x220;
 constexpr u32 kFlowFlags = 0x3B8;
 constexpr u64 kFlowTimeline = 1ull << 25;
 constexpr u64 kFlowStop = 1ull << 11;
 constexpr u32 kEventEndRequested = 0xF24;
 constexpr u32 kPlayerRequests = 0x28;
+constexpr u32 kPlayerState = 0x2C;
 constexpr u32 kPlayerSkipReq = 1u << 5;
 constexpr u32 kPlayerSkipSlot = 11;
 
@@ -118,7 +144,9 @@ struct FlowTable {
   }
 };
 
-std::optional<FlowTable> read_flow_table(const GameEnv& env) noexcept {
+// `need_current`: the current index must name one of the flows (the name and the end read it; the
+// skip walks every flow and doesn't).
+std::optional<FlowTable> read_flow_table(const GameEnv& env, bool need_current = true) noexcept {
   const uptr mgr = event_manager(env);
   if (!mgr)
     return std::nullopt;
@@ -131,28 +159,51 @@ std::optional<FlowTable> read_flow_table(const GameEnv& env) noexcept {
   auto count = mem.read<i32>(static_cast<uptr>(static_cast<isize>(flows_at) + kFlowCountOff));
   auto cur = mem.read<u32>(flows_at + kFlowIndexOff);
   if (!flows || *flows < 0x1000u || !count || *count < 1 || *count > 64 || !cur ||
-      *cur >= static_cast<u32>(*count)) {
+      (need_current && *cur >= static_cast<u32>(*count))) {
     return std::nullopt;
   }
   return FlowTable{*ev, *flows, *count, *cur};
 }
 
-// Asks the flow's timeline player to skip, if the flow is playing a timeline.
-EventSkip skip_timeline(platform::IMemory& mem, uptr flow) noexcept {
+// The flow's name, "?" when it has none.
+FixedString<64> flow_name(const GameEnv& env, uptr flow) noexcept {
+  const uptr name = env.mem->read_ptr(flow + kFlowNameOff).value_or(0);
+  auto text = name ? env.read_cstr<64>(name).value_or(FixedString<64>{}) : FixedString<64>{};
+  if (text.empty())
+    text.assign("?");
+  return text;
+}
+
+// Asks the flow's timeline player to skip, if the flow is playing a timeline; with `log`, a line
+// about the flow (flow i of the table's).
+EventSkip skip_timeline(const GameEnv& env, uptr flow, const FlowTable& table, u32 i,
+                        bool log) noexcept {
+  auto& mem = *env.mem;
   auto flags = mem.read<u64>(flow + kFlowFlags);
   auto player = mem.read_ptr(flow + kFlowPlayer);
   if (!flags || !player || *player < 0x1000u)
     return EventSkip::None;
   const uptr vt = mem.read_ptr(*player).value_or(0);
   const uptr fn = vt >= 0x1000u ? mem.read_ptr(vt + kPlayerSkipSlot * 8u).value_or(0) : 0;
-  if (fn < 0x1000u)
+  const auto state = mem.read<u32>(*player + kPlayerState);
+  auto requests = mem.read<u32>(*player + kPlayerRequests);
+  if (fn < 0x1000u || !state || !requests)
     return EventSkip::None;
-  if ((*flags & kFlowTimeline) == 0)
+  const bool timeline = (*flags & kFlowTimeline) != 0;
+  if (timeline) {
+    reinterpret_cast<void (*)(uptr)>(fn)(*player);
+    requests = mem.read<u32>(*player + kPlayerRequests).value_or(*requests);
+  }
+  if (log)
+    platform::log_printf(
+        "eventskip: flow %u/%u%s %s: flags %llx, player state %u, requests %x, player vtable main+%lx",
+        static_cast<unsigned>(i) + 1, static_cast<unsigned>(table.count),
+        i == table.cur ? " (current)" : "", flow_name(env, flow).c_str(),
+        static_cast<unsigned long long>(*flags), static_cast<unsigned>(*state),
+        static_cast<unsigned>(*requests), static_cast<unsigned long>(vt - env.main_base));
+  if (!timeline)
     return EventSkip::NoTimeline;
-  reinterpret_cast<void (*)(uptr)>(fn)(*player);
-  return (mem.read<u32>(*player + kPlayerRequests).value_or(0) & kPlayerSkipReq) != 0
-             ? EventSkip::Timeline
-             : EventSkip::Refused;
+  return (*requests & kPlayerSkipReq) != 0 ? EventSkip::Timeline : EventSkip::Refused;
 }
 
 }  // namespace
@@ -173,20 +224,23 @@ FixedString<64> current_event_flow_name() noexcept {
   if (!flow)
     return {};
   const auto name = env.mem->read_ptr(flow + kFlowNameOff);
-  if (!name || *name < 0x1000u)
+  if (!name || *name == 0)
     return {};
-  return env.read_cstr<64>(*name).value_or(FixedString<64>{});
+  auto text = env.read_cstr<64>(*name).value_or(FixedString<64>{});
+  if (text.empty())
+    text.assign("?");
+  return text;
 }
 
-EventSkip skip_event_timelines() noexcept {
+EventSkip skip_event_timelines(bool log) noexcept {
   const auto& env = active_env();
-  const auto table = read_flow_table(env);
+  const auto table = read_flow_table(env, false);
   if (!table)
     return EventSkip::None;
   EventSkip best = EventSkip::None;
   for (i32 i = 0; i < table->count; ++i)
     if (const uptr flow = table->flow(*env.mem, static_cast<u32>(i))) {
-      const EventSkip r = skip_timeline(*env.mem, flow);
+      const EventSkip r = skip_timeline(env, flow, *table, static_cast<u32>(i), log);
       if (r > best)
         best = r;
     }
@@ -209,7 +263,7 @@ bool end_current_event() noexcept {
 }
 
 EventSkip skip_current_event() noexcept {
-  const EventSkip r = skip_event_timelines();
+  const EventSkip r = skip_event_timelines(true);
   if (r != EventSkip::NoTimeline)
     return r;
   return end_current_event() ? EventSkip::Ended : EventSkip::None;

@@ -1,6 +1,5 @@
 #include "core/binary.hpp"
 #include "features/views/voidmap.hpp"
-#include "features/views/airwall_geom.hpp"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +8,7 @@
 #include <optional>
 #include <utility>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
@@ -308,7 +308,8 @@ bool open_chunk(uptr addr, Chunk& c) noexcept {
   return true;
 }
 
-// `width` bits of record `index`, lowest first.
+// `width` bits of record `index`, lowest first (a field is short: it's in two bytes, at any byte
+// address).
 u32 field_bits(const Field& f, u32 index, u32 width) noexcept {
   const u64 bit = static_cast<u64>(index) * f.bits + static_cast<u32>(f.first);
   const auto two = game::read_opt<u16>(g.mem, f.data + static_cast<uptr>(bit >> 3));
@@ -656,7 +657,10 @@ std::optional<LinkState> link_state() noexcept {
   const uptr parts = actor ? game::read_ptr(g.mem, actor + game::off::kActorComponents) : 0;
   const uptr player = parts ? game::read_ptr(g.mem, parts + game::off::kCompPlayer) : 0;
   const uptr probe = parts ? game::read_ptr(g.mem, parts + game::off::kCompProbe) : 0;
-  if (!player || !probe)
+  // The probe's fields read are all within flags .. height: none unless all can be read.
+  if (!player || !probe ||
+      !g.mem->is_mapped(probe + kProbeFlags, kProbeHeight + sizeof(f32) - kProbeFlags,
+                        platform::MemPerm::Read))
     return std::nullopt;
   const auto pos = game::read_opt<Vec3>(g.mem, actor + kActorPos);
   const auto flags = game::read_opt<u32>(g.mem, player + kPlayerGroundFlags);
@@ -673,8 +677,9 @@ std::optional<LinkState> link_state() noexcept {
   s.aabb_min = game::read_or<Vec3>(g.mem, probe + kProbeAabbMin);
   const Vec3& mn = s.aabb_min;
   const Vec3& mx = s.aabb_max;
-  s.has_bounds = mn.x < mx.x && mn.z < mx.z && mn.bounded(game::kPlausibleCoord) &&
-                 mx.bounded(game::kPlausibleCoord);
+  // The box's top isn't looked at: the game doesn't use it.
+  s.has_bounds = mn.x < mx.x && mn.z < mx.z && mn.x > -1e6f && mx.x < 1e6f && mn.y > -1e6f &&
+                 mn.y < 1e6f && mn.z > -1e6f && mx.z < 1e6f;
   const uptr owner = game::read_ptr(g.mem, probe + kProbeOwner);
   const uptr cfg = owner ? game::read_ptr(g.mem, owner + kProbeOwnerCfg) : 0;
   if (cfg && (game::read_or<u8>(g.mem, cfg + kProbeCfgReady) & 1u)) {
@@ -1210,38 +1215,12 @@ void column_faces(render::BudgetedOverlay& e, const LinkState& s) noexcept {
   }
 }
 
-// The placed void areas (air walls of kind 3); the deepest one Link is in, red.
-void draw_areas(render::Overlay3D& ov, std::optional<Vec3> link_pos, bool xray) noexcept {
-  const airmap_t* am = find_airmap(wall_maps(), game::current_map().view());
-  if (!am)
-    return;
-  int inside = -1;
-  f32 deepest = 0.0f;
-  for (int i = 0; link_pos && i < am->n; ++i) {
-    const airwall_t& w = data_airwalls[am->first + i];
-    if (w.kind != 3)
-      continue;
-    const f32 pen = wall_penetration(w, data_airshapes, *link_pos);
-    if (pen > deepest) {
-      deepest = pen;
-      inside = i;
-    }
-  }
-  for (int i = 0; i < am->n; ++i) {
-    const airwall_t& w = data_airwalls[am->first + i];
-    if (w.kind != 3)
-      continue;
-    const u32 rgb = i == inside ? render::palette::kInside : render::palette::kVoidArea;
-    draw_wall(ov, w, data_airshapes, rgb, !xray,
-              render::palette::with_alpha(rgb, render::palette::kFaceAlpha));
-  }
-}
-
 }  // namespace
 
 constinit VoidMapFeature g_voidmap{};
 
 void VoidMapFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::VoidMap);
   ++g.frames;
   if (!shown)
     return;
@@ -1277,9 +1256,6 @@ void VoidMapFeature::on_overlay(render::Overlay3D& ov) noexcept {
         nearest_edges(e, *s, static_cast<int>(e.lines_left()));
     }
   }
-
-  if (show_areas)
-    draw_areas(ov, s ? std::optional<Vec3>(s->pos) : game::link_drawn_pos(), xray);
 }
 
 void VoidMapFeature::on_frame(bool) noexcept {
@@ -1306,22 +1282,23 @@ void VoidMapFeature::on_frame(bool) noexcept {
 void VoidMapFeature::status_text(StringSink& out) const noexcept {
   const auto env = game::active_env();
   if (!env.valid()) {
-    out.cat("not known for this game version");
+    out.cat(app::tr("not known for this game version"));
     return;
   }
   const auto s = map_manager(env) ? link_state() : std::nullopt;
   if (!s) {
-    out.cat("no ground map here");
+    out.cat(app::tr("no ground map here"));
   } else if (s->flags & kFlagDeadlyCell) {
-    out.cat(s->outside ? "VOID  outside the map's box" : "VOID  deadly cell");
+    out.cat(app::tr(s->outside ? "VOID  outside the map's box" : "VOID  deadly cell"));
   } else if (s->flags & kFlagFarFromGround) {
-    out.cat("VOID  far from the ground");
+    out.cat(app::tr("VOID  far from the ground"));
   } else if (s->on_map) {
-    out.cat("on the map");
+    out.cat(app::tr("on the map"));
   } else if (s->has_point) {
-    out.cat("off the map  ", Fixed{s->level, 1}, " of ", Fixed{kVoidDistance, 1});
+    app::trf(out, "off the map  %.1f of %.1f", static_cast<double>(s->level),
+             static_cast<double>(kVoidDistance));
   } else {
-    out.cat("off the map  no ground found");
+    out.cat(app::tr("off the map  no ground found"));
   }
 }
 
@@ -1329,42 +1306,55 @@ void VoidMapFeature::on_menu(app::MenuBuilder& root) noexcept {
   root.submenu("scene").submenu("void out", [this](app::MenuBuilder& m) {
     m.setting_toggle("show", shown)
         .hint("where the game's ground map voids link, round link")
+        .log_label("void out:")
         .setting_toggle("edge of the ground map", show_ground)
         .hint("white: past it the game finds nothing under link")
+        .log_label("void out, ground edge:")
         .indent(2)
         .setting_toggle("deadly cells", show_deadly)
         .hint("red: anywhere in one of these columns link voids at once")
+        .log_label("void out, deadly cells:")
         .indent(2)
         .setting_toggle("8 unit fence", show_ring)
         .hint("orange: off the map link voids on leaving it")
+        .log_label("void out, fence:")
         .indent(2)
         .setting_toggle("where the fence moves", show_shift)
         .hint("green: the fence moves here   red: it stays where it is")
+        .log_label("void out, fence ground:")
         .indent(2)
         .setting_toggle("void areas", show_areas)
         .hint("purple: placed in the map, link voids inside one   red: link is in it")
+        .log_label("void out, areas:")
         .indent(2)
         .setting_toggle("map's outer box", show_bounds)
         .hint("cyan: 5 units past the ground map's box (sides and floor) link voids")
+        .log_label("void out, outer box:")
         .indent(2)
         .setting_toggle("through the scenery", xray)
         .hint("also where the scenery is in front of them (the game's style)")
+        .log_label("void out through the scenery:")
         .indent(2)
         .back("return")
-        .dynamic_value("link", [this](StringSink& out) noexcept { status_text(out); }, false)
+        .dynamic_value("", [this](StringSink& out) noexcept {
+          FixedString<64> text;
+          auto ts = text.sink();
+          status_text(ts);
+          app::trf(out, "link   %s", text.c_str());
+        })
         .footer_rows(1);
   });
 }
 
 void VoidMapFeature::on_settings(app::SettingsVisitor& s) noexcept {
-  s.visit("voidmap_shown", shown);
-  s.visit("voidmap_ground", show_ground);
-  s.visit("voidmap_deadly", show_deadly);
-  s.visit("voidmap_ring", show_ring);
-  s.visit("voidmap_shift", show_shift);
-  s.visit("voidmap_areas", show_areas);
-  s.visit("voidmap_bounds", show_bounds);
-  s.visit("voidmap_xray", xray);
+  s.visit("voids_shown", shown);
+  s.visit("voids_ground", show_ground);
+  s.visit("voids_deadly", show_deadly);
+  s.visit("voids_ring", show_ring);
+  s.visit("voids_shift", show_shift);
+  s.visit("voids_areas", show_areas);
+  s.visit("voids_bounds", show_bounds);
+  s.visit("voids_xray", xray);
 }
 
 bool VoidMapFeature::remote_voidmap(std::string_view args, StringSink& out) noexcept {

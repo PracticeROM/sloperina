@@ -8,6 +8,7 @@
 #include "render/cpu_ui.hpp"
 #include "render/font_bitmap.hpp"
 #include "host/native_ui.hpp"
+#include "platform/log.hpp"
 
 using namespace gz;
 using namespace gz::render;
@@ -79,6 +80,9 @@ class CpuCanvas final : public IUiCanvas {
 };
 
 }  // namespace
+
+// cpu_ui's notices write to the module's log; the preview has none.
+void gz::platform::log_printf(const char*, ...) noexcept {}
 
 int main(int argc, char** argv) {
   const char* out_path = (argc > 1) ? argv[1] : "obj/host/nativepreview.ppm";

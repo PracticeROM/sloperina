@@ -12,7 +12,6 @@ namespace gz::render {
 inline constexpr usize kPanelCols = 64;
 inline constexpr usize kPanelRows = 28;
 inline constexpr i32 kGlyphPx = 8;
-inline constexpr i32 kPanelPad = 8;
 inline constexpr i32 kScaleOne = 16;  // 1.0x scale in 1/16th steps
 
 // Inline menu/HUD icon codes.
@@ -64,30 +63,28 @@ struct RowMeta {
   bool plain = false;       // For Line/Normal: normal white vs dim
   bool is_choice = false;   // Draws < value > chevrons around value
   bool grid = false;        // Monospace grid alignment (memory viewer, OSK, watches)
+  bool shifted = false;     // a line under a heading, indented as the items under it are
   u8 squeeze_from = 0;      // Narrower columns from this col onward in grid mode
   i16 cursor_start = 0;     // Sub-range cursor start char (-1 = whole row; set in TextPanel::clear)
   i16 cursor_len = 0;       // Sub-range cursor length
-  i32 item_id = 0;          // Stable item index on page for cursor animation (-1 when unset)
   GamePic icon = GamePic::None;
   u8 gfx_icon = 0;
-  std::array<char, 64> label{};
-  std::array<char, 40> value{};
+  std::array<char, 129> label{};  // gz's line: up to 128 characters
+  std::array<char, 97> value{};   // a value: up to 96
+  std::array<char, 24> widest{};  // the widest the value can be (a number's maximum, the longest choice)
 };
 
 struct TextPanel {
   bool visible = false;
   bool is_menu = false;
-  bool show_controls = false;
   bool edit_alone = false;
   bool has_any_hint = false;
-  bool has_any_check = false;
-  u16 page_id = 0;
-  i8 nav_dir = 0;  // +1 enter submenu, -1 back, 0 same/open
-  i32 selected_item_id = 0;
+  u8 title_rows = 0;  // the breadcrumb's lines (crumb: one a '\n')
+  u8 hint_rows = 0;   // the rows kept for the hint: the most any item of the menu takes
   i32 x = 0;
   i32 y = 0;
   i32 scale = 0;             // Legacy integer scale (1..3) for CPU fallback (0 -> default 2)
-  i32 scale_units = 0;       // NUI_SC_ONE (16) units: 0=auto, 32=2x, 40=2.5x, 48=3x
+  i32 scale_units = 0;       // kScaleOne (16) units: 0=auto, 32=2x, 40=2.5x, 48=3x
   i32 menu_opacity = 0;      // 0..100 (default 60 set in clear())
   u32 bg_rgb = 0;
   usize cols = 0;
@@ -105,9 +102,12 @@ struct TextPanel {
   u32 bind_menu = 0;
   std::array<char, 192> crumb{};
   std::array<char, 256> hint{};
-  std::array<char, 64> widest_label{};
-  std::array<char, 40> widest_value{};
-  std::array<char, 256> widest_hint{};
+  std::array<char, 64> inner_widest{};  // a list inside: its longest line (on screen or not) ...
+  u8 inner_indent = 0;                  // ... at this indent
+  u8 yoff = 0;                          // gz's CPU drawing: font pixels more above its text (the HUD's 1)
+  // The menu panel: the GPU UI's own words (render/gpu/ui_text.hpp kUiWords) in the menu's language.
+  std::array<std::array<char, 48>, 5> ui_words{};
+  bool translated = false;  // a language other than English is in use
   std::array<RowMeta, kPanelRows> row_meta{};
   std::array<TextCell, kPanelCols * kPanelRows> cells{};
 
@@ -117,7 +117,6 @@ struct TextPanel {
                     std::string_view value = {}) noexcept;
   void set_crumb(std::string_view text) noexcept;
   void set_hint(std::string_view text) noexcept;
-  void set_widest(std::string_view label, std::string_view value, std::string_view hint_text) noexcept;
 };
 
 enum class UiStyle : u8 {
@@ -130,7 +129,9 @@ enum class PanelCorner : u8 {
   TopRight = 1,
   BottomLeft = 2,
   BottomRight = 3,
-  Custom = 4,
+  TopCentre = 4,
+  BottomCentre = 5,
+  Custom = 6,
 };
 
 enum class InputDisplayStyle : u8 {
@@ -153,7 +154,7 @@ enum class InputDisplayAttach : u8 {
 
 struct WatchRow {
   std::array<char, 16> label{};
-  std::array<char, 40> value{};
+  std::array<char, 41> value{};  // up to 40 characters
   u32 rgb = 0;
   bool locked = false;
 };
@@ -165,7 +166,7 @@ struct WatchFrame {
   i32 x = 0;
   i32 y = 0;
   usize count = 0;
-  std::array<WatchRow, 24> rows{};
+  std::array<WatchRow, 26> rows{};  // gz's 26 rows, the header taking the first
 };
 
 struct LogNoticeEntry {
@@ -225,7 +226,6 @@ struct CpuUiFrame {
   f32 opacity = 0.0f;
   i32 scale_units = 0;
   TextPanel menu{};
-  TextPanel notice{};
   WatchFrame watches{};
   LogFrame log_notices{};
   InputDisplayFrame input_display{};
@@ -249,7 +249,29 @@ void set_notice_translator(NoticeTranslator t) noexcept;
 void post_notice(std::string_view msg, u32 rgb = 0xCDC8BEu) noexcept;
 void post_noticef(const char* fmt, ...) noexcept;
 void tick_notices(LogFrame& out) noexcept;
-bool has_active_notices() noexcept;
+// Notices posted so far (the menu's own notice for a change is left out when the change posted
+// one).
+u32 notice_count() noexcept;
+
+// The menu panel's rows (gz's grid) that fit under the HUD's D-pad at the menu's scale, found by
+// the render thread; 0 until it has drawn.
+i32 menu_rows_fit() noexcept;
+// Something has been drawn on screen (until then the menu goes to the log as text).
+bool drawn_on_screen() noexcept;
+void set_drawn_on_screen() noexcept;
+void set_menu_rows_fit(i32 rows) noexcept;
+
+// Where the renderer really drew a panel placed by hand (PanelCorner::Custom), in thousandths of
+// the visible area, after keeping it whole on screen; -1 until it has drawn it there since the
+// reset. The renderer sets it, moving the panel in the menu follows it.
+enum class MovedPanel : u8 { Watches, InputDisplay };
+struct PanelPlace {
+  i32 x = -1;
+  i32 y = -1;
+};
+PanelPlace panel_drawn_at(MovedPanel panel) noexcept;
+void set_panel_drawn_at(MovedPanel panel, i32 x, i32 y) noexcept;
+void reset_panel_drawn_at(MovedPanel panel) noexcept;
 
 // Rasterizes `panel` into `dst` (sized >= pixel_w * pixel_h * bpp) in the given NVN format.
 // Returns {pixel_w, pixel_h} or {0, 0} if unsupported/empty.
@@ -258,5 +280,39 @@ struct RasterSize {
   i32 h = 0;
 };
 RasterSize rasterize_panel(const TextPanel& panel, int nvn_format, u8* dst, usize dst_bytes) noexcept;
+
+// gz's style: what the CPU draws when the GPU UI is off or failed, in gz's 8x8 font and colours.
+inline constexpr u32 kGzNormalRgb = 0xFFFFFFu;
+inline constexpr u32 kGzTitleRgb = 0xA0C8FFu;
+inline constexpr u32 kGzLogRgb = 0xC0C0C0u;
+inline constexpr u32 kGzFaintRgb = 0x505058u;
+inline constexpr u32 kGzBgRgb = 0x181820u;
+inline constexpr i32 kGzMarginFontPx = 8;  // panels keep this far (font pixels, scaled) from the edges
+inline constexpr i32 kGzMenuXPermille = 35;
+inline constexpr i32 kGzMenuYPermille = 345;
+inline constexpr i32 kGzWatchLabelW = 12;
+inline constexpr i32 kGzCellH = 10;  // a row of gz's grid: the 8-pixel glyph and 2 of spacing
+
+// The watches as gz's panel: a caption row, then each watch's label in 12 cells, a space, its value.
+void gz_watches_panel(const WatchFrame& watches, i32 scale, TextPanel& out) noexcept;
+// The notices: newest at the bottom, each line right-aligned.
+void gz_log_panel(const LogFrame& log, i32 scale, TextPanel& out) noexcept;
+// gz's start-up splash, in the log's place while it shows: its lines left-aligned in their colours.
+void gz_splash_panel(const SplashState& splash, i32 scale, TextPanel& out) noexcept;
+// The input display as gz's row: the sticks (-100..100), then every button in a slot of its own,
+// shown while it's held.
+void gz_input_panel(const InputDisplayFrame& input, i32 scale, TextPanel& out) noexcept;
+// `count` pixels of one colour in an NVN format.
+void fill_pixels(u8* dst, i32 count, int nvn_format, u32 rgb) noexcept;
+// gz's pixel scale for a picture `height` lines high (1..3 pixels per font pixel).
+i32 gz_auto_scale(i32 height) noexcept;
+// The top-left of a w x h panel in a w x h area: in its corner `margin` from the edges, or (Custom)
+// at x, y thousandths of the area kept whole on screen.
+struct PanelPos {
+  i32 x = 0;
+  i32 y = 0;
+};
+PanelPos gz_place(PanelCorner corner, i32 x_permille, i32 y_permille, i32 w, i32 h, i32 area_w, i32 area_h,
+                  i32 margin) noexcept;
 
 }  // namespace gz::render

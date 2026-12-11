@@ -1,11 +1,13 @@
 #include "core/binary.hpp"
 #include "features/debug/memview.hpp"
+#include "features/debug/menu_keys.hpp"
 
 #include <array>
 #include <cstdio>
 #include <cstring>
 #include <span>
 
+#include "app/lang.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
 #include "features/views/watches.hpp"
@@ -27,9 +29,6 @@ constexpr i32 kCellsCol = kAddrDigits + 2;
 constexpr i32 kFloatCellW = 13;
 constexpr i32 kAddressDigitsCol = 9;
 constexpr i32 kDigitBits = 4;
-constexpr u32 kRepeatDelay = 15;
-constexpr u32 kRepeatRate = 3;
-constexpr u32 kDpad = app::btn::DLeft | app::btn::DRight | app::btn::DUp | app::btn::DDown;
 
 // Rows on the page before the first memory row: address, view, go to, the arrows.
 constexpr usize kFirstRow = 4;
@@ -38,7 +37,7 @@ constexpr std::array<std::string_view, 5> kViewNames = {
     {"byte", "halfword", "word", "float", "pointer"}};
 constexpr std::array<i32, 5> kViewSize = {{1, 2, 4, 4, 8}};
 constexpr std::array<WatchType, 5> kViewWatch = {
-    {WatchType::U8, WatchType::U16, WatchType::Hex32, WatchType::F32, WatchType::Hex64}};
+    {WatchType::X8, WatchType::X16, WatchType::X32, WatchType::F32, WatchType::X64}};
 
 constexpr std::array<std::string_view, 2> kArrowHints = {
     {"L: scroll up a row (held: keeps going)", "L: scroll down a row (held: keeps going)"}};
@@ -153,16 +152,14 @@ bool MemViewFeature::editing(Edit e) const noexcept {
 
 void MemViewFeature::format_address(StringSink& out) const noexcept {
   const uptr addr = editing(Edit::Address) ? edit_addr_ : base_addr_;
-  std::array<char, 32> buf{};
-  append_buf(out, buf.data(),
-             std::snprintf(buf.data(), buf.size(), "address  %0*llx", kAddrDigits,
-                           static_cast<unsigned long long>(addr)));
+  app::trf(out, "address  %0*lx", kAddrDigits, static_cast<unsigned long>(addr));
 }
 
 // The scroll arrows, then the low digit of each cell's address.
 void MemViewFeature::format_header(StringSink& out) const noexcept {
   std::array<char, 80> buf{};
-  int used = std::snprintf(buf.data(), buf.size(), "^ v%*s", kCellsCol - 3, "");
+  int used = std::snprintf(buf.data(), buf.size(), "%c %c%*s", render::gfx_icon::kUp,
+                           render::gfx_icon::kDown, kCellsCol - 3, "");
   const i32 size = kViewSize[static_cast<usize>(format)];
   for (i32 cell = 0; cell < static_cast<i32>(kRowBytes) / size && used > 0 &&
                      used < static_cast<int>(buf.size());
@@ -219,14 +216,31 @@ void MemViewFeature::set_place(i32 place) noexcept {
   if (const uptr addr = p.addr())
     goto_addr(addr);
   else
-    render::post_noticef("%.*s: not found right now", static_cast<int>(p.name.size()),
-                         p.name.data());
+    render::post_noticef("%s: not found right now", FixedString<32>(p.name).c_str());
 }
 
 void MemViewFeature::set_arrow(int dir) noexcept {
+  sync_arrow();
   arrow_ = dir < 0 ? 0 : 1;
   if (auto* p = app::menu_system().page(page_id_); p && header_item_ < p->items.size())
     p->items[header_item_].hint = kArrowHints[static_cast<usize>(arrow_)];
+}
+
+// gz's row of buttons: the arrows' row, come onto from another row, starts on the up arrow.
+void MemViewFeature::sync_arrow() noexcept {
+  auto* p = app::menu_system().page(page_id_);
+  if (!p || p->cursor == last_cursor_)
+    return;
+  last_cursor_ = p->cursor;
+  if (p->cursor == header_item_ && arrow_ != 0 && header_item_ < p->items.size()) {
+    arrow_ = 0;
+    p->items[header_item_].hint = kArrowHints[0];
+  }
+}
+
+void MemViewFeature::on_frame(bool /*menu_open*/) noexcept {
+  if (app::menu_system().current_page() == page_id_)
+    sync_arrow();
 }
 
 void MemViewFeature::scroll() noexcept {
@@ -236,19 +250,6 @@ void MemViewFeature::scroll() noexcept {
     base_addr_ += kRowBytes;
 }
 
-u32 MemViewFeature::dpad_repeat(u32 held, u32 pressed) noexcept {
-  if (pressed & kDpad) {
-    held_frames_ = 0;
-    return pressed & kDpad;
-  }
-  if (!(held & kDpad))
-    return 0;
-  ++held_frames_;
-  if (held_frames_ >= kRepeatDelay && (held_frames_ - kRepeatDelay) % kRepeatRate == 0)
-    return held & kDpad;
-  return 0;
-}
-
 // --- the address line ---------------------------------------------------------------------------
 
 void MemViewFeature::start_address_edit() noexcept {
@@ -256,12 +257,12 @@ void MemViewFeature::start_address_edit() noexcept {
   edit_pos_ = kAddrDigits - 1;
   edit_ = Edit::Address;
   app::menu_system().start_edit(
-      [this](u32 held, u32 pressed, u32) noexcept { return address_edit(held, pressed); },
+      [this](u32, u32, u32) noexcept { return address_edit(); },
       "d-left/right: digit   d-up/down: change   L: go");
 }
 
-bool MemViewFeature::address_edit(u32 held, u32 pressed) noexcept {
-  const u32 fired = dpad_repeat(held, pressed);
+bool MemViewFeature::address_edit() noexcept {
+  const u32 fired = menu_dirs_fired();
   if (fired & app::btn::DLeft) {
     edit_pos_ = edit_pos_ > 0 ? edit_pos_ - 1 : 0;
   } else if (fired & app::btn::DRight) {
@@ -269,9 +270,9 @@ bool MemViewFeature::address_edit(u32 held, u32 pressed) noexcept {
   } else if (fired & (app::btn::DUp | app::btn::DDown)) {
     const i32 shift = (kAddrDigits - 1 - edit_pos_) * kDigitBits;
     edit_addr_ = static_cast<uptr>(step_digit(edit_addr_, shift, (fired & app::btn::DUp) ? 1 : -1));
-  } else if (pressed & app::btn::L) {
+  } else if (menu_select_pressed()) {
     goto_addr(edit_addr_);
-    platform::log_printf("memory %0*llx", kAddrDigits, static_cast<unsigned long long>(base_addr_));
+    render::post_noticef("memory %0*lx", kAddrDigits, static_cast<unsigned long>(base_addr_));
     edit_ = Edit::None;
     return false;
   }
@@ -293,7 +294,7 @@ void MemViewFeature::start_row_edit(usize r) noexcept {
   edit_pos_ = 0;
   edit_ = Edit::Row;
   app::menu_system().start_edit(
-      [this](u32 held, u32 pressed, u32) noexcept { return row_edit(held, pressed); },
+      [this](u32, u32, u32) noexcept { return row_edit(); },
       "d-l/r: move  d-u/d: change  L on address: watch it");
 }
 
@@ -335,16 +336,16 @@ void MemViewFeature::change_digit(uptr row, int dir) noexcept {
 void MemViewFeature::watch_row(uptr row) noexcept {
   auto& w = watches_feature();
   for (usize i = 0; i < w.watch_count(); ++i) {
-    if (const auto* m = w.watch_at(i); m && m->addr == row) {
+    if (const auto* m = w.watch_at(i); m && m->id == kWatchMemory && m->addr == row) {
       render::post_notice("that address is already watched");
       return;
     }
   }
   if (!w.add_watch(row, kViewWatch[static_cast<usize>(format)], "")) {
-    render::post_notice("no room for another watch");
+    render::post_notice("that address is already watched");
     return;
   }
-  platform::log_printf("added watch %0*llx", kAddrDigits, static_cast<unsigned long long>(row));
+  render::post_noticef("added watch %0*lx", kAddrDigits, static_cast<unsigned long>(row));
   auto& ms = app::menu_system();
   const u16 watches = app::MenuBuilder(ms, ms.root_page()).submenu("watches").page_id();
   if (watches != app::MenuBuilder::kNoPage)
@@ -359,25 +360,25 @@ void MemViewFeature::follow_pointer(uptr row) noexcept {
   if (read_cell(row + static_cast<uptr>(cell * 8), 8, target) && env.valid() &&
       env.mem->is_mapped(static_cast<uptr>(target), 1, platform::MemPerm::Read)) {
     goto_addr(static_cast<uptr>(target));
-    platform::log_printf("memory %0*llx", kAddrDigits, static_cast<unsigned long long>(base_addr_));
+    render::post_noticef("memory %0*lx", kAddrDigits, static_cast<unsigned long>(base_addr_));
   } else {
     render::post_notice("that doesn't point anywhere readable");
   }
 }
 
-bool MemViewFeature::row_edit(u32 held, u32 pressed) noexcept {
+bool MemViewFeature::row_edit() noexcept {
   const uptr row = base_addr_ + edit_row_ * kRowBytes;
   const i32 n = row_positions();
   if (edit_pos_ >= n)
     edit_pos_ = n - 1;
-  const u32 fired = dpad_repeat(held, pressed);
+  const u32 fired = menu_dirs_fired();
   if (fired & app::btn::DLeft) {
     edit_pos_ = edit_pos_ > 0 ? edit_pos_ - 1 : 0;
   } else if (fired & app::btn::DRight) {
     edit_pos_ = edit_pos_ < n - 1 ? edit_pos_ + 1 : n - 1;
   } else if (edit_pos_ > 0 && (fired & (app::btn::DUp | app::btn::DDown))) {
     change_digit(row, (fired & app::btn::DUp) ? 1 : -1);
-  } else if (pressed & app::btn::L) {
+  } else if (menu_select_pressed()) {
     edit_ = Edit::None;
     if (edit_pos_ == 0)
       watch_row(row);
@@ -390,22 +391,21 @@ bool MemViewFeature::row_edit(u32 held, u32 pressed) noexcept {
 
 // --- the arrows ---------------------------------------------------------------------------------
 
-// Scrolls a row at once, then on while L is held.
+// Scrolls a row at once, then on with menu select's repeat while it is held.
 void MemViewFeature::start_scroll() noexcept {
+  sync_arrow();
   scroll();
-  held_frames_ = 0;
   edit_ = Edit::Scroll;
   app::menu_system().start_edit([this](u32 held, u32, u32) noexcept { return scroll_edit(held); },
                                 kArrowHints[static_cast<usize>(arrow_)]);
 }
 
 bool MemViewFeature::scroll_edit(u32 held) noexcept {
-  if (!(held & app::btn::L)) {
+  if (!menu_select_held(held)) {
     edit_ = Edit::None;
     return false;
   }
-  ++held_frames_;
-  if (held_frames_ >= kRepeatDelay && (held_frames_ - kRepeatDelay) % kRepeatRate == 0)
+  if (menu_select_repeated())
     scroll();
   return true;
 }
@@ -414,6 +414,7 @@ bool MemViewFeature::scroll_edit(u32 held) noexcept {
 
 void MemViewFeature::open_at(uptr addr, MemViewFormat view) noexcept {
   goto_addr(addr);
+  shown_ = true;  // not main's start on entering
   format = view;
   if (page_id_ == 0xFFFFu)
     return;
@@ -430,10 +431,10 @@ void MemViewFeature::on_menu(app::MenuBuilder& root) noexcept {
       auto* pg = app::menu_system().page(page_id_);
       if (!pg)
         return;
-      pg->on_enter = [this]() noexcept {
-        if (base_addr_ == 0)
-          goto_addr(at_main());
-      };
+      // main's start from the first; then wherever it was left (0 included).
+      if (!shown_)
+        goto_addr(at_main());
+      shown_ = true;
       m.dynamic_value(
            "", [this](StringSink& out) noexcept { format_address(out); }, true,
            [this]() noexcept { start_address_edit(); }, [this](int dir) noexcept { page(dir); })

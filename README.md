@@ -1,7 +1,7 @@
 # sloperinaGZ
 
-A gz-style practice menu for **The Legend of Zelda: Ocarina of Time (Switch 2)**, built the way gz is: C code
-the game loads and runs itself (an exefs module, `subsdk9`, plus a build-specific IPS patch to main). It works from
+A gz-style practice menu for **The Legend of Zelda: Ocarina of Time (Switch 2)**, built the way gz is: code
+the game loads and runs itself (freestanding C++23) (an exefs module, `subsdk9`, plus a build-specific IPS patch to main). It works from
 Atmosphère's LayeredFS, an emulator's mod folder (Lichii / Eden: `load/`) or an offline patcher.
 
 Supported game versions are **1.0.0** (base) and **1.1.1** (update v131072), both under program
@@ -12,7 +12,9 @@ Source: [github.com/PracticeROM/sloperina](https://github.com/PracticeROM/sloper
 
 - [`docs/USAGE.md`](docs/USAGE.md): how to use it (quick start). [`docs/MANUAL.md`](docs/MANUAL.md): every menu and option.
 - [`INSTALLATION.md`](INSTALLATION.md): installing it (with the installer or by hand), updating, removing, languages.
-- [`docs/BUILDING.md`](docs/BUILDING.md): building it, how it loads, what's verified.
+- [`docs/BUILDING.md`](docs/BUILDING.md): building and testing it, where things are, how it loads.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the code's layers and rules, and how a feature plugs in.
+  [`docs/TODO.md`](docs/TODO.md): open clean-up and refactor work.
 - [`docs/FINDINGS.md`](docs/FINDINGS.md): how the game's data works and every problem solved so far (cause, fix,
   how it was found) and the approaches that don't work. **Start here if you want to work on it.**
 - [`docs/COLLISION.md`](docs/COLLISION.md): the collision view (shelved): the plan, its cost, and the decoded
@@ -46,19 +48,23 @@ goes back. As in gz, every control can be rebound in **settings > rebind command
 
 ## Layout
 
-- `src/ootgz/`: the module (C). `data.c` is generated, by `tools/gendata.py`.
-- `src/host/mkips.c`: makes the IPS patch. `lib/`: the linker script and the list of symbols the module may
+- `src/`: the module (C++23), in layers: `core/` (helpers), `platform/` (the console), `game/` (the game's
+  systems and its addresses per build), `render/` (drawing), `app/` (the frame, the menu, settings, the remote
+  control) and `features/` (what the menu offers). `src/game/generated/` is generated, by `tools/gendata.py`.
+- `src/host/mkips.cpp`: makes the IPS patch. `lib/`: the linker script and the list of symbols the module may
   import.
+- `tests/`: the host tests (`make test`, GCC 13 or newer), with the fakes they run on.
 - `Makefile`, `docker-make`: the build (devkitA64, or the devkitpro/devkita64 Docker image). `VERSION`: the
   release number shown in the about menu; `CONTRIBUTORS.md`, `THANKS.md`: the credits.
 - `data/`: the game's field names, hashes and types, story stages, warp and spawn points, air walls (derived from
   the game; inputs of `tools/gendata.py` and `tools/build_docs.py`; see `docs/FINDINGS.md` §1).
 - `lang/`: the translation template (`tools/lang_template.py`).
-- `docs/`: [`FINDINGS.md`](docs/FINDINGS.md), [`BUILDING.md`](docs/BUILDING.md), [`COLLISION.md`](docs/COLLISION.md),
+- `docs/`: [`FINDINGS.md`](docs/FINDINGS.md), [`BUILDING.md`](docs/BUILDING.md),
+  [`ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`COLLISION.md`](docs/COLLISION.md),
   [`INSTALLATION.md`](INSTALLATION.md), and `reference/`, a browsable field / quest / tutorial reference
   (`reference/index.html`; rebuilt by `tools/build_docs.py`).
 - `tools/`: development tools in Python (not needed to play; `tools/requirements.txt` lists what they need):
-  - `gendata.py` regenerates `src/ootgz/data.c` from `data/`; `lang_template.py` writes `lang/template.json`
+  - `gendata.py` regenerates `src/game/generated/` from `data/`; `lang_template.py` writes `lang/template.json`
     for translators; `build_docs.py` regenerates `docs/reference/`.
   - Reading the game's files from a dump (set `OOTMENU_NUP` to the `.nup`): `nupfs.py`, `byml.py`,
     `gamefiles.py`, `airwalls.py` (→ `data/airwalls.json`), `spawnstarters.py` (→ `data/spawn_starters.json`),

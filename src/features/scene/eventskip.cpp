@@ -4,8 +4,10 @@
 
 #include "app/binds.hpp"
 #include "app/ui/builder.hpp"
+#include "app/ui/menu.hpp"
 #include "core/string.hpp"
 #include "game/events.hpp"
+#include "platform/log.hpp"
 #include "render/cpu_ui.hpp"
 
 namespace gz::features {
@@ -15,7 +17,11 @@ namespace {
 constexpr u32 kRepeatFrames = 180;
 constexpr u32 kGiveUpFrames = kRepeatFrames * 10;
 
-void act_skip() noexcept { (void)g_eventskip.skip_now(); }
+// Closes the menu once started, so the skip can be watched.
+void act_skip() noexcept {
+  if (g_eventskip.skip_now())
+    app::menu_system().set_open(false);
+}
 
 }  // namespace
 
@@ -32,6 +38,9 @@ bool EventSkipFeature::skip_now() noexcept {
     return false;
   }
   const EventSkip result = game::skip_current_event();
+  // (a refused or failed skip still restarts the wait of one before it, with no more repeats)
+  waited_ = 0;
+  repeat_ = result == EventSkip::Timeline;
   switch (result) {
     case EventSkip::Timeline:
       render::post_notice("cutscene skipped");
@@ -47,8 +56,6 @@ bool EventSkipFeature::skip_now() noexcept {
       return false;
   }
   waiting_ = true;
-  repeat_ = result == EventSkip::Timeline;
-  waited_ = 0;
   return true;
 }
 
@@ -64,6 +71,7 @@ void EventSkipFeature::on_frame(bool menu_open) noexcept {
     return;
   if (!game::event_active_or_busy()) {
     waiting_ = false;
+    platform::log_printf("eventskip: the event was gone after %u frames", waited_);
     return;
   }
   if (++waited_ >= kGiveUpFrames) {

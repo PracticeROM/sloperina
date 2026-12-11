@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <charconv>
 #include <concepts>
 #include <cstring>
@@ -20,7 +21,7 @@ struct Hex {
   usize width = 0;
   bool upper = true;
 };
-// `v` with exactly `decimals` digits after the point (0..6).
+// `v` with exactly `decimals` digits after the point (0..9), as printf's "%.*f".
 struct Fixed {
   f64 v;
   int decimals;
@@ -119,34 +120,99 @@ class StringSink {
     return append_padded({tmp.data(), digits}, min_width, '0');
   }
 
+  // printf's "%.<decimals>f": the exact binary value rounded half to even, "-" for any negative
+  // value (one that rounds to 0 and -0 included), every digit of a large one, "inf" and "nan".
   usize append_fixed(f64 val, int decimals) noexcept {
     if (decimals < 0)
       decimals = 0;
-    if (decimals > 6)
-      decimals = 6;
-    if (!(val == val))
-      return append("nan");
-    if (val > 1e15)
-      return append("inf");
-    if (val < -1e15)
-      return append("-inf");
-
+    if (decimals > 9)
+      decimals = 9;
+    const u64 bits = std::bit_cast<u64>(val);
     usize written = 0;
-    const bool neg = val < 0.0;
-    const f64 abs_v = neg ? -val : val;
-    u64 scale = 1;
-    for (int i = 0; i < decimals; ++i)
-      scale *= 10;
-    const u64 scaled = static_cast<u64>(abs_v * static_cast<f64>(scale) + 0.5);
-    if (neg && scaled > 0) {
-      if (push_back('-'))
-        ++written;
+    if (bits >> 63)
+      written += push_back('-') ? 1u : 0u;
+    const u32 biased = static_cast<u32>(bits >> 52) & 0x7FFu;
+    u64 mant = bits & ((u64{1} << 52) - 1);
+    if (biased == 0x7FFu)
+      return written + append(mant ? "nan" : "inf");
+    i32 e2 = -1074;
+    if (biased) {
+      mant |= u64{1} << 52;
+      e2 = static_cast<i32>(biased) - 1075;
     }
-    written += append_int(scaled / scale);
+    // val = mant * 2^e2: the integer part's bits, and the fraction's as frac / 2^k.
+    constexpr usize kLimbs = 36;  // 1024 + 53 bits, or 1074 + 4
+    std::array<u32, kLimbs> whole{}, frac{};
+    const usize k = e2 < 0 ? static_cast<usize>(-e2) : 0;
+    for (u32 b = 0; b < 53; ++b) {
+      if (!(mant >> b & 1u))
+        continue;
+      const i64 pos = static_cast<i64>(b) + e2;
+      if (pos >= 0)
+        whole[static_cast<usize>(pos) / 32] |= u32{1} << (pos % 32);
+      else
+        frac[b / 32] |= u32{1} << (b % 32);
+    }
+    // The fraction's digits, one past those kept: frac * 10, the bits from k on the digit.
+    const auto next_digit = [&]() noexcept {
+      u64 carry = 0;
+      for (u32& l : frac) {
+        const u64 v = u64{l} * 10u + carry;
+        l = static_cast<u32>(v);
+        carry = v >> 32;
+      }
+      u32 digit = 0;
+      for (usize i = k; i < k + 4; ++i) {
+        if (frac[i / 32] >> (i % 32) & 1u) {
+          digit |= 1u << (i - k);
+          frac[i / 32] &= ~(u32{1} << (i % 32));
+        }
+      }
+      return digit;
+    };
+    std::array<char, 10> fd{};
+    for (int i = 0; i < decimals; ++i)
+      fd[static_cast<usize>(i)] = static_cast<char>('0' + (k ? next_digit() : 0));
+    const u32 next = k ? next_digit() : 0;
+    bool rest = false;
+    for (const u32 l : frac)
+      rest = rest || l != 0;
+    const bool odd = decimals ? (fd[static_cast<usize>(decimals - 1)] - '0') & 1 : whole[0] & 1u;
+    if (next > 5 || (next == 5 && (rest || odd))) {
+      int i = decimals - 1;
+      for (; i >= 0 && fd[static_cast<usize>(i)] == '9'; --i)
+        fd[static_cast<usize>(i)] = '0';
+      if (i >= 0) {
+        ++fd[static_cast<usize>(i)];
+      } else {
+        for (u32& l : whole)
+          if (++l != 0)
+            break;
+      }
+    }
+    // The integer part in chunks of 9 digits, the lowest first.
+    std::array<u32, 40> chunks{};
+    usize n_chunks = 0;
+    usize top = kLimbs;
+    while (top > 0 && whole[top - 1] == 0)
+      --top;
+    do {
+      u64 rem = 0;
+      for (usize i = top; i-- > 0;) {
+        const u64 v = rem << 32 | whole[i];
+        whole[i] = static_cast<u32>(v / 1000000000u);
+        rem = v % 1000000000u;
+      }
+      chunks[n_chunks++] = static_cast<u32>(rem);
+      while (top > 0 && whole[top - 1] == 0)
+        --top;
+    } while (top > 0 && n_chunks < chunks.size());
+    written += append_int(chunks[n_chunks - 1]);
+    for (usize i = n_chunks - 1; i-- > 0;)
+      written += append_int_padded(chunks[i], 9, '0');
     if (decimals > 0) {
-      if (push_back('.'))
-        ++written;
-      written += append_int_padded(scaled % scale, static_cast<usize>(decimals), '0');
+      written += push_back('.') ? 1u : 0u;
+      written += append({fd.data(), static_cast<usize>(decimals)});
     }
     return written;
   }
@@ -437,10 +503,6 @@ constexpr std::optional<f64> parse_f64(std::string_view s) noexcept {
   if (!any_digit)
     return std::nullopt;
   return neg ? -val : val;
-}
-
-constexpr std::optional<f32> parse_f32(std::string_view s) noexcept {
-  return parse_f64(s).transform([](f64 v) { return static_cast<f32>(v); });
 }
 
 // Pops the next whitespace-separated token off the front of `rest` (empty when none remain).

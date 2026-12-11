@@ -6,9 +6,11 @@
 #include <cstdio>
 #include <cstring>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/runtime.hpp"
 #include "app/settings.hpp"
+#include "core/alloc.hpp"
 #include "app/ui/builder.hpp"
 #include "features/views/savepos.hpp"
 #include "game/env.hpp"
@@ -145,7 +147,8 @@ struct State {
 };
 constinit State g{};
 
-u32 frame_now() noexcept { return app::runtime_state().frames_run; }
+// The game's own frame counter (the CSV's frame column, and every gap counted in frames).
+u32 frame_now() noexcept { return game::frame_counter(); }
 
 usize kind_index(game::GdKind k) noexcept { return static_cast<usize>(k); }
 
@@ -359,7 +362,7 @@ bool add_row(Sink& out, bool by_module, std::string_view type, u32 hash, std::st
     s.cat(",,");
   }
   s.cat(",");
-  FixedString<32> state{};
+  FixedString<48> state{};
   (void)savepos_link_state(state);
   csv_text(clean, state.view());
   s.cat(clean.view(), ",", type, ",");
@@ -425,7 +428,8 @@ void keep_flag_line(u32 hash, std::string_view old_text, std::string_view new_te
 }
 
 // The NPC an event belongs to: "Npc_Kokiri_Mido_Child_C1_N" -> "Npc_Kokiri_Mido_Child" (cut at the
-// first part after the second with capitals or digits but no small letters). Empty if not an NPC's.
+// first part after the second with capitals but no small letters; digits count as neither).
+// Empty if not an NPC's.
 std::string_view npc_of_event(std::string_view event) noexcept {
   if (!event.starts_with("Npc_"))
     return {};
@@ -436,7 +440,7 @@ std::string_view npc_of_event(std::string_view event) noexcept {
     while (i < event.size() && event[i] != '_') {
       if (event[i] >= 'a' && event[i] <= 'z')
         lower = true;
-      else if ((event[i] >= 'A' && event[i] <= 'Z') || (event[i] >= '0' && event[i] <= '9'))
+      else if (event[i] >= 'A' && event[i] <= 'Z')
         code = true;
       ++i;
     }
@@ -452,7 +456,7 @@ std::string_view npc_of_event(std::string_view event) noexcept {
 
 // A quest stage the game changed, to StoryEvents.csv, with what most likely caused it.
 void add_story_row(u32 hash, std::string_view old_text, std::string_view new_text) noexcept {
-  FixedString<32> state{};
+  FixedString<48> state{};
   (void)savepos_link_state(state);
   const bool in_event = state.view().starts_with("Evt");
   const int event_ago = g.recent_event.empty() ? -1 : seconds_since(g.recent_event_tick);
@@ -576,14 +580,23 @@ bool take_copy() noexcept {
       g.fields.clear();
       return false;
     }
-    g.n_by_kind[kind_index(kind)] = 0;
+    // In the objects' order, as the game keeps them: each object's hash from the lookup table.
+    auto scratch = game_scratch();
+    const std::span<u32> hash_of = scratch.array<u32>(type->count);
+    if (hash_of.size() != type->count) {
+      g.fields.clear();
+      return false;
+    }
     for (u32 slot = 0; slot < type->table_size; ++slot) {
       const auto pair = env.mem->read<std::array<u32, 2>>(type->table + static_cast<usize>(slot) * 8u);
-      if (!pair)
-        continue;
-      const u32 hash = (*pair)[0], index = (*pair)[1];
+      if (pair && (*pair)[0] && (*pair)[1] < type->count)
+        hash_of[(*pair)[1]] = (*pair)[0];
+    }
+    g.n_by_kind[kind_index(kind)] = 0;
+    for (u32 index = 0; index < type->count; ++index) {
+      const u32 hash = hash_of[index];
       bool status = false;
-      if (!hash || index >= type->count || g.fields.full() || !watched(hash, status))
+      if (!hash || g.fields.full() || !watched(hash, status))
         continue;
       const uptr object = type->objects + static_cast<usize>(index) * lay.stride;
       const u32 reset_bits = env.mem->read<u32>(object + kFieldResetBits).value_or(1);
@@ -711,7 +724,7 @@ void compare(const game::GameEnv& env, bool by_module) noexcept {
     Tracked& f = g.fields[g.changed[static_cast<usize>(c)]];
     const u32 old = g.changed_old[static_cast<usize>(c)];
     Sink& out = f.status ? g.status : g.flags;
-    std::array<char, 48> old_buf{}, new_buf{};
+    std::array<char, 24> old_buf{}, new_buf{};
     StringSink old_text(old_buf), new_text(new_buf);
     format_value(old_text, f.kind, f.hash, old);
     format_value(new_text, f.kind, f.hash, f.last);
@@ -793,20 +806,21 @@ void compare_strings(const game::GameData& gd, bool by_module) noexcept {
 
 // "flags: flags-003.csv, 412 rows" (or off, waiting, ...).
 void sink_text(const Sink& out, bool on, std::string_view what, StringSink& s) noexcept {
-  s.cat(what, ": ");
+  const FixedString<32> name(app::tr(what));
   if (!on) {
-    s.cat("off");
+    app::trf(s, "%s: off", name.c_str());
   } else if (!platform::sd_fs().is_mounted()) {
-    s.cat("no SD card access");
+    app::trf(s, "%s: no SD card access", name.c_str());
   } else if (out.failed) {
-    s.cat("couldn't write the file (see the log)");
+    app::trf(s, "%s: couldn't write the file (see the log)", name.c_str());
   } else if (out.open) {
     auto file = out.path.view();
     if (file.size() > kFlagLogDir.size() + 1)
       file.remove_prefix(kFlagLogDir.size() + 1);
-    s.cat(file, ", ", out.rows, " rows");
+    app::trf(s, "%s: %s, %u rows", name.c_str(), FixedString<64>(file).c_str(),
+             static_cast<unsigned>(out.rows));
   } else {
-    s.cat("waiting for the game's fields");
+    app::trf(s, "%s: waiting for the game's fields", name.c_str());
   }
 }
 
@@ -875,10 +889,13 @@ void FlagLogFeature::on_menu(app::MenuBuilder& root) noexcept {
     d.submenu("flag logging", [this](app::MenuBuilder& m) {
       m.setting_toggle("record flag changes", enabled)
           .hint("named flag changes, added to the newest flaglog/flags-NNN.csv")
+          .log_label("flag logging:")
           .setting_toggle("record player status", log_player_status)
           .hint("health, magic, rupees, equipment, bottles to flaglog/PlayerStatusChanges.csv")
+          .log_label("player status log:")
           .setting_toggle("record story events", log_story)
           .hint("quest stages the game changes, and why, to flaglog/StoryEvents.csv")
+          .log_label("story events log:")
           .back("return")
           .dynamic_value("", [this](StringSink& out) noexcept {
             sink_text(g.flags, enabled, "flags", out);

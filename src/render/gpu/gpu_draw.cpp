@@ -60,7 +60,23 @@ bool ctrl_tex_ready(int dev) noexcept {
   return dev >= 0 && dev < 3 && g_ctrl_ok[dev];
 }
 
+namespace {
+constinit f32 g_quad_scale = 1.0f, g_scale_x = 0.0f, g_scale_y = 0.0f;
+}  // namespace
+
+void set_quad_scale(f32 s, f32 ox, f32 oy) noexcept {
+  g_quad_scale = s;
+  g_scale_x = ox;
+  g_scale_y = oy;
+}
+
 Quad make_quad(f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept {
+  if (g_quad_scale != 1.0f) {
+    x = g_scale_x + (x - g_scale_x) * g_quad_scale;
+    y = g_scale_y + (y - g_scale_y) * g_quad_scale;
+    w *= g_quad_scale;
+    h *= g_quad_scale;
+  }
   Quad q{};
   q.x = x;
   q.y = y;
@@ -115,25 +131,6 @@ void draw_band(f32 x, f32 y, f32 w, f32 h, f32 fl, f32 fr, f32 ft, f32 fb, f32 a
       if (a[0] + a[1] + a[2] + a[3] > 0.001f)
         push_rect_alphas(xs[i], ys[j], xs[i + 1] - xs[i], ys[j + 1] - ys[j], kBandDarkRgb, a);
     }
-  }
-}
-
-// Horizontal strip that fades smoothly to 0 at its left (`fl_frac`) and right (`fr_frac`) ends.
-void draw_faded_strip(f32 x0, f32 x1, f32 y, f32 h, f32 fl_frac, f32 fr_frac, u32 rgb,
-                      f32 alpha) noexcept {
-  const f32 w = x1 - x0;
-  if (w <= 0.0f || h <= 0.0f)
-    return;
-  const f32 fl = w * fl_frac;
-  const f32 fr = w * fr_frac;
-  constexpr int kN = kFadeRampStops;
-  f32 xs[kN]{}, ax[kN]{};
-  fade_ramp(xs, ax, x0, x1, fl, fr);
-  for (int i = 0; i + 1 < kN; ++i) {
-    if (xs[i + 1] <= xs[i])
-      continue;
-    const f32 a0 = alpha * ax[i], a1 = alpha * ax[i + 1];
-    push_rect_alphas(xs[i], y, xs[i + 1] - xs[i], h, rgb, {a0, a1, a0, a1});
   }
 }
 

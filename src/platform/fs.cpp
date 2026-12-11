@@ -69,30 +69,7 @@ u32 path_call(u32 session, u32 command, const char path[0x301], const void* inpu
                                .out_handle = out_handle});
 }
 
-using CommitSaveDataFn = u32 (*)(const char*);
-constinit CommitSaveDataFn g_real_commit = nullptr;
-constinit SaveCommitObserver g_commit_observer = nullptr;
-
-u32 hook_commit_save_data(const char* mount) {
-  const u32 rc = g_real_commit ? g_real_commit(mount) : 0u;
-  if (rc == 0 && mount && g_commit_observer)
-    g_commit_observer(mount);
-  return rc;
-}
-
 }  // namespace
-
-const char* hook_save_commits(uptr main_base, SaveCommitObserver observer) noexcept {
-  g_commit_observer = observer;
-  // got_hook publishes g_real_commit before swapping the slot: a commit racing the install still
-  // reaches the real function.
-  return got_hook<CommitSaveDataFn>(main_base, "_ZN2nn2fs14CommitSaveDataEPKc",
-                                    &hook_commit_save_data, g_real_commit);
-}
-
-bool commit_save_data(const char* mount) noexcept {
-  return g_real_commit != nullptr && g_real_commit(mount) == 0;
-}
 
 uptr sdk_module() noexcept {
   return got_module_of(reinterpret_cast<uptr>(&nn::fs::OpenFile));
@@ -127,7 +104,9 @@ u32 SdFs::private_path_call(u32 command, const char (&wire)[0x301], const void* 
 void* SdFs::private_open(u32 command, const char (&wire)[0x301], int mode, u8 kind) noexcept {
   const auto guard = locked();
   u32 ipc_handle = 0;
-  if (path_call(session(), command, wire, &mode, sizeof(mode), &ipc_handle) != 0)
+  const u32 rc = path_call(session(), command, wire, &mode, sizeof(mode), &ipc_handle);
+  note(rc);
+  if (rc != 0)
     return nullptr;
   return alloc_slot(ipc_handle, kind);
 }
@@ -202,6 +181,9 @@ bool SdFs::mount() noexcept {
     mounted_ = true;
     return true;
   }
+  if (mount_tried_)
+    return false;
+  mount_tried_ = true;
   if (nn::fs::MountSdCard(kSdMount) == 0 || nn::fs::MountSdCardForDebug(kSdMount) == 0) {
     mounted_ = true;
     return true;
@@ -247,12 +229,12 @@ bool SdFs::mount() noexcept {
     rc = sd_ipc_call(root.get(), {.command = kFsOpenSd, .out_handle = sd.put()});
   }
   if (rc) {
-    log_printf("sdfs: kaiHEN SD mount failed (0x%08x)", rc);
+    log_printf("settings: kaiHEN SD mount failed (0x%08x)", rc);
     return false;
   }
   kaihen_session_.store(sd.release(), std::memory_order_release);
   mounted_ = true;
-  log_printf("sdfs: SD mounted through kaiHEN");
+  log_printf("settings: SD mounted through kaiHEN");
   return true;
 }
 
@@ -260,12 +242,12 @@ Result<void, FsError> SdFs::create_dir(std::string_view path) noexcept {
   char wire[0x301];
   GZ_TRY(r, route(path, wire));
   if (r == PathRoute::PrivateSd) {
-    const u32 rc = private_path_call(2, wire);
+    const u32 rc = note(private_path_call(2, wire));
     return ok_or(rc == 0 || (rc & 0x1FFu) == 2u, FsError::IoError);
   }
 
   const auto cpath = sdk_path(path);
-  const u32 rc = nn::fs::CreateDirectory(cpath.c_str());
+  const u32 rc = note(nn::fs::CreateDirectory(cpath.c_str()));
   return ok_or(rc == 0 || (rc & 0x1FFu) == 2u, FsError::IoError);
 }
 
@@ -281,38 +263,38 @@ Result<void, FsError> SdFs::create_file(std::string_view path, i64 size) noexcep
       i64 size;
     };
     const CreateIn in{0, 0, size};
-    const u32 rc = private_path_call(0, wire, &in, sizeof(in));
+    const u32 rc = note(private_path_call(0, wire, &in, sizeof(in)));
     return ok_or(rc == 0, FsError::IoError);
   }
 
   const auto cpath = sdk_path(path);
-  return ok_or(nn::fs::CreateFile(cpath.c_str(), static_cast<long>(size)) == 0, FsError::IoError);
+  return ok_or(note(nn::fs::CreateFile(cpath.c_str(), static_cast<long>(size))) == 0, FsError::IoError);
 }
 
 Result<void, FsError> SdFs::delete_file(std::string_view path) noexcept {
   char wire[0x301];
   GZ_TRY(r, route(path, wire));
   if (r == PathRoute::PrivateSd) {
-    const u32 rc = private_path_call(1, wire);
+    const u32 rc = note(private_path_call(1, wire));
     return ok_or(rc == 0, FsError::NotFound);
   }
 
   const auto cpath = sdk_path(path);
-  return ok_or(nn::fs::DeleteFile(cpath.c_str()) == 0, FsError::NotFound);
+  return ok_or(note(nn::fs::DeleteFile(cpath.c_str())) == 0, FsError::NotFound);
 }
 
 Result<void, FsError> SdFs::delete_tree(std::string_view path) noexcept {
   char wire[0x301];
   GZ_TRY(r, route(path, wire));
   if (r == PathRoute::PrivateSd) {
-    return ok_or(private_path_call(4, wire) == 0, FsError::IoError);
+    return ok_or(note(private_path_call(4, wire)) == 0, FsError::IoError);
   }
 
   init_directory_api();
   if (!g_sdk_delete_tree)
     return Err(FsError::Unsupported);
   const auto cpath = sdk_path(path);
-  return ok_or(g_sdk_delete_tree(cpath.c_str()) == 0, FsError::IoError);
+  return ok_or(note(g_sdk_delete_tree(cpath.c_str())) == 0, FsError::IoError);
 }
 
 Result<FsFileHandle, FsError> SdFs::open_file(std::string_view path, OpenModes mode) noexcept {
@@ -328,7 +310,7 @@ Result<FsFileHandle, FsError> SdFs::open_file(std::string_view path, OpenModes m
 
   const auto cpath = sdk_path(path);
   nn::fs::FileHandle fh{};
-  if (nn::fs::OpenFile(&fh, cpath.c_str(), raw_mode) != 0)
+  if (note(nn::fs::OpenFile(&fh, cpath.c_str(), raw_mode)) != 0)
     return Err(FsError::NotFound);
   return FsFileHandle{fh.handle};
 }
@@ -338,7 +320,7 @@ Result<i64, FsError> SdFs::file_size(FsFileHandle h) noexcept {
     return Err(FsError::IoError);
   if (is_tagged(h.raw)) {
     i64 out_size = 0;
-    const u32 rc = private_handle_call(h.raw, kKindFile,
+    const u32 rc = note_call(h.raw, kKindFile,
                                        {.command = 4,
                                         .output = &out_size,
                                         .output_size = sizeof(out_size)});
@@ -348,7 +330,7 @@ Result<i64, FsError> SdFs::file_size(FsFileHandle h) noexcept {
   }
 
   long out_size = 0;
-  if (nn::fs::GetFileSize(&out_size, nn::fs::FileHandle{h.raw}) != 0 || out_size < 0)
+  if (note(nn::fs::GetFileSize(&out_size, nn::fs::FileHandle{h.raw})) != 0 || out_size < 0)
     return Err(FsError::IoError);
   return static_cast<i64>(out_size);
 }
@@ -370,7 +352,7 @@ Result<usize, FsError> SdFs::read_at(FsFileHandle h, i64 offset, std::span<u8> o
     };
     const ReadIn in{0, 0, offset, static_cast<u64>(out.size())};
     u64 got = 0;
-    const u32 rc = private_handle_call(h.raw, kKindFile,
+    const u32 rc = note_call(h.raw, kKindFile,
                                        {.command = 0,
                                         .input = &in,
                                         .input_size = sizeof(in),
@@ -386,8 +368,8 @@ Result<usize, FsError> SdFs::read_at(FsFileHandle h, i64 offset, std::span<u8> o
   }
 
   unsigned long got = 0;
-  const u32 rc = nn::fs::ReadFile(&got, nn::fs::FileHandle{h.raw}, static_cast<long>(offset),
-                                  out.data(), static_cast<unsigned long>(out.size()));
+  const u32 rc = note(nn::fs::ReadFile(&got, nn::fs::FileHandle{h.raw}, static_cast<long>(offset),
+                                       out.data(), static_cast<unsigned long>(out.size())));
   if (rc != 0 || got > out.size())
     return Err(FsError::IoError);
   return static_cast<usize>(got);
@@ -411,7 +393,7 @@ Result<void, FsError> SdFs::write_at(FsFileHandle h, i64 offset, std::span<const
       u64 size;
     };
     const WriteIn in{opt_flags, 0, offset, static_cast<u64>(data.size())};
-    const u32 rc = private_handle_call(h.raw, kKindFile,
+    const u32 rc = note_call(h.raw, kKindFile,
                                        {.command = 1,
                                         .input = &in,
                                         .input_size = sizeof(in),
@@ -423,8 +405,8 @@ Result<void, FsError> SdFs::write_at(FsFileHandle h, i64 offset, std::span<const
   }
 
   const nn::fs::WriteOption opt{static_cast<int>(opt_flags)};
-  const u32 rc = nn::fs::WriteFile(nn::fs::FileHandle{h.raw}, static_cast<long>(offset),
-                                   data.data(), static_cast<unsigned long>(data.size()), opt);
+  const u32 rc = note(nn::fs::WriteFile(nn::fs::FileHandle{h.raw}, static_cast<long>(offset),
+                                        data.data(), static_cast<unsigned long>(data.size()), opt));
   return ok_or(rc == 0, FsError::IoError);
 }
 
@@ -452,7 +434,7 @@ Result<FsDirHandle, FsError> SdFs::open_dir(std::string_view path, OpenDirMode m
     return Err(FsError::Unsupported);
   const auto cpath = sdk_path(path);
   nn::fs::DirectoryHandle dh{};
-  if (g_sdk_open_dir(&dh, cpath.c_str(), raw_mode) != 0)
+  if (note(g_sdk_open_dir(&dh, cpath.c_str(), raw_mode)) != 0)
     return Err(FsError::NotFound);
   return FsDirHandle{dh.handle};
 }
@@ -465,7 +447,7 @@ Result<usize, FsError> SdFs::read_dir(FsDirHandle h, std::span<DirEntry> out) no
 
   if (is_tagged(h.raw)) {
     i64 count = 0;
-    const u32 rc = private_handle_call(h.raw, kKindDir,
+    const u32 rc = note_call(h.raw, kKindDir,
                                        {.command = 0,
                                         .output = &count,
                                         .output_size = sizeof(count),
@@ -482,7 +464,7 @@ Result<usize, FsError> SdFs::read_dir(FsDirHandle h, std::span<DirEntry> out) no
     return Err(FsError::Unsupported);
   i64 count = 0;
   const u32 rc =
-      g_sdk_read_dir(&count, out.data(), nn::fs::DirectoryHandle{h.raw}, static_cast<i64>(out.size()));
+      note(g_sdk_read_dir(&count, out.data(), nn::fs::DirectoryHandle{h.raw}, static_cast<i64>(out.size())));
   if (rc != 0 || count < 0 || static_cast<usize>(count) > out.size())
     return Err(FsError::IoError);
   return static_cast<usize>(count);

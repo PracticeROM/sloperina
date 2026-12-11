@@ -60,15 +60,25 @@ struct RasterGlyph {
   i32 xoff = 0;
   i32 yoff = 0;
   i32 advance = 0;
+  i32 advance64 = 0;  // in 1/64 pixel, as the pen moves
   u32 key = 0;
 };
 
-// Loads Nintendo's ClarimoUDPE-Regular & DemiBold BFOTF fonts from RomFS on the game thread.
 bool game_font_load() noexcept;
 bool game_font_ready() noexcept;
-// Rasterizes or fetches a cached antialiased glyph on the render thread.
+// Loads Nintendo's fonts (Clarimo UD PE Regular and DemiBold, and External's button glyphs): all of
+// them or none (the panels are then drawn in gz's style).
+// Render thread: a cached antialiased glyph (pixel heights 1..255). nullptr when the face has no
+// such character, or the cache is full (it starts again at the next game_font_begin_draw); a glyph
+// stays valid until then.
 const RasterGlyph* game_font_glyph(FontFace face, u32 codepoint, i32 pixel_height) noexcept;
+// Render thread: before a frame's drawing (the cache may start afresh here).
+void game_font_begin_draw() noexcept;
 i32 game_font_ascent(FontFace face, i32 pixel_height) noexcept;
-i32 game_font_kern(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept;
+// The kerning between two characters in 1/64 pixel.
+i32 game_font_kern64(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept;
+// The size to draw text `height` pixels high (ascent plus descent) in, as gz picks it: a whole em, then
+// in this API's pixel heights (the same number for these faces, whose ascent plus descent is an em).
+i32 game_font_em_for_height(FontFace face, i32 height) noexcept;
 
 }  // namespace gz::render

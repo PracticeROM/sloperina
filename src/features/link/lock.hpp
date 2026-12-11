@@ -13,13 +13,13 @@ class LockFeature final : public app::Feature {
   std::string_view name() const noexcept override { return "lock"; }
   void on_frame(bool menu_open) noexcept override;
   void on_menu(app::MenuBuilder& root) noexcept override;
-  void on_settings(app::SettingsVisitor& v) noexcept override;
   std::span<const app::FeatureVerb> remote_verbs() const noexcept override;
   bool remote_lock(std::string_view args, StringSink& out) noexcept;
 
   // Temporary XYZ lock while a position load settles; cleared when done.
   void hold_set(bool on) noexcept;
   bool available() const noexcept;
+  bool no_void_available() const noexcept;
 
   constexpr u64 compute_mask() const noexcept {
     u64 bits = 0;
@@ -43,7 +43,8 @@ class LockFeature final : public app::Feature {
   void sync_slot() noexcept;
 
   bool hold_ = false;
-  FixedString<64> last_map_{};
+  FixedString<64> lock_map_{};  // the map the first axis lock was set in
+  bool lock_map_set_ = false;
 };
 
 extern constinit LockFeature g_lock;

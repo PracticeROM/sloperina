@@ -5,6 +5,7 @@
 
 #include "game/env.hpp"
 #include "platform/libc_imports.hpp"
+#include "platform/log.hpp"
 #include "platform/memory.hpp"
 
 namespace gz::game {
@@ -123,9 +124,10 @@ std::optional<Mat44> camera_view_proj() noexcept {
 
 CameraSteer& camera_steer() noexcept { return g_camera_steer; }
 
-std::optional<CameraPose> CameraSteer::read_pose() noexcept {
+std::optional<CameraPose> CameraSteer::read_pose() noexcept { return read_pose(active_camera()); }
+
+std::optional<CameraPose> CameraSteer::read_pose(uptr cam) noexcept {
   const auto& env = active_env();
-  const uptr cam = active_camera();
   if (!cam || !env)
     return std::nullopt;
   auto cp = env.ptr(cam);
@@ -147,97 +149,129 @@ std::array<f64, 3> CameraSteer::look_at_from_angles(const std::array<f64, 3>& ey
   };
 }
 
+bool CameraSteer::still_hooked() const noexcept {
+  const auto& env = active_env();
+  const uptr fake_vt_addr = reinterpret_cast<uptr>(&g_fake_vt[kVtBefore]);
+  return hooked_cam_ && env && hooked_cam_ == active_camera() &&
+         env.mem->read_ptr(hooked_cam_).value_or(0) == fake_vt_addr;
+}
+
 void CameraSteer::on_build_matrix(uptr cam, f32* out) noexcept {
   auto& self = g_camera_steer;
-  ++self.matrix_calls_;
   if (cam == self.hooked_cam_) {
+    ++self.matrix_calls_;
     const auto out_addr = reinterpret_cast<uptr>(out);
-    if (out_addr > cam && out_addr - cam < 0x100u)
+    if (out_addr >= cam && out_addr - cam < 0x400u)
       self.matrix_off_ = out_addr - cam;
-    write_pose_to_cam(cam, self.pose_);
+  }
+  if (self.on_ && cam == self.hooked_cam_) {
+    self.keep_game_view(cam);  // as the game's camera just set it
+    auto* up = reinterpret_cast<f32*>(cam + kCameraUpFOff);
+    if (!self.lean_said_ && up[0] * up[0] + up[2] * up[2] > 0.0001f) {
+      self.lean_said_ = true;
+      platform::log_printf("freecam: the game's up leans (%.3f %.3f %.3f): set straight while on",
+                           static_cast<double>(up[0]), static_cast<double>(up[1]),
+                           static_cast<double>(up[2]));
+    }
+    CameraPose p = self.pose_;
+    p.up = {0.0f, 1.0f, 0.0f};
+    write_pose_to_cam(cam, p);
   }
   if (self.own_matrix_)
     self.own_matrix_(cam, out);
 }
 
-bool CameraSteer::attach(const CameraPose& initial) noexcept {
-  const auto& env = active_env();
-  const uptr cam = active_camera();
-  if (!cam || !env)
-    return false;
-  if (hooked_cam_ == cam) {
-    pose_ = initial;
-    return true;
-  }
-  if (hooked_cam_ != 0)
-    detach();
-
-  if (!env.mem->is_mapped(cam, kCameraSpan, platform::MemPerm::ReadWrite))
-    return false;
-  auto vt = env.ptr<uptr>(cam).read();
-  if (!vt.has_value() || (*vt & 7u) != 0)
-    return false;
-  const uptr vt_start = *vt - kVtBefore * sizeof(uptr);
-  if (!env.mem->is_mapped(vt_start, sizeof(g_fake_vt), platform::MemPerm::Read))
-    return false;
-
-  if (!env.mem->read_bytes(vt_start, bytes_of(g_fake_vt)).has_value())
-    return false;
-  const uptr fn_a = g_fake_vt[kVtBefore + kVtMatrixA];
-  const uptr fn_b = g_fake_vt[kVtBefore + kVtMatrixB];
-  if (!fn_a || fn_a != fn_b)
-    return false;
-
-  if (auto cur = read_pose(); cur.has_value()) {
+void CameraSteer::keep_game_view(uptr cam) noexcept {
+  if (const auto cur = read_pose(cam)) {
     game_view_ = *cur;
     game_view_kept_ = true;
   }
-  own_vt_ = *vt;
-  own_matrix_ = reinterpret_cast<void (*)(uptr, f32*)>(fn_a);
+}
+
+bool CameraSteer::hook() noexcept {
+  const auto& env = active_env();
+  const uptr cam = active_camera();
+  if (!env || !cam || (cam & 7u) != 0 ||
+      !env.mem->is_mapped(cam, kCameraSpan, platform::MemPerm::Read)) {
+    return false;
+  }
+  const uptr fake_vt_addr = reinterpret_cast<uptr>(&g_fake_vt[kVtBefore]);
+  const uptr vt = env.mem->read_ptr(cam).value_or(0);
+  if (cam == hooked_cam_ && vt == fake_vt_addr)
+    return true;
+  unhook();
+  const auto in_main = [&](uptr a) noexcept {
+    return a >= env.main_base && a - env.main_base < 0x5000000u;
+  };
+  const uptr vt_start = vt - kVtBefore * sizeof(uptr);
+  if (!in_main(vt) || (vt_start & 7u) != 0 ||
+      !env.mem->is_mapped(vt_start, sizeof(g_fake_vt), platform::MemPerm::Read)) {
+    return false;
+  }
+  const uptr matrix = env.mem->read_ptr(vt + kVtMatrixA * sizeof(uptr)).value_or(0);
+  if (!in_main(matrix) || env.mem->read_ptr(vt + kVtMatrixB * sizeof(uptr)).value_or(0) != matrix) {
+    if (!vt_said_)
+      platform::log_printf("freecam: the render camera's vtable main+%#lx isn't the one expected",
+                           static_cast<unsigned long>(vt - env.main_base));
+    vt_said_ = true;
+    return false;
+  }
+  if (!env.mem->read_bytes(vt_start, bytes_of(g_fake_vt)).has_value())
+    return false;
   g_fake_vt[kVtBefore + kVtMatrixA] = reinterpret_cast<uptr>(&CameraSteer::on_build_matrix);
   g_fake_vt[kVtBefore + kVtMatrixB] = reinterpret_cast<uptr>(&CameraSteer::on_build_matrix);
-
-  pose_ = initial;
-  const uptr fake_vt_addr = reinterpret_cast<uptr>(&g_fake_vt[kVtBefore]);
+  own_vt_ = vt;
+  own_matrix_ = reinterpret_cast<void (*)(uptr, f32*)>(matrix);
   if (!env.ptr<uptr>(cam).write(fake_vt_addr).has_value())
     return false;
-
   hooked_cam_ = cam;
-  matrix_calls_ = 0;
-  last_tick_calls_ = 0;
+  platform::log_printf("freecam: render camera %#lx hooked (vtable main+%#lx)",
+                       static_cast<unsigned long>(cam),
+                       static_cast<unsigned long>(vt - env.main_base));
   return true;
 }
 
-void CameraSteer::detach() noexcept {
-  if (!hooked_cam_)
-    return;
+void CameraSteer::unhook() noexcept {
   const auto& env = active_env();
-  if (env && env.mem->is_mapped(hooked_cam_, kCameraSpan, platform::MemPerm::ReadWrite)) {
-    const uptr fake_vt_addr = reinterpret_cast<uptr>(&g_fake_vt[kVtBefore]);
-    if (auto cur_vt = env.ptr<uptr>(hooked_cam_).read();
-        cur_vt.has_value() && *cur_vt == fake_vt_addr) {
-      (void)env.ptr<uptr>(hooked_cam_).write(own_vt_);
-      if (game_view_kept_) {
-        write_pose_to_cam(hooked_cam_, game_view_);
-        if (own_matrix_)
-          own_matrix_(hooked_cam_, reinterpret_cast<f32*>(hooked_cam_ + matrix_off_));
-      }
-    }
+  const uptr fake_vt_addr = reinterpret_cast<uptr>(&g_fake_vt[kVtBefore]);
+  if (hooked_cam_ && env && (hooked_cam_ & 7u) == 0 &&
+      env.mem->is_mapped(hooked_cam_, 8, platform::MemPerm::ReadWrite) &&
+      env.mem->read_ptr(hooked_cam_).value_or(0) == fake_vt_addr) {
+    (void)env.ptr<uptr>(hooked_cam_).write(own_vt_);
   }
   hooked_cam_ = 0;
-  own_vt_ = 0;
-  own_matrix_ = nullptr;
+}
+
+// Only into the camera still hooked and still the game's render camera: after a map change the
+// old object may be gone.
+void CameraSteer::restore_game_view() noexcept {
+  const auto& env = active_env();
+  if (game_view_kept_ && own_matrix_ && still_hooked() &&
+      env.mem->is_mapped(hooked_cam_ + matrix_off_, 48, platform::MemPerm::ReadWrite)) {
+    write_pose_to_cam(hooked_cam_, game_view_);
+    own_matrix_(hooked_cam_, reinterpret_cast<f32*>(hooked_cam_ + matrix_off_));
+  }
   game_view_kept_ = false;
 }
 
-void CameraSteer::tick_frozen() noexcept {
-  if (!hooked_cam_ || !own_matrix_)
+void CameraSteer::frame_end() noexcept {
+  const bool built = matrix_calls_ != calls_before_;
+  calls_before_ = matrix_calls_;
+  const auto& env = active_env();
+  if (built || !on_ || !own_matrix_ || !still_hooked() ||
+      !env.mem->is_mapped(hooked_cam_ + matrix_off_, 48, platform::MemPerm::ReadWrite)) {
     return;
-  if (matrix_calls_ == last_tick_calls_) {
-    write_pose_to_cam(hooked_cam_, pose_);
-    own_matrix_(hooked_cam_, reinterpret_cast<f32*>(hooked_cam_ + matrix_off_));
   }
-  last_tick_calls_ = matrix_calls_;
+  if (!frozen_said_) {
+    frozen_said_ = true;
+    platform::log_printf(
+        "freecam: the game didn't build its view this frame (its camera stopped): built at cam+%#lx",
+        static_cast<unsigned long>(matrix_off_));
+  }
+  CameraPose p = pose_;
+  p.up = {0.0f, 1.0f, 0.0f};
+  write_pose_to_cam(hooked_cam_, p);
+  own_matrix_(hooked_cam_, reinterpret_cast<f32*>(hooked_cam_ + matrix_off_));
 }
 
 }  // namespace gz::game

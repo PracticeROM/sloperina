@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstdio>
 #include <optional>
 
+#include "app/lang.hpp"
 #include "app/runtime.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
@@ -66,30 +68,30 @@ enum HeapLine : int { kHeapRegion, kHeapMapped, kHeapMemory, kHeapFree, kHeapLin
 
 void format_heap_line(int line, StringSink& out) noexcept {
   heap_update();
+  std::array<char, 24> first{}, second{};
+  StringSink a(first), b(second);
   switch (line) {
     case kHeapRegion:
       if (!g_heap.ok) {
-        out.cat("heap region   unknown");
+        out.cat(app::tr("heap region   unknown"));
         return;
       }
-      out.cat("heap region   ", Hex{g_heap.start, 10, false}, "  ");
-      append_mib(out, g_heap.size);
+      append_mib(a, g_heap.size);
+      app::trf(out, "heap region   %010llx  %s", static_cast<unsigned long long>(g_heap.start),
+               first.data());
       return;
     case kHeapMapped:
-      out.cat("heap in use   ");
-      append_mib(out, g_heap.mapped);
-      out.cat(" in ", g_heap.blocks, " blocks");
+      append_mib(a, g_heap.mapped);
+      app::trf(out, "heap in use   %s in %d blocks", first.data(), static_cast<int>(g_heap.blocks));
       return;
     case kHeapMemory:
-      out.cat("memory        ");
-      append_mib(out, g_heap.used);
-      out.cat(" of ");
-      append_mib(out, g_heap.total);
-      out.cat(" used");
+      append_mib(a, g_heap.total);
+      append_mib(b, g_heap.used);
+      app::trf(out, "memory        %s of %s used", second.data(), first.data());
       return;
     default:
-      out.cat("memory free   ");
-      append_mib(out, g_heap.total > g_heap.used ? g_heap.total - g_heap.used : 0);
+      append_mib(a, g_heap.total > g_heap.used ? g_heap.total - g_heap.used : 0);
+      app::trf(out, "memory free   %s", first.data());
       return;
   }
 }
@@ -302,35 +304,90 @@ int log_count() noexcept {
 
 int max_top(int count) noexcept { return count > kLogRows ? count - kLogRows : 0; }
 
-// Keeps the window on the matching messages in range; how many match.
+constinit u16 g_log_page = app::MenuBuilder::kNoPage;  // set when the page is built
+constinit u16 g_log_filter_item = 0;
+constinit std::array<std::string_view, kFilterFirstType + kMaxLogTypes> g_log_type_names{};
+constinit FixedString<160> g_log_hint{};
+
+// Keeps the window on the matching messages in range, and the scroll bar beside it told where it
+// is; how many match.
 int log_window() noexcept {
   const int count = log_count();
   g_log_top = std::clamp(g_log_top, 0, max_top(count));
+  if (auto* p = app::menu_system().page(g_log_page)) {
+    p->inner_items = count > kLogRows ? count : kLogRows;
+    p->inner_top = g_log_top;
+  }
   return count;
 }
 
-void format_log_filter(StringSink& out) noexcept {
+// The filter's choices are the types seen now, and its hint what the chosen one shows.
+i32 get_log_filter() noexcept {
   log_scan_types();
-  out.cat(filter_name(g_log_filter));
+  const usize n = kFilterFirstType + g_n_log_types;
+  for (usize k = 0; k < n; ++k)
+    g_log_type_names[k] = filter_name(static_cast<int>(k));
+  FixedString<100> what;
+  auto ws = what.sink();
+  if (g_log_filter == kFilterAll)
+    ws.cat(app::tr("every message, newest first (all also in sd:/sloperinaGZ/log.txt)"));
+  else if (g_log_filter == kFilterProblems)
+    ws.cat(app::tr("anything that couldn't be done"));
+  else if (g_log_filter == kFilterFlags)
+    ws.cat(app::tr("flag changes recorded by flag logging (debug > flag logging), newest first"));
+  else
+    app::trf(ws, "messages about %s", FixedString<24>(filter_name(g_log_filter)).c_str());
+  g_log_hint.assign(app::tr("which messages:"));
+  g_log_hint.cat("\n  ", app::tr(filter_name(g_log_filter)), ": ", what.view());
+  if (auto* p = app::menu_system().page(g_log_page); p && g_log_filter_item < p->items.size()) {
+    app::MenuItem& it = p->items[g_log_filter_item];
+    if (auto* ch = std::get_if<app::ChoiceData>(&it.data))
+      ch->options = std::span<const std::string_view>(g_log_type_names.data(), n);
+    it.hint = g_log_hint.view();
+  }
+  return g_log_filter;
 }
 
-void change_log_filter(int delta) noexcept {
-  log_scan_types();
-  const int n = kFilterFirstType + static_cast<int>(g_n_log_types);
-  g_log_filter = ((g_log_filter + delta) % n + n) % n;
+void set_log_filter(i32 filter) noexcept {
+  g_log_filter = filter;
   g_log_top = 0;
 }
 
+// The up arrow (with which messages show) or the down arrow.
 void format_log_arrow(int dir, StringSink& out) noexcept {
-  if (dir > 0)
-    return;
   const int count = log_window();
   const int last = g_log_top + kLogRows < count ? g_log_top + kLogRows : count;
-  out.cat(count ? g_log_top + 1 : 0, "-", last, " / ", count);
+  std::array<char, 40> buf{};
+  const int n = dir < 0 ? std::snprintf(buf.data(), buf.size(), "%c  %d-%d / %d", render::gfx_icon::kUp,
+                                        count ? g_log_top + 1 : 0, last, count)
+                        : std::snprintf(buf.data(), buf.size(), "%c", render::gfx_icon::kDown);
+  if (n > 0) {
+    const usize len = static_cast<usize>(n) < buf.size() ? static_cast<usize>(n) : buf.size() - 1;
+    out.append({buf.data(), len});
+  }
 }
 
 void scroll_log(int dir) noexcept {
   g_log_top = std::clamp(g_log_top + dir, 0, max_top(log_count()));
+  (void)log_window();
+}
+
+// Only gz's arrow shows the cursor.
+bool arrow_cursor(const app::MenuItem&, i16& start, i16& len) noexcept {
+  start = 0;
+  len = 1;
+  return true;
+}
+
+void add_log_arrow(app::MenuBuilder& m, int dir) noexcept {
+  static constexpr std::array<std::string_view, 0> kNoParts{};
+  m.buttons("", 1, [dir](int) noexcept { scroll_log(dir); },
+            [dir](StringSink& out) noexcept { format_log_arrow(dir, out); })
+      .part_hints(kNoParts, true)
+      .item_cursor(arrow_cursor)
+      .indent(1)  // as the messages, the scroll bar left of them
+      .hint(dir < 0 ? "L: scroll to newer (held: keeps going)"
+                    : "L: scroll to older (held: keeps going)");
 }
 
 // A log message, cut at a word with "..." when it's longer than a row holds.
@@ -369,10 +426,10 @@ void DebugInfoFeature::on_menu(app::MenuBuilder& root) noexcept {
                    memview_feature().open_at(g_heap.start, MemViewFormat::Pointer);
                })
           .hint("L: debug > memory at the start of the heap")
-          .back("return");
+          .back("return")
+          .blank();
       for (int line = 0; line < kHeapLines; ++line)
         m.dynamic_value("", [line](StringSink& out) noexcept { format_heap_line(line, out); });
-      m.footer_rows(kHeapLines);
     });
     d.submenu("memory", [](app::MenuBuilder&) {});
     d.submenu("pause research", [this](app::MenuBuilder& m) {
@@ -388,19 +445,11 @@ void DebugInfoFeature::on_menu(app::MenuBuilder& root) noexcept {
       for (const PauseField& f : kPauseFields) {
         const PauseField* p = &f;
         if (f.is_int) {
-          m.dynamic_value(
-              f.name,
-              [p](StringSink& out) noexcept {
-                if (auto v = pause_value(*p))
-                  out.cat(*v);
-                else
-                  out.cat("-");
-              },
-              true, {},
-              [p](int delta) noexcept {
+          m.number(
+              f.name, [p]() noexcept { return pause_value(*p).value_or(app::kNumUnknown); },
+              [p](i32 value) noexcept {
                 if (auto gd = game::active_gamedata(); gd.has_value())
-                  if (auto v = pause_value(*p))
-                    gd->set_int(p->hash, *v + delta);
+                  (void)gd->set_int(p->hash, value);
               });
         } else {
           m.check(
@@ -416,24 +465,23 @@ void DebugInfoFeature::on_menu(app::MenuBuilder& root) noexcept {
     });
     d.submenu("flag logging", [](app::MenuBuilder&) {});
     d.submenu("log", [](app::MenuBuilder& m) {
-      m.heading("log history")
-          .dynamic_value("filter", format_log_filter, true, {}, change_log_filter)
-          .hint("which messages: all (also in sd:/sloperinaGZ/log.txt), problems (anything that "
-                "couldn't be done), event flags (debug > flag logging) or one type")
-          .dynamic_value("", [](StringSink& out) noexcept { format_log_arrow(-1, out); }, true,
-                         []() noexcept { scroll_log(-1); })
-          .gfx_icon(render::gfx_icon::kUp)
-          .indent(1)
-          .hint("L: scroll to newer");
+      g_log_page = m.page_id();
+      m.heading("log history");
+      if (const auto* pg = app::menu_system().page(g_log_page))
+        g_log_filter_item = static_cast<u16>(pg->items.size());
+      m.choice("filter", get_log_filter, set_log_filter, std::span(g_log_type_names.data(), 1))
+          .log_label("");  // the list shows the filter: no log message for it
+      add_log_arrow(m, -1);
+      const i32 first = app::menu_system().page(g_log_page)
+                            ? static_cast<i32>(app::menu_system().page(g_log_page)->items.size())
+                            : 0;
       for (int row = 0; row < kLogRows; ++row) {
+        // grey: they can't be selected; indented, room for the scroll bar left of them
         m.dynamic_value("", [row](StringSink& out) noexcept { format_log_row(row, out); })
             .indent(1);
       }
-      m.dynamic_value("", [](StringSink& out) noexcept { format_log_arrow(1, out); }, true,
-                      []() noexcept { scroll_log(1); })
-          .gfx_icon(render::gfx_icon::kDown)
-          .indent(1)
-          .hint("L: scroll to older");
+      m.inner_list(first, kLogRows, kLogRows, 0);
+      add_log_arrow(m, 1);
     });
   });
 }

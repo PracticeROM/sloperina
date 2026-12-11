@@ -56,7 +56,7 @@ struct GdField {
 
 // Compile-time GameData field hashes (zero runtime cost, impossible to mistype).
 namespace field {
-inline constexpr GdField<i32> kRupees{"PlayerStatus.Rupee"};
+inline constexpr GdField<i32> kRupees{"PlayerStatus.CurrentRupee"};
 inline constexpr GdField<i32> kWalletCap{0xE0010A50u};
 inline constexpr GdField<i32> kMagic{"PlayerStatus.MP"};
 inline constexpr GdField<i32> kMagicCap{0x12D63A97u};
@@ -147,6 +147,8 @@ class GameData {
   bool set_enum(u32 hash, u32 value) const noexcept;
 
   std::optional<FixedString<64>> get_str(u32 hash) const noexcept;
+  // Where a String64 field's text is (for a memory watch on it).
+  std::optional<uptr> str_addr(u32 hash) const noexcept;
   bool set_str(u32 hash, std::string_view value) const noexcept;
   // Sets a 16-byte string field through the game's own setter (NUL-terminated `value`).
   bool set_str16(u32 hash, const char* value) const noexcept;
@@ -169,6 +171,8 @@ class GameData {
 
   // Game pause & menu screen state queries.
   bool game_paused(bool* is_pause = nullptr, i32* pause_requests = nullptr) const noexcept;
+  // The pause screen opening (Sequence_IsPreGamePause, or Sequence_PreGamePauseRequestCount > 0).
+  bool game_pausing() const noexcept;
   bool game_menu_screen() const noexcept;
   std::string_view menu_screen_name() const noexcept;
 
@@ -179,6 +183,7 @@ class GameData {
   // Writes `value` and the shadow copy the game keeps right after it (at + sizeof(T)).
   template <typename T>
   bool write_shadowed(GdKind kind, u32 hash, const T& value) const noexcept;
+  std::optional<uptr> string_text(uptr field) const noexcept;
   std::optional<FixedString<64>> read_string_at(uptr field) const noexcept;
 
   platform::IMemory& mem_;

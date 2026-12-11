@@ -86,11 +86,12 @@ class IMemory {
   [[nodiscard]] virtual Result<void, MemError> read_bytes(uptr addr, std::span<u8> out) noexcept = 0;
   [[nodiscard]] virtual Result<void, MemError> write_bytes(uptr addr, std::span<const u8> in) noexcept = 0;
 
+  // A T at any byte address (mapped, with the permission): unaligned loads and stores of
+  // ordinary memory are allowed on AArch64, and the game packs some of its data (the ground map's
+  // node words). Only read_ptr() checks alignment.
   template <typename T>
     requires std::is_trivially_copyable_v<T>
   [[nodiscard]] Result<T, MemError> read(uptr addr) noexcept {
-    if ((addr & (alignof(T) - 1u)) != 0)
-      return Err(MemError::Unaligned);
     // Keep these hot, everywhere-inlined paths as explicit has_value() checks: rewriting them with
     // Result::transform / GZ_TRY grew the NSO's .text by ~10 KB.
     T val{};
@@ -103,12 +104,15 @@ class IMemory {
   template <typename T>
     requires std::is_trivially_copyable_v<T>
   [[nodiscard]] Result<void, MemError> write(uptr addr, const T& val) noexcept {
-    if ((addr & (alignof(T) - 1u)) != 0)
-      return Err(MemError::Unaligned);
     return write_bytes(addr, bytes_of(val));
   }
 
-  [[nodiscard]] Result<uptr, MemError> read_ptr(uptr addr) noexcept { return read<uptr>(addr); }
+  // The pointer stored at addr, which must be 8-aligned.
+  [[nodiscard]] Result<uptr, MemError> read_ptr(uptr addr) noexcept {
+    if ((addr & (sizeof(uptr) - 1u)) != 0)
+      return Err(MemError::Unaligned);
+    return read<uptr>(addr);
+  }
 };
 
 // Typed, checked guest pointer: impossible to dereference without going through IMemory.

@@ -1,24 +1,29 @@
 #include "app/remote.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
 
 #include "app/binds.hpp"
 #include "app/feature.hpp"
-#include "app/remote_debug.hpp"
 #include "app/remote_args.hpp"
+#include "app/remote_debug.hpp"
 #include "app/remote_menu.hpp"
-#include "app/runtime.hpp"
 #include "app/settings.hpp"
-#include "app/ui/menu.hpp"
 #include "core/binary.hpp"
 #include "core/hash.hpp"
 #include "core/string.hpp"
+#include "game/actors.hpp"
+#include "game/env.hpp"
 #include "game/events.hpp"
 #include "game/gamedata.hpp"
 #include "game/link.hpp"
 #include "game/nav_state.hpp"
 #include "game/pause_mgr.hpp"
 #include "platform/input.hpp"
+#include "platform/log.hpp"
 #include "render/nvn_hook.hpp"
 
 namespace gz::app {
@@ -26,23 +31,85 @@ namespace gz::app {
 namespace {
 
 constinit RemoteController g_remote{};
-constinit FixedString<4096> g_resp{};  // the response of the script line being run
+// The reply of the script line being run: room for the longest (hitlist's).
+constinit FixedString<24576> g_resp{};
 
 constexpr i32 kStickMax = 32767;
 constexpr i32 kTalkPress = 2;   // talk: frames A is held
 constexpr i32 kTalkGap = 6;     // ... and frames between presses
 constexpr i32 kTalkQuiet = 10;  // ... frames with no event and no window before it counts as over
+constexpr i32 kFireHoldMax = 60000;
+constexpr usize kResultMax = 512;   // a result's "<line> ok|err <text>"
+constexpr usize kOutLineMax = 480;  // a line of out.txt, its frame and tag included
+constexpr usize kActorsMax = 24;
 
-// A GameData field given by name (hashed) or as "0x..." hex.
-u32 parse_field_hash(std::string_view name) noexcept {
-  if (name.starts_with("0x") || name.starts_with("0X"))
-    return static_cast<u32>(parse_u64(name, 16).value_or(0));
+constexpr bool is_space(char c) noexcept { return c == ' ' || c == '\t' || c == '\r'; }
+
+constexpr std::string_view skip_spaces(std::string_view s) noexcept {
+  usize i = 0;
+  while (i < s.size() && is_space(s[i]))
+    ++i;
+  return sv_slice(s, i);
+}
+
+constexpr std::string_view trim_end(std::string_view s) noexcept {
+  usize n = s.size();
+  while (n > 0 && is_space(s[n - 1]))
+    --n;
+  return sv_slice(s, 0, n);
+}
+
+// The next word of `rest`; `rest` moves past it.
+constexpr std::string_view take_word(std::string_view& rest) noexcept {
+  rest = skip_spaces(rest);
+  usize n = 0;
+  while (n < rest.size() && !is_space(rest[n]))
+    ++n;
+  const std::string_view word = sv_slice(rest, 0, n);
+  rest = sv_slice(rest, n < rest.size() ? n + 1 : n);
+  return word;
+}
+
+// `s` starts with the word `w` (case kept), then a space or the end.
+constexpr bool starts_word(std::string_view s, std::string_view w) noexcept {
+  return s.starts_with(w) && (s.size() == w.size() || s[w.size()] == ' ' || s[w.size()] == '\t');
+}
+
+// A GameData field named in a script: its hash, from "0x..." or the name; nullopt for a bad hash.
+std::optional<u32> field_hash(std::string_view name) noexcept {
+  if (name.size() >= 2 && name[0] == '0' && (name[1] == 'x' || name[1] == 'X')) {
+    u32 hash = 0;
+    for (const char c : sv_slice(name, 2)) {
+      const int d = c >= '0' && c <= '9'   ? c - '0'
+                    : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                    : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                           : -1;
+      if (d < 0)
+        return std::nullopt;
+      hash = hash * 16 + static_cast<u32>(d);
+    }
+    return hash;
+  }
   return murmur3(name);
 }
 
 }  // namespace
 
 RemoteController& remote_controller() noexcept { return g_remote; }
+
+bool reply_printf(StringSink& out, bool ok, const char* fmt, ...) noexcept {
+  std::array<char, kResultMax> buf{};
+  std::va_list ap;
+  va_start(ap, fmt);
+  const int n = std::vsnprintf(buf.data(), buf.size(), fmt, ap);
+  va_end(ap);
+  if (!ok)
+    out.cat("err: ");
+  if (n > 0)
+    out.append(std::string_view(buf.data(), std::min(static_cast<usize>(n), buf.size() - 1)));
+  out.push_back('\n');
+  return ok;
+}
 
 bool remote_toggle_flag(std::string_view name, std::string_view args, bool& flag,
                         StringSink& out) noexcept {
@@ -56,63 +123,70 @@ bool remote_toggle_flag(std::string_view name, std::string_view args, bool& flag
   return changed;
 }
 
-// "input <buttons|-|off> [ls <x> <y>] [rs <x> <y>] [for <frames>]":
-// buttons are bind names joined with '+', a number, or '-' for none; "for 0" lasts until changed.
-bool RemoteController::run_input(std::string_view args, StringSink& out) noexcept {
-  if (!arb_) {
-    return reply_err(out, "input unavailable");
-  }
-  std::string_view rest = args;
-  const std::string_view buttons = next_token(rest);
-  if (iequals(buttons, "off")) {
+void RemoteController::input_off() noexcept {
+  if (arb_)
     arb_->clear_remote();
-    input_frames_ = 0;
-    out.cat("input off\n");
-    return true;
+  input_frames_ = 0;
+}
+
+// "input <buttons|-|off> [ls <x> <y>] [rs <x> <y>] [for <frames>]": buttons are names joined with
+// '+', a number, or '-' for none; "for 0" lasts until the next input. Returns what's wrong, or null.
+const char* RemoteController::run_input(std::string_view args) noexcept {
+  std::string_view rest = args;
+  const std::string_view buttons = take_word(rest);
+  if (iequals(buttons, "off")) {
+    input_off();
+    return nullptr;
   }
   u32 mask = 0;
-  if (buttons.empty()) {
-    return reply_err(out, "input <buttons|-|off> [ls x y] [rs x y] [for frames]");
-  }
-  if (buttons != "-" && !iequals(buttons, "none")) {
-    if (auto num = parse_u64(buttons, 0); num.has_value())
-      mask = static_cast<u32>(*num);
-    else if (auto bind = parse_bind(buttons); bind.has_value())
-      mask = bind_to_mask(*bind);
-    else {
-      return reply_err(out, "buttons: names joined by + (A+ZL), a number (0x41) or -");
-    }
+  if (iequals(buttons, "-") || iequals(buttons, "none")) {
+    mask = 0;
+  } else if (const auto number = parse_int(buttons); number.has_value()) {
+    mask = static_cast<u32>(*number);
+  } else if (const auto bind = parse_bind(buttons); bind.has_value()) {
+    mask = bind_to_mask(*bind);
+  } else {
+    return "buttons: names with + between (A+ZL, at most four), a number (0x41) or -";
   }
   platform::StickOverride sticks{};
-  i64 frames = 1;
-  for (std::string_view word = next_token(rest); !word.empty(); word = next_token(rest)) {
+  i32 frames = 1;
+  for (std::string_view word = take_word(rest); !word.empty(); word = take_word(rest)) {
     const int stick = iequals(word, "ls") ? 0 : iequals(word, "rs") ? 1 : -1;
     if (stick >= 0) {
-      const auto x = parse_i64(next_token(rest));
-      const auto y = parse_i64(next_token(rest));
-      if (!x || !y || *x < -kStickMax || *x > kStickMax || *y < -kStickMax || *y > kStickMax) {
-        return reply_err(out, "ls/rs then x and y from -32767 to 32767");
+      std::array<i32, 2> axes{};
+      for (i32& axis : axes) {
+        const auto v = parse_int(take_word(rest));
+        if (!v || *v < -kStickMax || *v > kStickMax)
+          return "a stick: ls or rs, then x and y from -32767 to 32767";
+        axis = *v;
       }
       (stick == 0 ? sticks.left : sticks.right) = true;
-      (stick == 0 ? sticks.values.lx : sticks.values.rx) = static_cast<i32>(*x);
-      (stick == 0 ? sticks.values.ly : sticks.values.ry) = static_cast<i32>(*y);
+      (stick == 0 ? sticks.values.lx : sticks.values.rx) = axes[0];
+      (stick == 0 ? sticks.values.ly : sticks.values.ry) = axes[1];
     } else if (iequals(word, "for")) {
-      const auto n = parse_i64(next_token(rest));
-      if (!n || *n < 0) {
-        return reply_err(out, "for <frames> (0: until the next input)");
-      }
+      const auto n = parse_int(take_word(rest));
+      if (!n || *n < 0)
+        return "for: a number of frames (0: until the next input)";
       frames = *n;
     } else {
-      return reply_err(out, "after the buttons: ls <x> <y>, rs <x> <y>, for <frames>");
+      return "after the buttons: ls <x> <y>, rs <x> <y>, for <frames>";
     }
   }
+  if (!arb_)
+    return "the controller isn't there yet";
   // Only the buttons: the stick direction bits come from the sticks.
   arb_->remote_buttons = mask & 0xFFFFu;
   arb_->remote_sticks = sticks;
   arb_->remote_active = true;
   input_frames_ = static_cast<u32>(frames);
-  out.cat("input ok\n");
-  return true;
+  return nullptr;
+}
+
+bool RemoteController::verb_input(std::string_view args, StringSink& out) noexcept {
+  if (const char* problem = run_input(args))
+    return reply_err(out, "input: ", problem);
+  return reply_printf(out, true, "input 0x%x for %d", arb_ ? arb_->remote_buttons : 0u,
+                      static_cast<int>(input_frames_));
 }
 
 void RemoteController::press(u32 mask) noexcept {
@@ -127,20 +201,24 @@ void RemoteController::press(u32 mask) noexcept {
 
 // "onerr stop|go": whether a failing line ends the script.
 bool RemoteController::verb_onerr(std::string_view args, StringSink& out) noexcept {
-  if (!iequals(args, "stop") && !iequals(args, "go"))
+  std::string_view rest = args;
+  const std::string_view how = take_word(rest);
+  if (!iequals(how, "stop") && !iequals(how, "go"))
     return reply_err(out, "onerr: stop (end the script at a line that fails) or go");
-  stop_on_error_ = iequals(args, "stop");
-  out.cat(stop_on_error_ ? "onerr stop\n" : "onerr go\n");
+  stop_on_error_ = iequals(how, "stop");
+  out.cat("onerr ", how, '\n');
   return true;
 }
 
 // "wait <frames>" or "wait until <condition>".
 bool RemoteController::verb_wait(std::string_view args, StringSink& out) noexcept {
-  std::string_view rest = args;
-  if (iequals(next_token(rest), "until")) {
+  if (args.starts_with("un")) {
+    std::string_view rest = args;
+    if (!iequals(take_word(rest), "until"))
+      return reply_err(out, "wait: a number of frames, or until ...");
     i32 max = remote::kUntilDefaultFrames;
     until_waited_ = 0;
-    if (!remote::parse_condition(rest, until_, max)) {
+    if (!remote::parse_condition(skip_spaces(rest), until_, max)) {
       until_.kind = remote::Until::None;
       out.cat("err: wait until: ");
       remote::condition_usage(out, "frames (1800 unless said)");
@@ -150,13 +228,13 @@ bool RemoteController::verb_wait(std::string_view args, StringSink& out) noexcep
     deferred_ = true;
     return true;
   }
-  const auto n = parse_u64(args, 10);
-  if (!n.has_value())
-    return reply_err(out, "wait <frames>, or wait until <condition>");
+  const auto n = parse_int(args);
+  if (!n || *n < 0)
+    return reply_err(out, "wait: a number of frames");
   if (held_ && *n > 0)
     return reply_err(out, "wait: the game is held, no frames pass (step lets them through)");
   wait_frames_ = static_cast<u32>(*n);
-  out.cat("wait ok\n");
+  out.cat("wait ", *n, '\n');
   return true;
 }
 
@@ -165,7 +243,7 @@ bool RemoteController::verb_pause(std::string_view /*args*/, StringSink& out) no
     out.cat("paused\n");
   } else {
     pause_wanted_ = true;
-    pause_waiting_ = true;
+    pause_waiting_ = true;  // its result once the game is held
     deferred_ = true;
   }
   return true;
@@ -173,22 +251,23 @@ bool RemoteController::verb_pause(std::string_view /*args*/, StringSink& out) no
 
 // "step [frames]".
 bool RemoteController::verb_step(std::string_view args, StringSink& out) noexcept {
-  i64 n = 1;
+  i32 n = 1;
   if (!args.empty()) {
-    const auto v = parse_i64(args);
+    const auto v = parse_int(args);
     if (!v || *v < 1)
       return reply_err(out, "step: a number of frames");
     n = *v;
   }
   if (!held_)
     pause_wanted_ = true;
-  steps_left_ = static_cast<i32>(n);
-  stepping_ = true;
+  steps_left_ = n;
+  stepping_ = true;  // its result once they've gone through and the game is held again
   deferred_ = true;
   return true;
 }
 
 bool RemoteController::verb_run(std::string_view /*args*/, StringSink& out) noexcept {
+  // A camera tool's stop is frame advance's too: run lets it go.
   const bool tool_paused = tool_paused_at_ != 0 && game::frame_counter() + 1 - tool_paused_at_ <= 1;
   if (!held_ && !tool_paused) {
     out.cat("running\n");
@@ -204,17 +283,18 @@ bool RemoteController::verb_run(std::string_view /*args*/, StringSink& out) noex
 bool RemoteController::verb_talk(std::string_view args, StringSink& out) noexcept {
   i32 frames = remote::kUntilDefaultFrames;
   std::string_view rest = args;
-  const std::string_view word = next_token(rest);
+  const std::string_view word = take_word(rest);
   if (!word.empty()) {
-    const auto n = iequals(word, "max") ? parse_i64(next_token(rest)) : std::nullopt;
+    const auto n = iequals(word, "max") ? parse_int(take_word(rest)) : std::nullopt;
     if (!n || *n < 1)
       return reply_err(out, "talk: max <frames> (1800 unless said)");
-    frames = static_cast<i32>(*n);
+    frames = *n;
   }
   game::Dialog d;
   (void)game::read_dialog(d);
   talk_ = Talk{};
   talk_.active = true;
+  talk_.choose = -1;
   talk_.past_choice = d.state == game::DialogState::Choice;
   talk_.left = frames;
   deferred_ = true;
@@ -223,7 +303,8 @@ bool RemoteController::verb_talk(std::string_view args, StringSink& out) noexcep
 
 // "choose <option>".
 bool RemoteController::verb_choose(std::string_view args, StringSink& out) noexcept {
-  const auto n = parse_i64(args);
+  std::string_view rest = args;
+  const auto n = parse_int(take_word(rest));
   if (!n || *n < 0 || *n > 9)
     return reply_err(out, "choose: the option, 0 for the first");
   game::Dialog d;
@@ -233,7 +314,7 @@ bool RemoteController::verb_choose(std::string_view args, StringSink& out) noexc
   talk_ = Talk{};
   talk_.active = true;
   talk_.choosing = true;
-  talk_.choose = static_cast<i32>(*n);
+  talk_.choose = *n;
   talk_.left = remote::kUntilDefaultFrames;
   deferred_ = true;
   return true;
@@ -241,144 +322,304 @@ bool RemoteController::verb_choose(std::string_view args, StringSink& out) noexc
 
 // "trace <frames>|off".
 bool RemoteController::verb_trace(std::string_view args, StringSink& out) noexcept {
-  if (iequals(args, "off")) {
-    trace_left_ = 0;
-    out.cat("trace 0\n");
-    return true;
+  i32 n = 0;
+  if (!iequals(args, "off")) {
+    const auto v = parse_int(args);
+    if (!v || *v < 1)
+      return reply_err(out, "trace: a number of frames, or off");
+    n = *v;
   }
-  const auto n = parse_i64(args);
-  if (!n || *n < 1)
-    return reply_err(out, "trace: a number of frames, or off");
-  trace_left_ = static_cast<i32>(*n);
-  out.cat("trace ", trace_left_, '\n');
+  trace_left_ = n;
+  out.cat("trace ", n, '\n');
   return true;
 }
 
-// "fire <command bind key or label>".
+// "fire <command> [frames]": a command by its key in settings.ini (bind_<key>), as if its buttons
+// were pressed now, and held for that many frames more.
 bool RemoteController::verb_fire(std::string_view args, StringSink& out) noexcept {
-  for (usize i = 0; i < kCommandCount; ++i) {
-    if (iequals(kCommandMeta[i].key, args) || iequals(kCommandMeta[i].label, args)) {
-      if (held_)
-        fire_pending_[i] = 2;  // on the next frame let through
-      else
-        binds().fire(kCommandMeta[i].id, 1);
-      out.cat("fired ", kCommandMeta[i].key, '\n');
-      return true;
+  std::string_view rest = args;
+  const std::string_view key = take_word(rest);
+  const std::string_view frames = take_word(rest);
+  const CommandMeta* cmd = nullptr;
+  for (const CommandMeta& meta : kCommandMeta) {
+    if (iequals(meta.bare_key(), key)) {
+      cmd = &meta;
+      break;
     }
   }
-  return reply_err(out, "unknown command bind");
+  i32 hold = 0;
+  if (!cmd)
+    return reply_err(out,
+                     "fire: not a command (settings.ini's bind_<key> names: savepos, loadpos, ragdoll...)");
+  if (!frames.empty()) {
+    const auto n = parse_int(frames);
+    if (!n || *n < 0)
+      return reply_err(out, "fire: a number of frames to hold it");
+    hold = *n;
+  }
+  const usize i = std::to_underlying(cmd->id);
+  if (held_)  // on the next frame let through
+    fire_pending_[i] = static_cast<u16>(1 + (hold > kFireHoldMax ? kFireHoldMax : hold));
+  else
+    binds().fire(cmd->id, static_cast<u32>(hold));
+  out.cat("fire ", cmd->bare_key(), '\n');
+  return true;
+}
+
+bool RemoteController::verb_status(std::string_view /*args*/, StringSink& out) noexcept {
+  remote::status_text(out, held_);
+  return true;
+}
+
+void RemoteController::wait_for(const RemoteWait& w) noexcept {
+  waiter_ = w;
+  deferred_ = true;
 }
 
 namespace {
 
-bool verb_status(std::string_view /*args*/, StringSink& out) noexcept {
-  out.cat("ok frames=", runtime_state().frames_run);
-  out.cat(menu_system().is_open() ? " menu=open\n" : " menu=closed\n");
-  return true;
-}
-
-bool verb_block_outside_script(std::string_view /*args*/, StringSink& out) noexcept {
-  return reply_err(out, "repeat/end only inside a script");
-}
-
 bool verb_echo(std::string_view args, StringSink& out) noexcept {
-  out.cat(args, '\n');
+  out.cat("ok: ", args, '\n');
   return true;
 }
 
-bool verb_pausetype(std::string_view /*args*/, StringSink& out) noexcept {
-  game::pause_list(out);
-  return true;
-}
-
-bool verb_texdump(std::string_view /*args*/, StringSink& out) noexcept {
-  render::nvn_request_texdump();
-  out.cat("texdump queued\n");
-  return true;
-}
-
-// "event [name]": whether an event runs, or request one.
-bool verb_event(std::string_view args, StringSink& out) noexcept {
-  if (args.empty()) {
-    out.cat(game::event_running() ? "event=running\n" : "event=idle\n");
-    return true;
+// "pausetype [<name or hex id> <+n or -n> | <name> masks <hex> <hex> <hex>]": the game's pause
+// types, a type's request count changed, or what it stops.
+bool verb_pausetype(std::string_view args, StringSink& out) noexcept {
+  std::string_view rest = args;
+  const std::string_view name = take_word(rest);
+  const std::string_view by = take_word(rest);
+  if (!name.empty() && iequals(by, "masks")) {
+    std::array<u32, 3> masks{};
+    for (u32& m : masks)
+      m = game::pause_id(take_word(rest));
+    std::array<u32, 3> was{};
+    if (!game::pause_set_masks(game::pause_id(name), masks, &was))
+      return reply_err(out, "pausetype: no such type");
+    return reply_printf(out, true, "pausetype %.*s masks %08x %08x %08x (were %08x %08x %08x)",
+                        pf_len(name), name.data(), masks[0], masks[1], masks[2], was[0], was[1],
+                        was[2]);
   }
-  const bool ok = game::request_event(args);
-  out.cat(ok ? "event requested\n" : "err: event request failed\n");
-  return ok;
+  if (!name.empty()) {
+    const u32 id = game::pause_id(name);
+    const auto delta = by.empty() ? std::nullopt : parse_int(by[0] == '+' ? sv_slice(by, 1) : by);
+    if (!delta || !game::pause_add(id, *delta))
+      return reply_err(out,
+                       "pausetype: a type's name or hex id, then +n or -n (and the manager found)");
+    return reply_printf(out, true, "pausetype %.*s %#x: count %d", pf_len(name), name.data(), id,
+                        static_cast<int>(game::pause_count(id).value_or(-1)));
+  }
+  FixedString<2048> list;
+  auto ls = list.sink();
+  game::pause_list(ls);
+  std::string_view text = list.view();
+  while (!text.empty()) {
+    const usize nl = text.find('\n');
+    std::string_view row = sv_slice(text, 0, nl);
+    text = nl == std::string_view::npos ? std::string_view{} : sv_slice(text, nl + 1);
+    // The type's name as the game has it, then its id and masks in lower-case hex.
+    const usize name_end = row.find(" 0x");
+    out.cat("pausetype: ", sv_slice(row, 0, name_end));
+    if (name_end != std::string_view::npos)
+      for (const char c : sv_slice(row, name_end))
+        out.push_back(ascii_lower(c));
+    out.push_back('\n');
+  }
+  return true;
 }
 
-// "flag <field> [value]": a GameData bool or int field, read or set.
+// "texdump <hex texture> [bytes a pixel]": that texture's rows, written by the renderer.
+bool verb_texdump(std::string_view args, StringSink& out) noexcept {
+  std::string_view rest = args;
+  const u64 texture = parse_hex_prefix(take_word(rest));
+  i32 bpp = 8;
+  if (const auto b = take_word(rest); !b.empty())
+    bpp = parse_int(b).value_or(bpp);
+  render::nvn_request_texdump(static_cast<uptr>(texture), bpp);
+  return reply_printf(out, texture != 0, "texdump %#llx", static_cast<unsigned long long>(texture));
+}
+
+// "event <name> [here | actor <name> | at <x> <y> <z> [facing]]": the event started by its name
+// (an RSDB EventSetting row), with a starter whose place the event puts its StarterPos actors at.
+bool verb_event(std::string_view args, StringSink& out) noexcept {
+  std::string_view rest = args;
+  const std::string_view name = take_word(rest);
+  if (name.empty())
+    return reply_err(out, "event: an event's name");
+  const std::string_view where = take_word(rest);
+  const bool with_starter = !where.empty();
+  std::array<f64, 4> sp{};
+  uptr actor = 0;
+  std::array<char, 64> what{};
+  if (iequals(where, "here")) {
+    actor = game::link_actor();
+    const auto me = game::link_drawn_pos();
+    if (!me)
+      return reply_err(out, "event: Link not found");
+    sp = {me->x, me->y, me->z, game::read_link_state().facing};
+    std::snprintf(what.data(), what.size(), "Link");
+  } else if (iequals(where, "actor")) {
+    const std::string_view who = take_word(rest);
+    if (who.empty())
+      return reply_err(out, "event: actor <name>");
+    game::ActorNear a{};
+    if (!remote::nearest_named(who, remote::kNearRadius, &a))
+      return reply_printf(out, false, "event: no %.*s within %.0f m", pf_len(who), who.data(),
+                          static_cast<double>(remote::kNearRadius));
+    actor = a.ptr;
+    sp = {a.pos.x, a.pos.y, a.pos.z, 0};
+    std::snprintf(what.data(), what.size(), "%.*s", pf_len(who), who.data());
+  } else if (iequals(where, "at")) {
+    int n = 0;
+    for (std::string_view w = take_word(rest); !w.empty() && n < 5; w = take_word(rest), ++n) {
+      const auto v = n >= 4 ? std::nullopt : parse_decimal(w);
+      if (!v)
+        n = 9;
+      else
+        sp[static_cast<usize>(n)] = *v;
+    }
+    if (n < 3 || n > 4)
+      return reply_err(out, "event: at <x> <y> <z> [facing]");
+    std::snprintf(what.data(), what.size(), "at %.2f %.2f %.2f", sp[0], sp[1], sp[2]);
+  } else if (with_starter) {
+    return reply_err(out, "event: <name> [here | actor <name> | at <x> <y> <z> [facing]]");
+  }
+  const auto& env = game::active_env();
+  if (!env)
+    return reply_err(out, with_starter ? "event: a starter isn't known for this game version"
+                                       : "event: not known for this game version");
+  if (!env.follow_main(env.build->event_mgr_ptr, {0, 0}).has_value())
+    return reply_err(out, "event: no event manager");
+  bool ok = false;
+  if (with_starter) {
+    const f32 rad = static_cast<f32>(sp[3] * 3.14159265 / 180);
+    const f32 c = std::cos(rad), sn = std::sin(rad);
+    Mat34 m;
+    m.m[0][0] = c, m.m[0][1] = 0, m.m[0][2] = sn, m.m[0][3] = static_cast<f32>(sp[0]);
+    m.m[1][0] = 0, m.m[1][1] = 1, m.m[1][2] = 0, m.m[1][3] = static_cast<f32>(sp[1]);
+    m.m[2][0] = -sn, m.m[2][1] = 0, m.m[2][2] = c, m.m[2][3] = static_cast<f32>(sp[2]);
+    ok = game::request_event_from(name, m, actor);
+    return reply_printf(out, ok, "event %.*s, starter %s (%.2f %.2f %.2f facing %.1f): %s",
+                        pf_len(name), name.data(), what.data(), sp[0], sp[1], sp[2], sp[3],
+                        ok ? "accepted" : "refused");
+  }
+  ok = game::request_event(name);
+  return reply_printf(out, ok, "event %.*s: %s", pf_len(name), name.data(),
+                      ok ? "accepted" : "refused");
+}
+
+// "flag <name or 0xhash> [value]": a saved Bool (else Int) field, read or set.
 bool verb_flag(std::string_view args, StringSink& out) noexcept {
-  auto gd = game::active_gamedata();
-  if (!gd.has_value() || args.empty())
-    return reply_err(out, "gamedata unavailable");
-  const usize s2 = args.find(' ');
-  const std::string_view fname = (s2 == std::string_view::npos) ? args : sv_slice(args, 0, s2);
-  const u32 h = parse_field_hash(fname);
-  if (s2 != std::string_view::npos) {
-    const std::string_view val = trim_ascii(sv_slice(args, s2 + 1));
-    if (auto iv = parse_i64(val, 10); iv.has_value()) {
-      (void)gd->set_bool(h, *iv != 0);
-      (void)gd->poke_int(h, static_cast<i32>(*iv));
-      out.cat("ok\n");
-      return true;
+  std::string_view rest = args;
+  const std::string_view name = take_word(rest);
+  rest = skip_spaces(rest);
+  if (name.empty())
+    return reply_err(out, "flag: a field name or 0x hash, then optionally a value");
+  const auto gd = game::active_gamedata();
+  if (!gd.has_value() || !gd->ready())
+    return reply_err(out, "flag: the game's fields aren't ready");
+  const auto hash = field_hash(name);
+  if (!hash)
+    return reply_err(out, "flag: ", name, " is not a hash");
+  auto b = gd->get_bool(*hash);
+  auto i = b.has_value() ? std::nullopt : gd->get_int(*hash);
+  if (!b && !i)
+    return reply_printf(out, false, "flag: no Bool or Int field %.*s (0x%08x)", pf_len(name),
+                        name.data(), *hash);
+  if (!rest.empty()) {
+    const auto value = parse_int(rest);
+    if (!value)
+      return reply_err(out, "flag: the value is a number");
+    if (b) {
+      (void)gd->set_bool(*hash, *value != 0);
+      b = gd->get_bool(*hash).value_or(*b);
+    } else {
+      (void)gd->poke_int(*hash, *value);
+      i = gd->get_int(*hash).value_or(*i);
     }
   }
-  if (auto b = gd->get_bool(h); b.has_value()) {
-    out.cat(*b ? "true\n" : "false\n");
-    return true;
-  }
-  if (auto iv = gd->get_int(h); iv.has_value()) {
-    out.cat(*iv, '\n');
-    return true;
-  }
-  return reply_err(out, "flag not found");
+  if (b)
+    return reply_printf(out, true, "%.*s 0x%08x bool %d", pf_len(name), name.data(), *hash,
+                        *b ? 1 : 0);
+  return reply_printf(out, true, "%.*s 0x%08x int %d", pf_len(name), name.data(), *hash,
+                      static_cast<int>(*i));
 }
 
-// "str <field>": a GameData string field.
+// "str <name or 0xhash> [value]": a String field, read or set ("-" for empty).
 bool verb_str(std::string_view args, StringSink& out) noexcept {
-  auto gd = game::active_gamedata();
-  if (!gd.has_value() || args.empty())
-    return reply_err(out, "gamedata unavailable");
-  const u32 h = parse_field_hash(args);
-  if (auto s = gd->get_str(h); s.has_value()) {
-    out.cat(s->view(), '\n');
-    return true;
+  std::string_view rest = args;
+  const std::string_view name = take_word(rest);
+  const std::string_view value = trim_end(skip_spaces(rest));
+  if (name.empty())
+    return reply_err(out, "str: a field name or 0x hash, then optionally a value (- for empty)");
+  const auto gd = game::active_gamedata();
+  if (!gd.has_value() || !gd->ready())
+    return reply_err(out, "str: the game's fields aren't ready");
+  std::optional<u32> hash = murmur3(name);
+  if (name.size() >= 2 && name[0] == '0' && (name[1] == 'x' || name[1] == 'X')) {
+    const auto h = parse_int(name);
+    if (!h)
+      return reply_err(out, "str: ", name, " is not a hash");
+    hash = static_cast<u32>(*h);
   }
-  return reply_err(out, "string not found");
+  if (!value.empty() && !gd->set_str(*hash, iequals(value, "-") ? std::string_view{} : value))
+    return reply_printf(out, false, "str: can't set %.*s (0x%08x)", pf_len(name), name.data(),
+                        *hash);
+  const auto now = gd->get_str(*hash);
+  if (!now)
+    return reply_printf(out, false, "str: no String field %.*s (0x%08x)", pf_len(name),
+                        name.data(), *hash);
+  return reply_printf(out, true, "%.*s 0x%08x = \"%s\"", pf_len(name), name.data(), *hash,
+                      now->c_str());
 }
 
-constexpr std::array<RemoteVerb, 9> kVerbs{{
-    {"status", verb_status},
-    {"repeat", verb_block_outside_script},
-    {"end", verb_block_outside_script},
+// "actors [metres]": the actors within that many metres of Link (6 unless said), nearest first.
+bool verb_actors(std::string_view args, StringSink& out) noexcept {
+  i32 radius = 6;
+  if (!args.empty()) {
+    const auto r = parse_int(args);
+    if (!r || *r < 1)
+      return reply_err(out, "actors: a distance in metres");
+    radius = *r;
+  }
+  static constinit std::array<game::ActorNear, kActorsMax> near{};
+  const usize n = game::actors_near(static_cast<f32>(radius), near);
+  for (usize i = 0; i < n; ++i) {
+    const auto& a = near[i];
+    reply_printf(out, true, "| %.2f %.80s %.2f %.2f %.2f %#lx", static_cast<double>(a.distance),
+                 a.name.c_str(), static_cast<double>(a.pos.x), static_cast<double>(a.pos.y),
+                 static_cast<double>(a.pos.z), static_cast<unsigned long>(a.ptr));
+  }
+  return reply_printf(out, true, "%d actors within %d m", static_cast<int>(n), radius);
+}
+
+constexpr std::array<RemoteVerb, 7> kVerbs{{
     {"echo", verb_echo},
     {"pausetype", verb_pausetype},
     {"texdump", verb_texdump},
     {"event", verb_event},
     {"flag", verb_flag},
     {"str", verb_str},
+    {"actors", verb_actors},
 }};
 
 }  // namespace
 
 bool RemoteController::dispatch_line(std::string_view raw, StringSink& out) noexcept {
-  const auto line = trim_ascii(raw);
-  if (line.empty() || line.front() == '#')
+  std::string_view args = trim_end(skip_spaces(raw));
+  if (args.empty() || args.front() == '#')
     return true;
-
-  std::string_view args = line;
-  const std::string_view cmd = next_token(args);
-  args = trim_ascii(args);
+  const std::string_view cmd = take_word(args);
+  args = trim_end(skip_spaces(args));
 
   using ControllerVerb = bool (RemoteController::*)(std::string_view, StringSink&) noexcept;
   struct MemberVerb {
     std::string_view name;
     ControllerVerb run;
   };
-  static constexpr std::array<MemberVerb, 10> kControllerVerbs{{
+  static constexpr std::array<MemberVerb, 11> kControllerVerbs{{
       {"onerr", &RemoteController::verb_onerr},
+      {"status", &RemoteController::verb_status},
       {"wait", &RemoteController::verb_wait},
       {"pause", &RemoteController::verb_pause},
       {"step", &RemoteController::verb_step},
@@ -386,7 +627,7 @@ bool RemoteController::dispatch_line(std::string_view raw, StringSink& out) noex
       {"talk", &RemoteController::verb_talk},
       {"choose", &RemoteController::verb_choose},
       {"trace", &RemoteController::verb_trace},
-      {"input", &RemoteController::run_input},
+      {"input", &RemoteController::verb_input},
       {"fire", &RemoteController::verb_fire},
   }};
 
@@ -403,40 +644,40 @@ bool RemoteController::dispatch_line(std::string_view raw, StringSink& out) noex
     if (const FeatureVerb* v = find_verb(f->remote_verbs(), cmd))
       return (f->*v->run)(args, out);
   }
-  return reply_err(out, "unknown command '", cmd, "'");
+  return reply_err(out, "not a command: ", cmd);
 }
 
-bool RemoteController::run_control_line(std::string_view line, StringSink& out,
-                                        bool& ok) noexcept {
-  std::string_view args = line;
-  const std::string_view verb = next_token(args);
+bool RemoteController::run_control_line(std::string_view verb, std::string_view args,
+                                        StringSink& out, bool& ok) noexcept {
   ok = true;
-  if (iequals(verb, "repeat")) {
+  if (iequals(verb, "repeat") && starts_word(args, "until")) {
     std::string_view rest = args;
-    const bool until = iequals(next_token(rest), "until");
+    (void)take_word(rest);
+    i32 max = remote::kUntilDefaultRounds;
     if (repeat_depth_ >= kRepeatDepth) {
-      ok = reply_err(out, "repeat: too deeply nested");
+      ok = reply_err(out, "repeat: more than ", kRepeatDepth, " inside one another");
       return true;
     }
-    RepeatFrame frame{cursor_, line_no_, 0, 0, until};
-    if (until) {
-      i32 max = remote::kUntilDefaultRounds;
-      if (!remote::parse_condition(rest, repeat_conds_[repeat_depth_], max)) {
-        out.cat("err: repeat until: ");
-        remote::condition_usage(out, "rounds (100 unless said)");
-        ok = false;
-        return true;
-      }
-      frame.left = max;
-    } else {
-      const auto n = parse_i64(args);
-      if (!n || *n < 1) {
-        ok = reply_err(out, "repeat <times>, or repeat until <condition>");
-        return true;
-      }
-      frame.left = static_cast<i32>(*n);
+    if (!remote::parse_condition(rest, repeat_conds_[repeat_depth_], max)) {
+      out.cat("err: repeat until: ");
+      remote::condition_usage(out, "rounds (100 unless said)");
+      ok = false;
+      return true;
     }
-    repeats_[repeat_depth_++] = frame;
+    repeats_[repeat_depth_++] = RepeatFrame{cursor_, line_no_, max, 0, true};
+    return true;
+  }
+  if (iequals(verb, "repeat")) {
+    const auto n = parse_int(args);
+    if (!n || *n < 1) {
+      ok = reply_err(out, "repeat: how many times");
+      return true;
+    }
+    if (repeat_depth_ >= kRepeatDepth) {
+      ok = reply_err(out, "repeat: more than ", kRepeatDepth, " inside one another");
+      return true;
+    }
+    repeats_[repeat_depth_++] = RepeatFrame{cursor_, line_no_, *n, 0, false};
     return true;
   }
   if (iequals(verb, "end")) {
@@ -468,62 +709,83 @@ bool RemoteController::run_control_line(std::string_view line, StringSink& out,
   return false;
 }
 
-void RemoteController::append_tool_prefix(u32 line_no) noexcept {
-  out_.cat(runtime_state().frames_run, ' ', tag_.view());
-  if (line_no == 0) {
-    out_.cat(" end");
+void RemoteController::out_line(std::string_view text) noexcept {
+  std::array<char, kOutLineMax> line{};
+  int n = 0;
+  if (direct_)
+    n = std::snprintf(line.data(), line.size(), "%.*s\n", pf_len(text), text.data());
+  else
+    n = std::snprintf(line.data(), line.size(), "%u %s %.*s\n",
+                      static_cast<unsigned>(game::frame_counter()), tag_.c_str(), pf_len(text),
+                      text.data());
+  if (n < 0)
     return;
+  if (static_cast<usize>(n) >= line.size()) {
+    n = static_cast<int>(line.size()) - 1;
+    line[static_cast<usize>(n) - 1] = '\n';
   }
-  out_.cat(' ', line_no);
-}
-
-bool RemoteController::emit_result(u32 line_no, bool ok, std::string_view resp) noexcept {
-  ok = ok && !trim_ascii(resp).starts_with("err:");
-  if (!tool_mode_) {
-    out_.cat(resp);
-    return ok;
-  }
-  // One "<frame> <tag> <line> ok|err <text>" per response line, continuation lines as " | ".
-  bool first = true;
-  std::string_view text = resp;
-  while (!text.empty()) {
-    const usize nl = text.find('\n');
-    const std::string_view rv = trim_ascii(sv_slice(text, 0, nl));
-    text = nl == std::string_view::npos ? std::string_view{} : sv_slice(text, nl + 1);
-    if (rv.empty())
-      continue;
-    if (fs_ && out_.size() + rv.size() + 64 > out_.capacity())
-      flush(*fs_, false);
-    append_tool_prefix(line_no);
-    if (first) {
-      out_.cat(ok ? " ok " : " err ");
-      first = false;
-    } else {
-      out_.cat(" | ");
-    }
-    out_.cat(rv, '\n');
-  }
-  if (first) {
-    append_tool_prefix(line_no);
-    out_.cat(ok ? " ok\n" : " err\n");
-  }
-  return ok;
+  if (fs_ && out_.size() + static_cast<usize>(n) > out_.capacity())
+    flush(*fs_);
+  out_.append(std::string_view(line.data(), static_cast<usize>(n)));
 }
 
 void RemoteController::result(bool ok, std::string_view text) noexcept {
-  if (!emit_result(line_no_, ok, text) && stop_on_error_ && running_)
+  std::array<char, kResultMax> buf{};
+  const int n = std::snprintf(buf.data(), buf.size(), "%u %s %.*s", line_no_, ok ? "ok" : "err",
+                              pf_len(text), text.data());
+  const std::string_view line =
+      trim_end(std::string_view(buf.data(), n < 0 ? 0 : std::min(static_cast<usize>(n), buf.size() - 1)));
+  out_line(line);
+  platform::log_printf("remote: %s %.*s", tag_.c_str(), pf_len(line), line.data());
+  if (!ok && stop_on_error_ && running_)
     stop_now_ = true;
+}
+
+void RemoteController::emit_reply(bool ok, std::string_view reply) noexcept {
+  // The last line that is a plain result takes the verb's own ok.
+  usize last_plain = std::string_view::npos;
+  for (usize at = 0; at < reply.size();) {
+    const usize nl = reply.find('\n', at);
+    const std::string_view line = sv_slice(reply, at, nl == std::string_view::npos ? nl : nl - at);
+    if (!line.starts_with("| ") && !line.starts_with("err: ") && !line.starts_with("ok: "))
+      last_plain = at;
+    at = nl == std::string_view::npos ? reply.size() : nl + 1;
+  }
+  bool any = false;
+  for (usize at = 0; at < reply.size();) {
+    const usize nl = reply.find('\n', at);
+    const std::string_view line = sv_slice(reply, at, nl == std::string_view::npos ? nl : nl - at);
+    if (line.starts_with("| ")) {
+      std::array<char, kResultMax> buf{};
+      const int n = std::snprintf(buf.data(), buf.size(), "%u %.*s", line_no_, pf_len(line),
+                                  line.data());
+      if (n > 0)
+        out_line(std::string_view(buf.data(), std::min(static_cast<usize>(n), buf.size() - 1)));
+    } else if (line.starts_with("err: ")) {
+      result(false, sv_slice(line, 5));
+      any = true;
+    } else if (line.starts_with("ok: ")) {
+      result(true, sv_slice(line, 4));
+      any = true;
+    } else {
+      result(at == last_plain ? ok : true, line);
+      any = true;
+    }
+    at = nl == std::string_view::npos ? reply.size() : nl + 1;
+  }
+  if (!any)
+    result(ok, {});
 }
 
 void RemoteController::trace_line() noexcept {
   FixedString<256> text;
   auto sink = text.sink();
   remote::trace_text(sink);
-  if (tool_mode_) {
-    append_tool_prefix(line_no_);
-    out_.push_back(' ');
-  }
-  out_.cat(text.view(), '\n');
+  std::array<char, kResultMax> buf{};
+  const int n = std::snprintf(buf.data(), buf.size(), "%u %.*s", line_no_,
+                              pf_len(trim_ascii(text.view())), trim_ascii(text.view()).data());
+  if (n > 0)
+    out_line(std::string_view(buf.data(), std::min(static_cast<usize>(n), buf.size() - 1)));
 }
 
 void RemoteController::choose_frame(i32 state, i32 cursor) noexcept {
@@ -612,25 +874,40 @@ bool RemoteController::waiting(bool held) noexcept {
   if (wait_frames_ > 0) {
     if (!held || stepping_)
       return true;
-    // Held while it waited: no frames pass now, so it ends here rather than never.
+    // The game was held while it waited (frame advance, or leaving a camera tool under it): no
+    // frames pass now, so it ends here rather than never.
     text.cat("wait: the game was held with ", wait_frames_);
     text.cat(" frames to go (step lets them through)");
     wait_frames_ = 0;
     result(false, text.view());
     text.clear();
   }
+  if (waiter_.step) {
+    FixedString<512> said;
+    auto sink = said.sink();
+    bool ok = true;
+    if (waiter_.step(false, sink, ok)) {
+      waiter_ = {};
+      emit_reply(ok, said.view());
+    }
+  }
+  const bool placing = waiter_.step && !waiter_.held_name.empty();
   const bool until = until_.kind != remote::Until::None;
-  if ((talk_.active || until) && held && !stepping_ && script_held_) {
+  if ((talk_.active || placing || until) && held && !stepping_ && script_held_) {
     // Held by this script's own pause: nothing would let the game go. A hold from frame
     // advance's buttons only pauses the wait.
-    text.append(talk_.active ? (talk_.choose >= 0 ? "choose" : "talk") : "until");
+    text.append(talk_.active ? (talk_.choosing ? "choose" : "talk")
+                : placing    ? waiter_.held_name
+                             : "until");
     text.cat(": the script holds the game (step or run lets it go)");
     talk_.active = false;
+    if (placing)
+      waiter_ = {};
     until_.kind = remote::Until::None;
     result(false, text.view());
     text.clear();
   }
-  if (talk_.active)
+  if (talk_.active || waiter_.step)
     return true;
   if (until_.kind != remote::Until::None) {
     const bool met = remote::condition_met(until_);
@@ -663,88 +940,132 @@ bool RemoteController::waiting(bool held) noexcept {
   return false;
 }
 
-bool RemoteController::load_script(platform::IFileSystem& fs) noexcept {
-  auto bytes = bytes_of(script_.data(), script_.size());
-  tool_mode_ = true;
-  auto n = fs.read_file(kToolCmdPath, bytes);
-  if (n.has_value() && *n > 0) {
-    (void)fs.delete_file(kToolCmdPath);
-  } else {
-    tool_mode_ = false;
-    n = fs.read_file(kRemoteCmdPath, bytes);
-    if (!n.has_value() || *n == 0)
-      return false;
-    (void)fs.delete_file(kRemoteCmdPath);
-  }
-  script_len_ = static_cast<u32>(*n);
+void RemoteController::start_script(usize len) noexcept {
+  script_len_ = static_cast<u32>(len);
   cursor_ = 0;
-  line_no_ = 0;
   repeat_depth_ = 0;
-  wait_frames_ = 0;
   stop_on_error_ = false;
-  stop_now_ = false;
-  tag_.assign(tool_mode_ ? "0" : "-");
-  if (!tool_mode_)
-    out_.clear();
   running_ = true;
+}
+
+// Takes remote_cmd.txt if there is one (the direct protocol).
+bool RemoteController::load_direct(platform::IFileSystem& fs) noexcept {
+  auto n = fs.read_file(kRemoteCmdPath, bytes_of(script_.data(), script_.size() - 1));
+  if (!n.has_value() && n.error() == platform::FsError::BufferTooSmall) {
+    (void)fs.delete_file(kRemoteCmdPath);  // too long to run: not read again at every poll
+    return false;
+  }
+  if (!n.has_value() || *n == 0)
+    return false;
+  (void)fs.delete_file(kRemoteCmdPath);
+  direct_ = true;
+  line_no_ = 0;
+  tag_.assign("-");
+  out_.clear();
+  start_script(*n);
   return true;
 }
 
-void RemoteController::stop_script() noexcept {
-  stop_now_ = false;
-  running_ = false;
-  wait_frames_ = 0;
-  talk_.active = false;
-  until_.kind = remote::Until::None;
-  pause_waiting_ = stepping_ = run_waiting_ = false;
-  if (tool_mode_) {
-    append_tool_prefix(0);
-    out_.cat(" (onerr stop)\n");
+// Takes cmd.txt if there is one: read it, delete it (so the next can be written), start it.
+void RemoteController::poll(platform::IFileSystem& fs) noexcept {
+  if (++poll_calls_ < kPollCalls)
+    return;
+  poll_calls_ = 0;
+  auto file = fs.open_file(kToolCmdPath, platform::OpenMode::Read);
+  if (!file.has_value()) {
+    stuck_ = false;
+    (void)load_direct(fs);
+    return;
   }
+  const i64 size = fs.file_size(*file).value_or(-1);
+  const bool fits = size >= 0 && static_cast<u64>(size) < kScriptMax;
+  usize got = 0;
+  bool read = true;
+  if (fits && size > 0) {
+    const auto n = fs.read_at(*file, 0, bytes_of(script_.data(), static_cast<usize>(size)));
+    read = n.has_value();
+    got = n.value_or(0);
+  }
+  fs.close_file(*file);
+  if (stuck_)
+    return;
+  direct_ = false;
+  line_no_ = 0;
+  tag_.assign("-");
+  if (!fs.delete_file(kToolCmdPath).has_value()) {
+    stuck_ = true;
+    result(false, "cmd.txt can't be deleted: not run");
+    return;
+  }
+  if (!fits) {
+    FixedString<64> text;
+    text.cat("cmd.txt is over ", kScriptMax - 1, " bytes: not run");
+    result(false, text.view());
+    return;
+  }
+  if (!read) {
+    result(false, "cmd.txt can't be read: not run");
+    return;
+  }
+  start_script(got);
+}
+
+std::optional<std::string_view> RemoteController::next_line() noexcept {
+  const std::string_view script(script_.data(), script_len_);
+  while (cursor_ < script.size()) {
+    const usize nl = script.find('\n', cursor_);
+    const usize end = nl == std::string_view::npos ? script.size() : nl;
+    // A copy's worth: the rest of a long line is left out.
+    const usize len = std::min<usize>(end - cursor_, kLineMax - 1);
+    const std::string_view line = trim_end(skip_spaces(sv_slice(script, cursor_, len)));
+    cursor_ = static_cast<u32>(end < script.size() ? end + 1 : end);
+    ++line_no_;
+    if (!line.empty() && line.front() != '#')
+      return line;
+  }
+  return std::nullopt;
+}
+
+void RemoteController::run_line(std::string_view line) noexcept {
+  std::string_view args = line;
+  const std::string_view verb = take_word(args);
+  args = trim_end(skip_spaces(args));
+  if (iequals(verb, "id")) {
+    std::string_view rest = args;
+    tag_.assign(args.empty() ? std::string_view("-") : take_word(rest));
+    return;
+  }
+  auto& resp = g_resp;
+  resp.clear();
+  auto sink = resp.sink();
+  bool ok = true;
+  deferred_ = false;
+  if (run_control_line(verb, args, sink, ok)) {
+    if (ok && resp.empty())  // repeat / end say nothing unless something went wrong or ended
+      return;
+  } else {
+    ok = dispatch_line(line, sink);
+  }
+  if (deferred_ && ok)
+    return;
+  deferred_ = false;
+  emit_reply(ok, resp.view());
 }
 
 void RemoteController::run_lines(bool held) noexcept {
-  const std::string_view script(script_.data(), script_len_);
-  for (usize ran = 0; running_ && ran < kLinesPerTick && !waiting(held);) {
+  for (usize ran = 0; running_ && ran < kLinesPerTick && !waiting(held); ++ran) {
     if (stop_now_) {  // a wait just ended in an error
       stop_script();
       break;
     }
-    if (cursor_ >= script.size()) {
-      if (tool_mode_) {
-        append_tool_prefix(0);  // "<frame> <tag> end"
-        out_.push_back('\n');
-      }
+    const auto line = next_line();
+    if (!line) {
       running_ = false;
+      if (!direct_)
+        out_line("end");
       break;
     }
-    const usize nl = script.find('\n', cursor_);
-    const usize end = nl == std::string_view::npos ? script.size() : nl;
-    const std::string_view line = trim_ascii(sv_slice(script, cursor_, end - cursor_));
-    cursor_ = static_cast<u32>(end + 1);
-    if (line.empty() || line.front() == '#')
-      continue;
-    if (line.starts_with("id ") || line == "id") {
-      tag_.assign(line.size() > 3 ? trim_ascii(sv_slice(line, 3)) : std::string_view("-"));
-      continue;
-    }
-    ++line_no_;
-    ++ran;
-    FixedString<4096>& resp = g_resp;
-    resp.clear();
-    auto sink = resp.sink();
-    bool ok = true;
-    deferred_ = false;
-    if (run_control_line(line, sink, ok)) {
-      if (ok && resp.empty())  // repeat / end say nothing unless something went wrong or ended
-        continue;
-    } else {
-      ok = dispatch_line(line, sink);
-    }
-    if (deferred_ && ok)
-      continue;
-    deferred_ = false;
-    result(ok, resp.view());
+    run_line(*line);
     if (stop_now_) {
       stop_script();
       break;
@@ -752,14 +1073,11 @@ void RemoteController::run_lines(bool held) noexcept {
   }
 }
 
-void RemoteController::flush(platform::IFileSystem& fs, bool trace_only) noexcept {
+void RemoteController::flush(platform::IFileSystem& fs) noexcept {
   if (out_.empty())
     return;
-  // A trace alone is written a buffer at a time, not a file write a frame.
-  if (trace_only && trace_left_ > 0 && out_.size() < out_.capacity() - 512)
-    return;
   const auto bytes = std::span<const u8>(reinterpret_cast<const u8*>(out_.c_str()), out_.size());
-  if (tool_mode_) {
+  if (!direct_) {
     // Appended as it comes, so tools/remote.py sees each line while a script waits.
     (void)platform::ensure_dir_path(fs, kToolRemoteDir);
     (void)platform::append_file(fs, kToolOutPath, bytes);
@@ -771,16 +1089,28 @@ void RemoteController::flush(platform::IFileSystem& fs, bool trace_only) noexcep
   }
 }
 
+// onerr stop: the script ends, and anything its last line left waiting.
+void RemoteController::stop_script() noexcept {
+  stop_now_ = false;
+  running_ = false;
+  wait_frames_ = 0;
+  talk_.active = false;
+  waiter_ = {};
+  until_.kind = remote::Until::None;
+  if (!direct_)
+    out_line("end (onerr stop)");
+}
+
 void RemoteController::game_frame() noexcept {
   script_held_ = false;
   for (usize i = 0; i < kCommandCount; ++i) {
     if (fire_pending_[i]) {
-      binds().fire(kCommandMeta[i].id, fire_pending_[i] - 1);
+      binds().fire(kCommandMeta[i].id, fire_pending_[i] - 1u);
       fire_pending_[i] = 0;
     }
   }
-  if (input_frames_ > 0 && --input_frames_ == 0 && arb_)
-    arb_->clear_remote();
+  if (input_frames_ > 0 && --input_frames_ == 0)
+    input_off();
   if (wait_frames_ > 0)
     --wait_frames_;
   if (until_.kind != remote::Until::None) {
@@ -789,7 +1119,16 @@ void RemoteController::game_frame() noexcept {
   }
   if (talk_.active)
     talk_frame();
-  if (trace_left_ > 0) {
+  if (waiter_.step) {
+    FixedString<512> said;
+    auto sink = said.sink();
+    bool ok = true;
+    if (waiter_.step(true, sink, ok)) {
+      waiter_ = {};
+      emit_reply(ok, said.view());
+    }
+  }
+  if (trace_left_ > 0) {  // this frame's, before any line of it runs
     trace_line();
     --trace_left_;
   }
@@ -797,34 +1136,29 @@ void RemoteController::game_frame() noexcept {
 
 void RemoteController::tick(platform::IFileSystem& fs, platform::InputArbitrator& arb,
                             bool held) noexcept {
+  render::nvn_texdump_write();  // the dump the render thread made: written here, on the game's thread
   arb_ = &arb;
   fs_ = &fs;
   held_ = held;
-  if (!core_settings().remote_control) {
-    // What a script holds or has queued goes: its input would otherwise stay on for good.
+  if (!core_settings().remote_control || !fs.is_mounted()) {  // no SD card: off too
+    // What a script holds or has queued goes: its input would otherwise stay on the controller
+    // ("for 0" for good, as nothing here counts it down). The script itself goes on when remote
+    // control is on again.
     if (arb.remote_active)
-      arb.clear_remote();
-    input_frames_ = 0;
+      input_off();
     fire_pending_ = {};
-    running_ = false;
     return;
   }
   if (!held)
     game_frame();
   if (stop_now_)
     stop_script();
-  const usize traced = out_.size();
-  if (!running_) {
-    if (poll_countdown_ > 0) {
-      --poll_countdown_;
-    } else {
-      poll_countdown_ = 4;  // check every ~4 frames (~130ms)
-      (void)load_script(fs);
-    }
-  }
-  if (running_)
-    run_lines(held);
-  flush(fs, out_.size() == traced);
+  if (!running_)
+    poll(fs);
+  const usize traced = out_.size();  // more than the trace's lines: the sender waits to read them
+  run_lines(held);
+  if (out_.size() != traced || trace_left_ <= 0 || out_.size() > out_.capacity() - 512)
+    flush(fs);
 }
 
 bool RemoteController::take_pause() noexcept {

@@ -13,17 +13,154 @@ constexpr f32 kNearClipW = 0.05f;
 
 TripleBuffer<Overlay3DList>& overlay3d_channel() noexcept { return g_overlay3d_channel; }
 
+namespace {
+
+constexpr u8 line_rank(OverlaySource s) noexcept { return static_cast<u8>(s); }
+
+// The faces' order: void out, guard vision, interaction ranges, hitboxes, the trail (and any other),
+// then the void areas.
+constexpr u8 face_rank(OverlaySource s) noexcept {
+  switch (s) {
+    case OverlaySource::VoidMap:
+      return 0;
+    case OverlaySource::Guards:
+      return 1;
+    case OverlaySource::Interact:
+      return 2;
+    case OverlaySource::Hitboxes:
+      return 3;
+    case OverlaySource::Walls:
+      return 5;
+    default:
+      return 4;
+  }
+}
+
+// Puts what was added since the list was last in order in its place: after the earlier and equal
+// sources' items, in the order added, and before the later sources'.
+template <typename T, usize N>
+void put_in_order(FixedVec<T, N>& v, usize later, usize evict, usize from) noexcept {
+  T* const at = v.begin();
+  T* const end = v.end();
+  std::reverse(at + evict, at + from);
+  std::rotate(at + evict, at + from, end);
+  std::rotate(at + later, at + evict, end);
+}
+
+template <typename T, usize N>
+usize later_than(const FixedVec<T, N>& v, u8 rank) noexcept {
+  usize later = v.size();
+  while (later > 0 && v[later - 1].rank > rank)
+    --later;
+  return later;
+}
+
+// The part of the line from a to b (clip space) where f(c) >= 0, f linear; false if there is none.
+template <typename F>
+bool clip_by(Vec4& a, Vec4& b, F f) noexcept {
+  const f32 fa = f(a), fb = f(b);
+  if (fa < 0.0f && fb < 0.0f)
+    return false;
+  if (fa < 0.0f || fb < 0.0f) {
+    const f32 t = fa / (fa - fb);
+    const Vec4 cut{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
+                   a.w + (b.w - a.w) * t};
+    (fa < 0.0f ? a : b) = cut;
+  }
+  return true;
+}
+
+}  // namespace
+
+bool line_on_picture(const Mat44& vp, Vec3 a, Vec3 b) noexcept {
+  Vec4 ca = vp.mul({a.x, a.y, a.z, 1.0f});
+  Vec4 cb = vp.mul({b.x, b.y, b.z, 1.0f});
+  // The near plane (depth 0) and 0.05 ahead of the camera, whichever is farther.
+  if (!clip_by(ca, cb, [](const Vec4& c) noexcept { return c.w - kNearClipW; }) ||
+      !clip_by(ca, cb, [](const Vec4& c) noexcept { return c.z; }))
+    return false;
+  // Liang-Barsky against the picture, -1..1 each way.
+  const f32 x0 = ca.x / ca.w, y0 = ca.y / ca.w, x1 = cb.x / cb.w, y1 = cb.y / cb.w;
+  const f32 dx = x1 - x0, dy = y1 - y0;
+  const f32 p[4] = {-dx, dx, -dy, dy};
+  const f32 q[4] = {x0 + 1.0f, 1.0f - x0, y0 + 1.0f, 1.0f - y0};
+  f32 t0 = 0.0f, t1 = 1.0f;
+  for (int i = 0; i < 4; ++i) {
+    if (p[i] == 0.0f) {
+      if (q[i] < 0.0f)
+        return false;
+      continue;
+    }
+    const f32 r = q[i] / p[i];
+    if (p[i] < 0.0f) {
+      if (r > t1)
+        return false;
+      if (r > t0)
+        t0 = r;
+    } else {
+      if (r < t0)
+        return false;
+      if (r < t1)
+        t1 = r;
+    }
+  }
+  return true;
+}
+
+template <typename T, usize N>
+bool Overlay3D::add(FixedVec<T, N>& v, Pending& p, const T& item) noexcept {
+  if (v.push_back(item))
+    return true;
+  if (p.evict <= p.later)
+    return false;
+  v[--p.evict] = item;
+  return true;
+}
+
+void Overlay3D::set_source(OverlaySource source) noexcept {
+  auto& lines = list_.lines;
+  auto& tris = list_.tris;
+  put_in_order(lines, lines_at_.later, lines_at_.evict, lines_at_.from);
+  put_in_order(tris, tris_at_.later, tris_at_.evict, tris_at_.from);
+  if (lines.full()) {
+    // The void areas whose outline began after the list was full.
+    const u8 walls = line_rank(OverlaySource::Walls);
+    usize others = lines.size();
+    while (others > 0 && lines[others - 1].rank == walls)
+      --others;
+    const usize room = kMaxOverlayLines - others;
+    usize i = tris.size();
+    while (i > 0 && tris[i - 1].rank == face_rank(OverlaySource::Walls))
+      --i;
+    for (; i < tris.size(); ++i) {
+      if (tris[i].mark >= room) {
+        tris.truncate(i);
+        break;
+      }
+    }
+  }
+  source_ = source;
+  lines_at_ = {later_than(lines, line_rank(source)), lines.size(), lines.size()};
+  tris_at_ = {later_than(tris, face_rank(source)), tris.size(), tris.size()};
+}
+
 void Overlay3D::line(Vec3 a, Vec3 b, u32 rgba, bool depth_test, f32 width, bool xray) noexcept {
-  (void)list_.lines.push_back(OverlayLine{a, b, rgba, width, depth_test, xray, hit_});
+  if (!list_.has_camera || !line_on_picture(list_.view_proj, a, b))
+    return;
+  const OverlayLine l{a, b, rgba, width, depth_test, xray, hit_, line_rank(source_)};
+  if (add(list_.lines, lines_at_, l) && source_ == OverlaySource::Walls)
+    ++walls_lines_;
 }
 
 void Overlay3D::tri(Vec3 a, Vec3 b, Vec3 c, u32 rgba, bool depth_test, bool xray) noexcept {
-  (void)list_.tris.push_back(OverlayTri{a, b, c, rgba, depth_test, xray, false, hit_});
+  add(list_.tris, tris_at_,
+      OverlayTri{a, b, c, rgba, depth_test, xray, false, hit_, face_rank(source_), group_mark_});
 }
 
 void Overlay3D::quad(Vec3 a, Vec3 b, Vec3 /*c*/, Vec3 d, u32 rgba, bool depth_test,
                      bool xray) noexcept {
-  (void)list_.tris.push_back(OverlayTri{a, b, d, rgba, depth_test, xray, true, hit_});
+  add(list_.tris, tris_at_,
+      OverlayTri{a, b, d, rgba, depth_test, xray, true, hit_, face_rank(source_), group_mark_});
 }
 
 void Overlay3D::box(Vec3 lo, Vec3 hi, u32 rgba, bool depth_test, f32 width, bool xray) noexcept {

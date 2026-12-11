@@ -31,8 +31,8 @@ void scene_depth_ask_bars(std::span<const DepthBarProbe> bars) noexcept;
 // Returns smoothed occlusion alpha [0..1] for enemy bar `id` (1.0 when depth unavailable).
 f32 scene_depth_bar_alpha(uptr id, u64 now_ticks) noexcept;
 
-// While set (the item wheel covers the world), depth sampling pauses and bars keep their last
-// visibility.
+// While set (the item wheel covers the world), the lines' last depth copy stays in use however old
+// it is; the bars' probes go on as usual.
 void scene_depth_set_keep_last(bool keep) noexcept;
 
 // Forgets every bar's depth results (host tests).
@@ -54,5 +54,8 @@ std::optional<SceneDepthLines> scene_depth_lines(i32 area_w, i32 area_h) noexcep
 void scene_depth_primed() noexcept;
 // Render thread: the overlay can't use the depth (no memory for its layer): stop copying.
 void scene_depth_lines_give_up() noexcept;
+// Game thread: a notice the render thread left for the game thread to show (a string literal),
+// once, or null.
+const char* scene_depth_take_notice() noexcept;
 
 }  // namespace gz::render

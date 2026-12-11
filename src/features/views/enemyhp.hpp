@@ -1,7 +1,5 @@
 #pragma once
 
-#include <array>
-
 #include "app/feature.hpp"
 #include "core/types.hpp"
 
@@ -22,14 +20,6 @@ class EnemyHpFeature final : public app::Feature {
   bool shown = false;
   bool xray = false;
 
- private:
-  struct TrackedEnemy {
-    uptr actor = 0;
-    i32 last_hp = 0;
-    f32 trail_frac = 1.0f;
-    u32 stale = 0;
-  };
-  std::array<TrackedEnemy, 32> tracked_{};
 };
 
 extern constinit EnemyHpFeature g_enemyhp;

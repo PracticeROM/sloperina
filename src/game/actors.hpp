@@ -18,33 +18,33 @@ class IMemory;
 
 namespace gz::game {
 
-// The component at `comp_off` in `actor`'s component table ([[actor+0x270]+comp_off], offsets in
-// game/offsets.hpp); 0 unless the actor, table and component pointers are 8-aligned and readable.
-uptr actor_component(platform::IMemory& mem, uptr actor, u32 comp_off) noexcept;
-
 // ActorInfo::state values: an actor between kActorStateRunning and kActorStateRunningLast is
 // spawned and updating.
 inline constexpr u32 kActorStateRunning = 4;
 inline constexpr u32 kActorStateRunningLast = 5;
+
+// How reading an actor's life went.
+enum class LifeRead : u8 { Ok, NoComponents, NoLifeComponent, Unreadable, NoValues };
 
 struct ActorInfo {
   uptr ptr = 0;
   u32 id = 0;
   u32 state = 0;
   Vec3 pos{};
-  FixedString<48> name{};
+  FixedString<64> name{};
   i32 hp = 0;
   i32 max_hp = 0;
   bool has_life = false;
   bool invincible = false;
   bool killable = false;
+  LifeRead life_read = LifeRead::Ok;  // why has_life is false
 };
 
 struct ActorNear {
   uptr ptr = 0;
   Vec3 pos{};
   f32 distance = 0.0f;
-  FixedString<48> name{};
+  FixedString<64> name{};
   i32 hp = 0;
   i32 max_hp = 0;
   bool has_life = false;
@@ -79,15 +79,19 @@ usize for_each_actor(Fn&& fn) noexcept {
   }));
 }
 
-// Finds running actors whose name matches `name` (exact).
+// Finds actors in any state whose name matches `name` (exact), in the game's tree order.
 usize actors_named(std::string_view name, std::span<uptr> out) noexcept;
 
-// Finds running actors within `radius` of Link or an explicit world point, sorted by distance.
+// Finds running actors other than Link within `radius` of Link or an explicit world point, nearest
+// first.
 usize actors_near(f32 radius, std::span<ActorNear> out) noexcept;
 usize actors_near_point(Vec3 center, f32 radius, std::span<ActorNear> out) noexcept;
 
 // Reads a single actor if it is still live in ActorMgr's tree.
 bool actor_read(uptr actor, ActorInfo& out) noexcept;
+// Read on the actor itself (it isn't looked for in the tree): invincible now, and whether it can be
+// fought (a Death component, life with a max, not invincible from the start).
+void actor_combat(uptr actor, bool& invincible, bool& killable) noexcept;
 
 // Whether an actor read by actor_read() is spawned and updating.
 constexpr bool actor_alive(const ActorInfo& a) noexcept {

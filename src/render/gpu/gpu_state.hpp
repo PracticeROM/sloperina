@@ -4,6 +4,7 @@
 // atlas map and the frame's quads.
 
 #include <array>
+#include <atomic>
 #include <optional>
 
 #include "core/alloc.hpp"
@@ -19,7 +20,7 @@ inline constexpr usize kUniformSize = 0x100;
 inline constexpr int kPoolEntries = 512;
 inline constexpr usize kCodeAlign = 0x100;
 inline constexpr usize kCodePadding = 0x800;
-inline constexpr usize kCmdReserve = 0x2000;
+inline constexpr usize kCmdReserve = 0x4000;  // kept free (nvn_hook's own commands, the restore)
 
 
 enum : int {
@@ -165,8 +166,9 @@ struct GpuNvn {
 
 inline constinit GpuNvn g{};
 inline constinit NvnDevice* g_dev = nullptr;
-inline constinit bool g_ready = false;
-inline constinit bool g_failed = false;
+// written on the render thread, read on the game thread too (gpu_ui_ready)
+inline constinit std::atomic<bool> g_ready{false};
+inline constinit std::atomic<bool> g_failed{false};
 
 inline constinit NvnMemoryPool g_code_pool{};
 inline constinit GameBuf g_code_mem{};
@@ -198,9 +200,10 @@ inline constinit NvnHandle g_icon_handle = 0;
 inline constinit int g_our_tex_id = 0;
 inline constinit int g_our_smp_id = 0;
 inline constinit NvnMemoryPool g_ctrl_pool{};
-inline constinit NvnObj g_ctrl_tex[3]{};
-inline constinit NvnHandle g_ctrl_handle[3]{};
-inline constinit bool g_ctrl_ok[3]{};
+// The game's pictures (game_image.hpp's shared batch: the controllers first), by shared index.
+inline constinit NvnObj g_ctrl_tex[kSharedPics]{};
+inline constinit NvnHandle g_ctrl_handle[kSharedPics]{};
+inline constinit bool g_ctrl_ok[kSharedPics]{};
 inline constinit bool g_ctrl_init_tried = false;
 inline constinit bool g_descriptors_dirty = true;
 inline constinit std::array<bool, kIconAtlasSlots> g_icon_uploaded{};
@@ -215,8 +218,13 @@ inline constinit NvnObj g_depth{};
 inline constinit NvnVertexAttribState g_attribs[2]{};
 inline constinit NvnVertexStreamState g_streams[1]{};
 
-inline constinit std::array<AtlasEntry, 512> g_atlas_map{};
+// gz's glyph map: 2048 hash slots (a power of two), filled to 3/4 at most.
+inline constexpr usize kAtlasSlots = 2048;
+inline constinit std::array<AtlasEntry, kAtlasSlots * 3 / 4> g_atlas_map{};
+inline constinit std::array<u16, kAtlasSlots> g_atlas_index{};  // an entry of g_atlas_map plus one, 0: empty
 inline constinit usize g_atlas_count = 0;
+// The atlas ran out of room: started afresh at the next frame, once the GPU is done with it.
+inline constinit bool g_atlas_full = false;
 inline constinit i32 g_atlas_cx = 1;
 inline constinit i32 g_atlas_cy = 1;
 inline constinit i32 g_atlas_row_h = 0;
@@ -225,6 +233,12 @@ inline constinit i32 g_dirty_y1 = 0;
 
 inline constinit std::array<Quad, kMaxQuads> g_quads{};
 inline constinit usize g_n_quads = 0;
+struct ColourMapping {
+  GpuColor black{0, 0, 0, 0};
+  GpuColor white{0, 0, 0, 0};
+};
+inline constinit std::array<ColourMapping, kMaxMaterials> g_mappings{};
+inline constinit usize g_n_mappings = 0;
 
 // The depth layer: R8 coverage at the scene depth copy's size. Depth-tested quads are drawn into
 // it one colour at a time, in white with their alpha, against that depth; it is then laid over the
@@ -235,6 +249,7 @@ inline constinit NvnObj g_depth_beyond{};
 inline constinit NvnObj g_depth_far{};
 inline constinit usize g_off_world = 0;
 inline constinit usize g_off_mask = 0;
+inline constinit usize g_off_materials = 0;  // kSlots x kMaxMaterials uniforms
 inline constinit NvnMemoryPool g_layer_pool{};
 inline constinit NvnObj g_layer{};
 inline constinit NvnObj g_layer_view{};
@@ -252,6 +267,12 @@ inline constinit usize g_n_layer_colours = 0;
 inline constinit f32 g_world[16]{};  // world points to clip space, column-major
 inline constexpr f32 kFaceNearer = 0.05f;  // units a face is tested nearer than it is
 inline constexpr u8 kTexSlotLayer = 5;
+// A game picture's texture slot (and id after g_our_tex_id): the controllers 2..4, the rest from 6.
+constexpr u8 pic_tex_slot(usize i) noexcept { return static_cast<u8>(i < 3 ? 2 + i : 3 + i); }
+constexpr bool is_pic_tex_slot(int slot) noexcept {
+  return (slot >= 2 && slot <= 4) || (slot >= 6 && slot < 3 + static_cast<int>(kSharedPics));
+}
+constexpr usize pic_of_tex_slot(int slot) noexcept { return static_cast<usize>(slot <= 4 ? slot - 2 : slot - 3); }
 
 // The clip z giving depth `d` (0..1): GL depth mode maps clip z -1..1 to depth 0..1.
 f32 clip_z(f32 d) noexcept;

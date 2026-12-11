@@ -30,7 +30,7 @@ constexpr bool plausible_heap_ptr(uptr p) noexcept {
   return (p & 7u) == 0 && p > 0x10000000ull && p < 0x8000000000ull;
 }
 
-// Guarded reads: a null mem, a low or misaligned address and an unmapped address all fail.
+// Guarded reads: a null mem, a low address and an unmapped address fail; any alignment is read.
 template <typename T>
 std::optional<T> read_opt(platform::IMemory* mem, uptr addr) noexcept {
   return mem ? to_optional(mem->read<T>(addr)) : std::nullopt;
@@ -39,8 +39,10 @@ template <typename T>
 T read_or(platform::IMemory* mem, uptr addr, T fallback = T{}) noexcept {
   return read_opt<T>(mem, addr).value_or(fallback);
 }
-// The pointer stored at addr, or 0.
-inline uptr read_ptr(platform::IMemory* mem, uptr addr) noexcept { return read_or<uptr>(mem, addr); }
+// The pointer stored at addr (8-aligned), or 0.
+inline uptr read_ptr(platform::IMemory* mem, uptr addr) noexcept {
+  return mem ? mem->read_ptr(addr).value_or(0) : 0;
+}
 
 // Checked, typed call into a game function at (main_base + offset).
 template <typename Sig, typename... Args>

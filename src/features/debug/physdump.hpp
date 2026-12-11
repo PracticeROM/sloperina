@@ -14,7 +14,8 @@ class PhysDumpFeature final : public app::Feature {
   std::span<const app::FeatureVerb> remote_verbs() const noexcept override;
   bool remote_physdump(std::string_view args, StringSink& out) noexcept;
 
-  bool dump(std::string_view name) noexcept;
+  // Writes dump/<name>.phd; false when the build has no physics manager or a write failed.
+  bool dump(std::string_view name, int& records, i64& bytes) noexcept;
 };
 
 extern constinit PhysDumpFeature g_physdump;

@@ -2,8 +2,12 @@
 
 #include <array>
 #include <cmath>
+#include <cstdio>
 
+#include "app/remote_args.hpp"
 #include "app/remote_menu.hpp"
+#include "app/ui/menu.hpp"
+#include "features/scene/warp.hpp"
 #include "game/actors.hpp"
 #include "game/events.hpp"
 #include "game/gamedata.hpp"
@@ -15,17 +19,18 @@ namespace gz::app::remote {
 namespace {
 
 constexpr i32 kStillFrames = 8;
-constexpr usize kNearSearch = 64;
 
 constinit std::array<game::ActorNear, kNearSearch> g_near{};
 
-bool nearest_named(std::string_view name, f32 radius) noexcept {
-  const usize n = game::actors_near(radius, g_near);
-  for (usize i = 0; i < n; ++i) {
-    if (g_near[i].name.view() == name)
-      return true;
-  }
-  return false;
+// "vy=6.125 hs=5.000", or "vy=- hs=-" where Link's velocity isn't known.
+FixedString<48> motion_text(const game::LinkState& s) noexcept {
+  std::array<char, 48> buf{};
+  if (s.has_velocity)
+    std::snprintf(buf.data(), buf.size(), "vy=%.3f hs=%.3f", static_cast<double>(s.velocity.y),
+                  static_cast<double>(std::hypot(s.velocity.x, s.velocity.z)));
+  else
+    std::snprintf(buf.data(), buf.size(), "vy=- hs=-");
+  return FixedString<48>(std::string_view(buf.data()));
 }
 
 // A menu item's value ("10 (bug)", "on", "250") is the one wanted: the whole of it, its number,
@@ -69,6 +74,18 @@ bool starts_with_digit(std::string_view s) noexcept {
 }
 
 }  // namespace
+
+bool nearest_named(std::string_view name, f32 radius, game::ActorNear* out) noexcept {
+  const usize n = game::actors_near(radius, g_near);
+  for (usize i = 0; i < n; ++i) {
+    if (g_near[i].name.view() == name) {
+      if (out)
+        *out = g_near[i];
+      return true;
+    }
+  }
+  return false;
+}
 
 bool game_paused() noexcept {
   const auto gd = game::active_gamedata();
@@ -114,16 +131,16 @@ bool parse_condition(std::string_view args, Condition& c, i32& max) noexcept {
       break;
     }
     case Until::Zr: {
-      const auto n = parse_i64(next_token(rest));
+      const auto n = parse_int(next_token(rest));
       if (!n)
         return false;
-      c.zr = static_cast<i32>(*n);
+      c.zr = *n;
       break;
     }
     case Until::Moved:  // an optional distance first
       c.metres = 1.0f;
       if (starts_with_digit(rest)) {
-        const auto m = parse_f64(next_token(rest));
+        const auto m = parse_decimal(next_token(rest));
         if (!m || *m <= 0.0)
           return false;
         c.metres = static_cast<f32>(*m);
@@ -143,12 +160,12 @@ bool parse_condition(std::string_view args, Condition& c, i32& max) noexcept {
 
   for (std::string_view word = next_token(rest); !word.empty(); word = next_token(rest)) {
     if (iequals(word, "max")) {
-      const auto n = parse_i64(next_token(rest));
+      const auto n = parse_int(next_token(rest));
       if (!n || *n <= 0)
         return false;
-      max = static_cast<i32>(*n);
+      max = *n;
     } else if (iequals(word, "within") && c.kind == Until::Actor) {
-      const auto m = parse_f64(next_token(rest));
+      const auto m = parse_decimal(next_token(rest));
       if (!m || *m <= 0.0)
         return false;
       c.metres = static_cast<f32>(*m);
@@ -218,24 +235,64 @@ void condition_usage(StringSink& out, std::string_view max_what) noexcept {
 void trace_text(StringSink& out) noexcept {
   const auto pos = game::link_drawn_pos().value_or(Vec3{});
   const auto s = game::read_link_state();
-  out.cat("t y=", Fixed{pos.y, 3});
-  if (s.has_velocity) {
-    out.cat(" vy=", Fixed{s.velocity.y, 3}, " hs=");
-    out.cat(Fixed{std::hypot(s.velocity.x, s.velocity.z), 3});
-  } else {
-    out.cat(" vy=- hs=-");
+  const auto motion = motion_text(s);
+  reply_printf(out, true,
+               "t y=%.3f %s x=%.3f z=%.3f hand=%d zr=%d paused=%d lock=%d ground=%d act=%d wpn=%d",
+               static_cast<double>(pos.y), motion.c_str(), static_cast<double>(pos.x),
+               static_cast<double>(pos.z), s.hand, s.zr, game_paused() ? 1 : 0, s.lock, s.ground,
+               s.action, s.weapon);
+}
+
+void status_text(StringSink& out, bool held) noexcept {
+  const auto s = game::read_link_state();
+  const auto at = game::link_drawn_pos();
+  const Vec3 pos = at.value_or(Vec3{});
+  const auto gd = game::active_gamedata();
+  FixedString<64> map;
+  if (gd.has_value()) {
+    if (auto m = gd->get_str(game::field::kCurrentMap); m.has_value())
+      map = *m;
   }
-  out.cat(" x=", Fixed{pos.x, 3}, " z=", Fixed{pos.z, 3});
-  auto field = [&out](std::string_view name, i32 v) noexcept {
-    out.cat(' ', name, '=', v);
-  };
-  field("hand", s.hand);
-  field("zr", s.zr);
-  field("paused", game_paused() ? 1 : 0);
-  field("lock", s.lock);
-  field("ground", s.ground);
-  field("act", s.action);
-  field("wpn", s.weapon);
+  if (map.empty())
+    map.assign("?");
+  FixedString<96> warp;
+  {
+    auto ws = warp.sink();
+    features::warp_feature().format_state(ws);
+  }
+  if (warp.empty())
+    warp.assign("-");
+  const auto motion = motion_text(s);
+  game::Dialog d;
+  (void)game::read_dialog(d);
+  std::array<char, 24> dialog{};
+  if (d.state == game::DialogState::Choice)
+    std::snprintf(dialog.data(), dialog.size(), "choice:%d", d.cursor);
+  else if (d.state == game::DialogState::Other)
+    std::snprintf(dialog.data(), dialog.size(), "other:%d", d.raw);
+  else
+    std::snprintf(dialog.data(), dialog.size(), "%.*s", pf_len(game::dialog_state_name(d.state)),
+                  game::dialog_state_name(d.state).data());
+  FixedString<64> event = game::current_event_flow_name();
+  if (event.empty())
+    event.assign(game::event_running() ? "?" : "-");
+  std::string_view screen = gd.has_value() ? gd->menu_screen_name() : std::string_view{};
+  if (screen.empty())
+    screen = "-";
+  static constexpr std::array<const char*, 3> kWheel{"closed", "opening", "open"};
+  const i32 wheel = game::wheel_phase();
+  // the long names bounded, so the fields after them always fit in the reply
+  reply_printf(out, true,
+               "screen=%.*s wheel=%s dialog=%s msg=%.48s event=%.48s frame=%u map=%s link=%s x=%.3f "
+               "y=%.3f z=%.3f facing=%.1f %s hand=%d zr=%d lock=%d ground=%d act=%d wpn=%d "
+               "held=%d menu=%d game_paused=%d warp=%.48s",
+               pf_len(screen), screen.data(), wheel >= 0 && wheel <= 2 ? kWheel[wheel] : "-",
+               dialog.data(), d.msg.empty() ? "-" : d.msg.c_str(), event.c_str(),
+               static_cast<unsigned>(game::frame_counter()), map.c_str(), at ? "yes" : "no",
+               static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z),
+               static_cast<double>(s.facing), motion.c_str(), s.hand, s.zr, s.lock, s.ground,
+               s.action, s.weapon, held ? 1 : 0, menu_system().is_open() ? 1 : 0,
+               game_paused() ? 1 : 0, warp.c_str());
 }
 
 }  // namespace gz::app::remote

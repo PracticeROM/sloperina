@@ -18,12 +18,6 @@ constexpr f32 hermite(f32 f, f32 n, f32 v0, f32 s0, f32 v1, f32 s1) noexcept {
          (-2.0f * t3 + 3.0f * t2) * v1 + (t3 - t2) * (s1 * n);
 }
 
-constexpr f32 ease_out_quint(f32 t) noexcept {
-  t = std::clamp(t, 0.0f, 1.0f);
-  const f32 u = 1.0f - t;
-  return 1.0f - u * u * u * u * u;
-}
-
 inline constexpr int kFadeRampStops = 8;
 
 // Fills a symmetric smoothstep ramp of kFadeRampStops stops: positions lo..lo + fade_lo and

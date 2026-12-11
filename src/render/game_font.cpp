@@ -11,6 +11,7 @@
 #include "game/romfs.hpp"
 #include "platform/libc_imports.hpp"
 #include "platform/log.hpp"
+#include "platform/time.hpp"
 
 namespace gz::render {
 
@@ -18,7 +19,8 @@ namespace {
 
 constexpr usize kScratchSize = 128u << 10;
 constexpr usize kArenaSize = 384u << 10;
-constexpr usize kMaxCachedGlyphs = 512;
+constexpr usize kCacheSlots = 2048;  // a power of two
+constexpr usize kCacheFull = kCacheSlots * 3 / 4;
 constexpr u32 kScrambleMagic = 0x7F9A0218u;
 
 constinit GameBuf g_scratch{};
@@ -92,8 +94,31 @@ constinit GameBuf g_face_data[3]{};
 constinit bool g_face_loaded[3]{};
 constinit GameBuf g_arena{};
 constinit usize g_arena_used = 0;
-constinit std::array<RasterGlyph, kMaxCachedGlyphs> g_cache{};
-constinit usize g_cache_count = 0;
+// The glyph cache (render thread): open addressing by face, size and character. It's flushed only
+// between draws (game_font_begin_draw), so a glyph handed out stays valid for the rest of a draw.
+struct GlyphSlot {
+  u32 codepoint = 0;
+  u16 px = 0;
+  u8 face = 0;
+  u8 state = 0;  // 0 empty, 1 a glyph, 2 the face has none
+  RasterGlyph glyph{};
+};
+constinit std::array<GlyphSlot, kCacheSlots> g_cache{};
+constinit usize g_cached = 0;
+constinit bool g_flush_next = false;  // full: start afresh at the next draw
+
+void flush_cache() noexcept {
+  for (auto& slot : g_cache)
+    slot.state = 0;
+  g_arena_used = 0;
+  g_cached = 0;
+  g_flush_next = false;
+}
+
+usize slot_of(int face, i32 px, u32 cp) noexcept {
+  const u32 h = cp * 2654435761u ^ static_cast<u32>(px) * 40503u ^ static_cast<u32>(face) * 0x9E3779B9u;
+  return (h ^ h >> 15) & (kCacheSlots - 1);
+}
 constinit std::atomic<bool> g_ready{false};
 
 u32 load_be32(const u8* p) noexcept { return std::byteswap(load_le<u32>(p)); }
@@ -125,40 +150,43 @@ bool unscramble_bfotf(u8* data, usize size) noexcept {
 bool game_font_load() noexcept {
   if (g_ready.load(std::memory_order_acquire))
     return true;
+  const u64 start = platform::monotonic_ticks();
   if (!g_scratch)
     g_scratch = GameBuf::alloc(kScratchSize, 16);
   if (!g_arena)
     g_arena = GameBuf::alloc(kArenaSize, 16);
-  if (!g_scratch || !g_arena)
-    return false;
-
-  for (int i = 0; i < 3; ++i) {
+  bool ok = g_scratch && g_arena;
+  if (!ok)
+    platform::log_printf("game fonts: no memory for the glyphs");
+  for (int i = 0; ok && i < 3; ++i) {
     GameBuf d = game::romfs_read_zs(kFaceFiles[i]);
-    if (!d || !unscramble_bfotf(d.data(), d.size())) {
-      if (i < 2) {
-        platform::log_raw("game_font: failed to load ClarimoUDPE BFOTF");
-        return false;
-      }
-      platform::log_raw("game_font: External button glyph font unavailable (continuing)");
-      continue;
-    }
     g_scratch_used = 0;
-    if (!stbtt_InitFont(&g_faces[i], d.data() + 8, 0)) {
-      if (i < 2) {
-        platform::log_raw("game_font: stbtt_InitFont failed");
-        return false;
-      }
-      continue;
+    if (!d) {
+      ok = false;  // romfs logged why
+    } else if (!unscramble_bfotf(d.data(), d.size()) ||
+               !stbtt_InitFont(&g_faces[i], d.data() + 8, stbtt_GetFontOffsetForIndex(d.data() + 8, 0))) {
+      platform::log_printf("game fonts: %s isn't a font this module can read", kFaceFiles[i]);
+      ok = false;
+    } else {
+      g_face_data[i] = std::move(d);
+      g_face_loaded[i] = true;
     }
-    g_face_data[i] = std::move(d);
-    g_face_loaded[i] = true;
   }
-
-  g_arena_used = 0;
-  g_cache_count = 0;
+  game::romfs_release();  // the zstd dictionary is only needed for loading
+  if (!ok) {
+    for (int i = 0; i < 3; ++i) {
+      g_face_data[i] = GameBuf{};
+      g_face_loaded[i] = false;
+    }
+    g_arena = GameBuf{};
+    g_scratch = GameBuf{};
+    return false;
+  }
+  flush_cache();
   g_ready.store(true, std::memory_order_release);
-  platform::log_raw(g_face_loaded[2] ? "game_font: loaded ClarimoUDPE + External button glyphs"
-                                     : "game_font: loaded ClarimoUDPE Regular + DemiBold");
+  platform::log_printf("game fonts: Clarimo UD PE and the button glyphs loaded (%u ms)",
+                       static_cast<unsigned>((platform::monotonic_ticks() - start) * 1000u /
+                                             platform::tick_frequency()));
   return true;
 }
 
@@ -190,7 +218,7 @@ i32 game_font_ascent(FontFace face, i32 pixel_height) noexcept {
   return static_cast<i32>(static_cast<f32>(asc) * scale + 0.5f);
 }
 
-i32 game_font_kern(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept {
+i32 game_font_kern64(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcept {
   if (!game_font_ready() || prev_cp == 0 || cp == 0 || pixel_height <= 0)
     return 0;
   const int fi = loaded_face(face);
@@ -199,68 +227,100 @@ i32 game_font_kern(FontFace face, u32 prev_cp, u32 cp, i32 pixel_height) noexcep
   const f32 scale = stbtt_ScaleForPixelHeight(&g_faces[fi], static_cast<f32>(pixel_height));
   const int k = stbtt_GetCodepointKernAdvance(&g_faces[fi], static_cast<int>(prev_cp),
                                               static_cast<int>(cp));
-  return static_cast<i32>(static_cast<f32>(k) * scale);
+  return k ? static_cast<i32>(static_cast<f32>(k) * scale * 64.0f) : 0;
+}
+
+i32 game_font_em_for_height(FontFace face, i32 height) noexcept {
+  if (!game_font_ready() || height <= 0)
+    return height;
+  const int fi = loaded_face(face);
+  if (fi < 0)
+    return height;
+  // ScaleForPixelHeight maps ascent - descent to height; ScaleForMappingEmToPixels(1) is 1 / units per em
+  const f32 by_height = stbtt_ScaleForPixelHeight(&g_faces[fi], static_cast<f32>(height));
+  const f32 per_unit = stbtt_ScaleForMappingEmToPixels(&g_faces[fi], 1.0f);
+  const f32 em = by_height / per_unit;
+  // the size the glyphs are asked for in: the faces' ascent plus descent is their em
+  const f32 to_px = stbtt_ScaleForMappingEmToPixels(&g_faces[fi], 1.0f) /
+                    stbtt_ScaleForPixelHeight(&g_faces[fi], 1.0f);
+  return static_cast<i32>(static_cast<f32>(static_cast<i32>(em)) * to_px + 0.5f);
 }
 
 const RasterGlyph* game_font_glyph(FontFace face, u32 codepoint, i32 pixel_height) noexcept {
-  if (!game_font_ready() || pixel_height <= 0)
+  if (!game_font_ready() || pixel_height <= 0 || pixel_height > 255)
     return nullptr;
   const int fi = loaded_face(face);
   if (fi < 0)
     return nullptr;
-  const u32 key = (static_cast<u32>(fi) << 28) |
-                  ((static_cast<u32>(pixel_height) & 0xFFu) << 20) |
-                  (codepoint & 0xFFFFFu);
-
-  for (usize i = 0; i < g_cache_count; ++i) {
-    if (g_cache[i].key == key)
-      return &g_cache[i];
+  usize i = slot_of(fi, pixel_height, codepoint);
+  for (usize probe = 0; probe < kCacheSlots; ++probe, i = (i + 1) & (kCacheSlots - 1)) {
+    const GlyphSlot& s = g_cache[i];
+    if (s.state && s.codepoint == codepoint && s.px == pixel_height && s.face == fi)
+      return s.state == 1 ? &s.glyph : nullptr;
+    if (!s.state)
+      break;
   }
-
-  if (g_cache_count >= kMaxCachedGlyphs || g_arena_used + 4096u > kArenaSize) {
-    g_cache_count = 0;
-    g_arena_used = 0;
+  if (g_flush_next || g_cached >= kCacheFull) {  // full: start again with the next draw
+    g_flush_next = true;
+    return nullptr;
   }
-
-  const f32 scale = stbtt_ScaleForPixelHeight(&g_faces[fi], static_cast<f32>(pixel_height));
-  int adv = 0, lsb = 0;
-  stbtt_GetCodepointHMetrics(&g_faces[fi], static_cast<int>(codepoint), &adv, &lsb);
-
-  int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-  stbtt_GetCodepointBitmapBox(&g_faces[fi], static_cast<int>(codepoint), scale, scale, &x0, &y0,
-                              &x1, &y1);
-  const i32 bw = x1 - x0;
-  const i32 bh = y1 - y0;
-
-  RasterGlyph& g = g_cache[g_cache_count++];
-  g = {};
-  g.key = key;
-  g.advance = static_cast<i32>(static_cast<f32>(adv) * scale + 0.5f);
-  g.xoff = x0;
-  g.yoff = y0;
-  g.w = bw > 0 ? bw : 0;
-  g.h = bh > 0 ? bh : 0;
-
-  if (bw > 0 && bh > 0) {
-    const usize bytes = static_cast<usize>(bw) * static_cast<usize>(bh);
-    if (g_arena_used + bytes <= kArenaSize) {
-      u8* dst = g_arena.data() + g_arena_used;
-      g_scratch_used = 0;
-      g_tt_armed = true;
-      if (GZ_JUMP_SET(g_tt_jump) == 0) {
-        stbtt_MakeCodepointBitmap(&g_faces[fi], dst, bw, bh, bw, scale, scale,
-                                  static_cast<int>(codepoint));
-        g_tt_armed = false;
-        g.bitmap = dst;
-        g_arena_used += (bytes + 15u) & ~usize{15u};
-      } else {
-        g_tt_armed = false;
-        g.w = 0;
-        g.h = 0;
-      }
+  GlyphSlot& s = g_cache[i];
+  stbtt_fontinfo* info = &g_faces[fi];
+  const f32 scale = stbtt_ScaleForPixelHeight(info, static_cast<f32>(pixel_height));
+  const int index = stbtt_FindGlyphIndex(info, static_cast<int>(codepoint));
+  s.codepoint = codepoint;
+  s.px = static_cast<u16>(pixel_height);
+  s.face = static_cast<u8>(fi);
+  s.state = 2;
+  ++g_cached;
+  if (!index)
+    return nullptr;
+  int adv = 0, lsb = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+  stbtt_GetGlyphHMetrics(info, index, &adv, &lsb);
+  stbtt_GetGlyphBitmapBox(info, index, scale, scale, &x0, &y0, &x1, &y1);
+  const i32 w = x1 - x0;
+  const i32 h = y1 - y0;
+  const usize bytes = (static_cast<usize>(w > 0 ? w : 0) * static_cast<usize>(h > 0 ? h : 0) + 15u) &
+                      ~usize{15u};
+  if (g_arena_used + bytes > kArenaSize) {
+    g_flush_next = true;
+    s.state = 0;
+    --g_cached;
+    return nullptr;
+  }
+  u8* coverage = g_arena.data() + g_arena_used;
+  if (w > 0 && h > 0) {
+    g_scratch_used = 0;
+    if (GZ_JUMP_SET(g_tt_jump) != 0) {  // stb ran out of scratch: a glyph this complex stays missing
+      g_tt_armed = false;
+      static constinit bool warned = false;
+      if (!warned)
+        platform::log_printf("game fonts: glyph U+%04X at %d px is too complex to draw",
+                             static_cast<unsigned>(codepoint), static_cast<int>(pixel_height));
+      warned = true;
+      return nullptr;  // the slot stays "none"
     }
+    g_tt_armed = true;
+    stbtt_MakeGlyphBitmap(info, coverage, w, h, w, scale, scale, index);
+    g_tt_armed = false;
   }
-  return &g;
+  g_arena_used += bytes;
+  s.glyph = RasterGlyph{.bitmap = w > 0 && h > 0 ? coverage : nullptr,
+                        .w = w > 0 ? w : 0,
+                        .h = h > 0 ? h : 0,
+                        .xoff = x0,
+                        .yoff = y0,
+                        .advance = static_cast<i32>(static_cast<f32>(adv) * scale + 0.5f),
+                        .advance64 = static_cast<i32>(static_cast<f32>(adv) * scale * 64.0f + 0.5f),
+                        .key = (static_cast<u32>(fi) << 28) | (static_cast<u32>(pixel_height) << 20) |
+                               (codepoint & 0xFFFFFu)};
+  s.state = 1;
+  return &s.glyph;
+}
+
+void game_font_begin_draw() noexcept {
+  if (g_flush_next || g_cached >= kCacheFull || g_arena_used > kArenaSize * 3 / 4)
+    flush_cache();
 }
 
 }  // namespace gz::render

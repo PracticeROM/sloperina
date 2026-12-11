@@ -6,7 +6,9 @@
 #include <cstring>
 #include <string_view>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
+#include "app/remote_args.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "features/debug/placer.hpp"
@@ -907,8 +909,8 @@ void InteractViewFeature::door_text(StringSink& out) const noexcept {
     return;
   }
   const int i = dr.nodes_door == dr.watched ? live_node() : -1;
-  if (i < 0) {
-    out.cat("closed");
+  if (i < 0) {  // none yet: a door that hasn't been opened has none
+    out.cat(app::tr("closed"));
     return;
   }
   out.cat(Fixed{node_count(dr.nodes[i].node), 0});
@@ -1060,6 +1062,7 @@ void InteractViewFeature::on_frame(bool) noexcept {
 }
 
 void InteractViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::Interact);
   if (g.n_shown == 0)
     return;
   render::BudgetedOverlay e(ov, xray, kDrawStyle);
@@ -1192,11 +1195,11 @@ void InteractViewFeature::actions(uptr actor, StringSink& out) const noexcept {
 
 void InteractViewFeature::part_label(uptr actor, Part part, StringSink& out) const noexcept {
   if (part == kBreak && has_part(actor, kZTarget)) {
-    out.cat("target break line");
+    out.cat(app::tr("target break line"));
     return;
   }
   if (part == kDoor) {
-    out.cat("door open/close radius");
+    out.cat(app::tr("door open/close radius"));
     return;
   }
   FixedString<64> all{};
@@ -1206,21 +1209,24 @@ void InteractViewFeature::part_label(uptr actor, Part part, StringSink& out) con
   if (const usize comma = what.find(','); comma != std::string_view::npos)
     what = std::string_view(what.data(), comma);
   if (what.empty())
-    what = "interaction";
+    what = app::tr("interaction");
+  const FixedString<40> first(what);
   if (part == kBreak) {
-    out.cat(what == "open treasure box" ? std::string_view{"open"} : what, " prompt break line");
+    // none to Z-target: only where its A prompt goes, walking away ("open prompt break line")
+    const FixedString<40> word(what == "open treasure box" ? app::tr("open") : what);
+    app::trf(out, "%s prompt break line", word.c_str());
   } else if (part == kRadius && what == "open door") {
-    out.cat(what, " prompt radius");
+    app::trf(out, "%s prompt radius", first.c_str());  // its A prompt's reach, not the door's own
   } else if (part == kRadius) {
-    out.cat(what, " radius");
+    app::trf(out, "%s radius", first.c_str());
   } else {
-    out.cat("z-target ", what);
+    app::trf(out, "z-target %s", first.c_str());
   }
 }
 
 void InteractViewFeature::status_text(StringSink& out) const noexcept {
   if (!shown) {
-    out.cat("off");
+    out.cat(app::tr("off"));
     return;
   }
   const char* target = nullptr;
@@ -1231,16 +1237,14 @@ void InteractViewFeature::status_text(StringSink& out) const noexcept {
     if (g.shown[i].candidate)
       candidate = g.shown[i].row->actor;
   }
-  if (g.n_shown == 0) {
-    out.cat("nothing to talk to near");
-    return;
-  }
-  out.cat(g.n_shown, " near");
-  if (target) {
-    out.cat("   A: ", target);
-  } else if (candidate) {
-    out.cat("   ZL: ", candidate);
-  }
+  if (g.n_shown == 0)
+    out.cat(app::tr("nothing to talk to near"));
+  else if (target)
+    app::trf(out, "%d near   A: %s", static_cast<int>(g.n_shown), target);
+  else if (candidate)
+    app::trf(out, "%d near   ZL: %s", static_cast<int>(g.n_shown), candidate);
+  else
+    app::trf(out, "%d near", static_cast<int>(g.n_shown));
 }
 
 void InteractViewFeature::on_menu(app::MenuBuilder& root) noexcept {
@@ -1257,7 +1261,8 @@ void InteractViewFeature::on_menu(app::MenuBuilder& root) noexcept {
       [&](app::MenuBuilder& m) {
         m.setting_toggle("interaction ranges", shown)
             .hint("where link can talk to or act on what's near   cyan talk, lilac check / "
-                  "open...   bright: in range");
+                  "open...   bright: in range")
+            .log_label("interaction ranges:");
         for (usize p = 0; p < kParts; ++p)
           m.setting_toggle(kLabels[p], parts[p]).hint(kHints[p]).indent(2);
       },
@@ -1265,28 +1270,32 @@ void InteractViewFeature::on_menu(app::MenuBuilder& root) noexcept {
 }
 
 void InteractViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
-  s.visit("interactview_shown", shown);
-  s.visit("interactview_radius", parts[kRadius]);
-  s.visit("interactview_ztarget", parts[kZTarget]);
-  s.visit("interactview_break", parts[kBreak]);
-  s.visit("interactview_door", parts[kDoor]);
-  s.visit("interactview_xray", xray);
+  s.visit("interaction_ranges", shown);
+  i32 bits = 0;  // a bit per part
+  for (usize p = 0; p < kParts; ++p)
+    bits |= static_cast<i32>(parts[p]) << p;
+  s.visit("interaction_range_parts", bits);
+  for (usize p = 0; p < kParts; ++p)
+    parts[p] = (bits >> p & 1) != 0;
 }
 
-// "doortimer <name>": the door close watch put on the first of that name, and what it reads now.
+// "doortimer <name>": the door close watch put on the first door of that name (as its actor option
+// does, without adding the watch), and what it reads now.
 bool InteractViewFeature::remote_doortimer(std::string_view args, StringSink& out) noexcept {
+  const std::string_view name = next_token(args);
   std::array<uptr, 8> found{};
-  const usize n = args.empty() ? 0 : game::actors_named(args, found);
-  if (!n) {
-    out.cat("doortimer: none named ", args);
-    return true;
-  }
+  const usize n = name.empty() ? 0 : game::actors_named(name, found);
+  if (!n)
+    return app::reply_printf(out, false, "doortimer: none named %.*s", app::pf_len(name),
+                             name.data());
   door_watch(found[0]);
-  out.cat("doortimer: ", args, " 0x", Hex{found[0], 0, false}, ": ");
-  door_text(out);
-  out.cat(", open ", door_is_open(found[0]), " (turned ", Fixed{door_angle(found[0]), 1});
-  out.cat(" deg)");
-  return true;
+  FixedString<32> text;
+  auto ts = text.sink();
+  door_text(ts);
+  return app::reply_printf(out, true, "doortimer: %.*s %#lx: %s, open %d (turned %.1f deg)",
+                           app::pf_len(name), name.data(), static_cast<unsigned long>(found[0]),
+                           text.c_str(), door_is_open(found[0]),
+                           static_cast<double>(door_angle(found[0])));
 }
 
 bool InteractViewFeature::remote_interactview(std::string_view args, StringSink& out) noexcept {

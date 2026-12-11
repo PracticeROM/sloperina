@@ -8,6 +8,8 @@
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
 #include "game/generated/data.h"
+#include "platform/log.hpp"
+#include "render/cpu_ui.hpp"
 
 namespace gz::features {
 
@@ -29,10 +31,58 @@ uptr challenge_mgr() noexcept {
 
 void act_mark_tutorials_seen() noexcept {
   auto gd = game::active_gamedata();
-  if (!gd.has_value())
+  int marked = 0;
+  if (gd.has_value())
+    for (u32 hash : game::data::action_guides())
+      marked += gd->set_bool(hash, true) ? 1 : 0;
+  render::post_noticef("%d tutorials marked seen", marked);
+}
+
+// Every quest's stage names, lower case, as the story menu shows them (data_quest_stages order).
+constexpr usize kStageTextMax = 4096;
+constexpr usize kStagesMax = 400;
+constinit std::array<char, kStageTextMax> g_stage_text{};
+constinit std::array<std::string_view, kStagesMax> g_stage_names{};
+constinit bool g_stage_names_made = false;
+
+void make_stage_names() noexcept {
+  if (g_stage_names_made)
     return;
-  for (u32 hash : game::data::action_guides())
-    (void)gd->set_bool(hash, true);
+  g_stage_names_made = true;
+  usize at = 0;
+  usize k = 0;
+  for (int i = 0; i < data_n_quests; ++i)
+    for (const auto stage : game::data::quest_stages(data_quests[i])) {
+      const std::string_view name(stage);
+      if (k >= kStagesMax || at + name.size() > kStageTextMax)
+        return;
+      for (usize c = 0; c < name.size(); ++c) {
+        const char ch = name[c];
+        g_stage_text[at + c] = ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + ('a' - 'A')) : ch;
+      }
+      g_stage_names[k++] = std::string_view(g_stage_text.data() + at, name.size());
+      at += name.size();
+    }
+}
+
+std::span<const std::string_view> stage_names(const quest_t& q) noexcept {
+  if (static_cast<usize>(q.first_stage) + q.n_stages > kStagesMax)
+    return {};
+  return {g_stage_names.data() + q.first_stage, q.n_stages};
+}
+
+// The quest's stage now, from GameData (its Enum, matched by the stage's hash); -1 unknown.
+i32 current_stage(int quest) noexcept {
+  const auto& q = data_quests[quest];
+  auto gd = game::active_gamedata();
+  const auto value = gd ? gd->get_enum(q.hash) : std::nullopt;
+  if (!value)
+    return -1;
+  const auto stages = game::data::quest_stages(q);
+  for (usize s = 0; s < stages.size(); ++s)
+    if (murmur3(std::string_view(stages[s])) == *value)
+      return static_cast<i32>(s);
+  return -1;
 }
 
 }  // namespace
@@ -47,6 +97,9 @@ bool QuestsFeature::set_stage(const quest_t& quest, u32 stage_hash) noexcept {
         quest.key, stage_hash, false, true, true);
     if (ok)
       return true;
+    // Not expected: every quest in data_quests has an entry in the manager.
+    platform::log_printf("story: the quest manager refused %s, writing GameData only",
+                         static_cast<const char*>(quest.label));
   }
   if (auto gd = game::active_gamedata(); gd.has_value())
     return gd->set_enum(quest.hash, stage_hash);
@@ -75,20 +128,35 @@ bool QuestsFeature::sync_on_load() noexcept {
   return true;
 }
 
+namespace {
+
+// Stage changes go through the game's challenge manager (taken at once), else only into the save.
+bool through_manager() noexcept {
+  const auto& env = game::active_env();
+  return env.valid() && env.build->challenge_mgr_ptr && env.build->challenge_set_step;
+}
+
+}  // namespace
+
 void QuestsFeature::on_menu(app::MenuBuilder& root) noexcept {
   root.submenu("debug", [](app::MenuBuilder& dbg) {
     dbg.submenu("story", [](app::MenuBuilder& sub) {
       sub.action("all tutorials seen", act_mark_tutorials_seen);
+      make_stage_names();
+      // One row per quest: its stage now; d-left/right or L steps through the stages.
       for (int i = 0; i < data_n_quests; ++i) {
         const auto& q = data_quests[i];
-        sub.submenu(q.label, [&, i](app::MenuBuilder& qm) {
-          for (int s = 0; s < q.n_stages; ++s) {
-            qm.action(game::data::quest_stages(q)[s], [i, s]() noexcept {
-              const auto& quest = data_quests[i];
-              (void)g_quests.set_stage(quest, murmur3(game::data::quest_stages(quest)[s]));
-            });
-          }
-        });
+        sub.choice(
+               q.label, [i]() noexcept { return current_stage(i); },
+               [i](i32 s) noexcept {
+                 const auto& quest = data_quests[i];
+                 const auto stages = game::data::quest_stages(quest);
+                 if (s >= 0 && static_cast<usize>(s) < stages.size())
+                   (void)g_quests.set_stage(quest, murmur3(std::string_view(stages[s])));
+               },
+               stage_names(q))
+            .hint(through_manager() ? "d-left/right or L: change stage (the game takes it at once)"
+                                    : "d-left/right or L: change stage (applies after a save load)");
       }
     });
   });

@@ -2,10 +2,13 @@
 #include "features/views/drownview.hpp"
 
 #include <array>
+#include <cstdio>
 #include <cmath>
 #include <cstring>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
+#include "app/remote_args.hpp"
 #include "features/saves/memfile.hpp"
 #include "features/views/watches.hpp"
 #include "game/actors.hpp"
@@ -153,7 +156,7 @@ std::optional<FixedString<64>> def_name(const game::GameEnv& env, uptr def) noex
   if (!file || !mapped(env, file, 0x80) || env.read_or<u32>(file) != 0x20424941u)  // "AIB "
     return std::nullopt;
   const u32 pool = env.read_or<u32>(file + 0x24);
-  if (pool < 0x80 || pool > 0x1000000)
+  if (pool < 0x80 || pool > 0x1000000 || !mapped(env, file + pool, 64))
     return std::nullopt;
   return env.read_cstr<64>(file + pool);
 }
@@ -574,12 +577,12 @@ void log_actor(const char* what, uptr actor, u64 id) noexcept {
 
 // Lists drowning actors near Link: by name, or one actor by "0x" address.
 usize find_named(std::string_view name, std::span<uptr> out) noexcept {
-  if (name.starts_with("0x")) {
-    const auto v = parse_u64(std::string_view(name.data() + 2, name.size() - 2), 16);
+  if (name.starts_with("0x")) {  // the hex digits up to the first that isn't one
+    const uptr actor = static_cast<uptr>(app::parse_hex_prefix(name));
     game::ActorInfo a{};
-    if (!v || !game::actor_read(static_cast<uptr>(*v), a))
+    if (!game::actor_read(actor, a))
       return 0;
-    out[0] = static_cast<uptr>(*v);
+    out[0] = actor;
     return 1;
   }
   return name.empty() ? 0 : game::actors_named(name, out);
@@ -686,16 +689,16 @@ void DrownViewFeature::text(DrownWatch which, StringSink& out) noexcept {
   const f32 left = n.counts * n.scale;
   if (which == kDwState) {
     if (n.st == kStDrowning && in->kind == kDrownCucco && n.index == kCuccoInWater) {
-      out.cat("in the water");
+      out.append(app::tr("in the water"));
     } else if (n.st == kStDrowning && in->kind == kDrownCucco && n.index == kCuccoLook) {
-      out.cat("looking for land");
+      out.append(app::tr("looking for land"));
     } else if (n.st == kStDrowning && in->kind == kDrownCucco) {
-      out.cat("jump ", g.jumps < 1 ? 1 : g.jumps > kCuccoJumps ? kCuccoJumps : g.jumps, " of ");
-      out.cat(kCuccoJumps);
+      const int jump = g.jumps < 1 ? 1 : g.jumps > kCuccoJumps ? kCuccoJumps : g.jumps;
+      app::trf(out, "jump %d of %d", jump, static_cast<int>(kCuccoJumps));
     } else {
       static constexpr std::array<std::string_view, 7> kWords = {
           "idle", "drowning", "fading out", "hidden", "finding a safe spot", "respawned", "jumped out"};
-      out.cat(kWords[n.st]);
+      out.append(app::tr(kWords[n.st]));
     }
     return;
   }
@@ -735,7 +738,7 @@ void DrownViewFeature::text(DrownWatch which, StringSink& out) noexcept {
       break;
     case kDwFade:
       if (in->kind == kDrownDog)
-        out.cat("no fade");
+        out.append(app::tr("no fade"));
       else if (n.st == kStDrowning)
         put_frames(out, out_len);
       else if (n.st == kStFading)
@@ -745,10 +748,9 @@ void DrownViewFeature::text(DrownWatch which, StringSink& out) noexcept {
       break;
     default:
       if (n.st == kStFinding) {
-        out.cat("finding a safe spot");
+        out.append(app::tr("finding a safe spot"));
       } else if (back < 0) {
-        put_frames(out, kCuccoSinkLen * n.scale);
-        out.cat(" after its jumps");
+        app::trf(out, "%.0f after its jumps", static_cast<double>(kCuccoSinkLen * n.scale));
       } else {
         put_frames(out, back);
       }
@@ -912,6 +914,7 @@ void DrownViewFeature::on_frame(bool /*menu_open*/) noexcept {
 }
 
 void DrownViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::Respawn);
   for (usize s = 0; s < g.shown.size(); ++s) {
     if (!g.shown[s].actor)
       continue;
@@ -968,46 +971,49 @@ void DrownViewFeature::dump(uptr actor) noexcept {
   }
 }
 
+// "aidump <name>": what the actors of that name think, to the log.
 bool DrownViewFeature::remote_aidump(std::string_view args, StringSink& out) noexcept {
   std::array<uptr, 8> found{};
-  const usize n = find_named(next_token(args), found);
+  const std::string_view name = next_token(args);
+  const usize n = name.empty() ? 0 : game::actors_named(name, found);
   for (usize i = 0; i < n; ++i)
     dump(found[i]);
-  out.cat("aidump: ", n, " to the log");
-  return true;
+  return app::reply_printf(out, n > 0, "aidump: %d of %.*s to the log", static_cast<int>(n),
+                           app::pf_len(name), name.data());
 }
 
-// "drown <name | 0xactor> [show]": the drown watches follow it; show: its respawn point drawn too.
+// "drown <name | 0xactor> [show]": the drown watches follow it, what they read now and where it
+// comes back; show: its respawn point drawn too (or not: it flips).
 bool DrownViewFeature::remote_drown(std::string_view args, StringSink& out) noexcept {
-  const usize space = args.find(' ');
-  const std::string_view name(args.data(), space == std::string_view::npos ? args.size() : space);
-  const std::string_view rest =
-      space == std::string_view::npos ? std::string_view{} : std::string_view(args.data() + space + 1, args.size() - space - 1);
+  const std::string_view name = next_token(args);
+  const bool show = iequals(next_token(args), "show");
   std::array<uptr, 8> found{};
   const usize n = find_named(name, found);
-  if (!n) {
-    out.cat("drown: none named ", name);
-    return true;
-  }
+  if (!n)
+    return app::reply_printf(out, false, "drown: none named %.*s", app::pf_len(name), name.data());
   static constexpr std::array<std::string_view, 4> kKinds = {"doesn't drown", "cucco", "dog", "horse"};
   static constexpr std::array<std::string_view, 5> kAts = {"nowhere", "home", "WarpPos", "last landing",
                                                            "the nearest safe spot"};
   const DrownKind k = kind(found[0]);
   watch(k ? found[0] : 0);
-  if (rest == "show" && k)
+  if (show && k)
     toggle(found[0]);
   Vec3 p{};
   const DrownAt at = respawn(found[0], p);
-  out.cat("drown: ", name, " (", kKinds[k], "): ");
-  text(kDwState, out);
-  out.cat(", drown ");
-  text(kDwDrown, out);
-  out.cat(", fade ");
-  text(kDwFade, out);
-  out.cat(", respawn ");
-  text(kDwRespawn, out);
-  out.cat("; back at ", kAts[at], ' ', Fixed{p.x, 2}, ' ', Fixed{p.y, 2}, ' ', Fixed{p.z, 2});
-  return true;
+  const auto field = [this](DrownWatch which) noexcept {
+    FixedString<40> shown;
+    auto ts = shown.sink();
+    text(which, ts);
+    return shown;
+  };
+  const auto state = field(kDwState), drown = field(kDwDrown), fade = field(kDwFade),
+             back = field(kDwRespawn);
+  return app::reply_printf(
+      out, k != 0, "drown: %.*s %#lx (%.*s): %s, drown %s, fade %s, respawn %s; back at %.*s %.2f %.2f %.2f",
+      app::pf_len(name), name.data(), static_cast<unsigned long>(found[0]), app::pf_len(kKinds[k]),
+      kKinds[k].data(), state.c_str(), drown.c_str(), fade.c_str(), back.c_str(),
+      app::pf_len(kAts[at]), kAts[at].data(), static_cast<double>(p.x), static_cast<double>(p.y),
+      static_cast<double>(p.z));
 }
 
 std::span<const app::FeatureVerb> DrownViewFeature::remote_verbs() const noexcept {

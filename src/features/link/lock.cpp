@@ -7,17 +7,20 @@
 #include "core/string.hpp"
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
+#include "render/cpu_ui.hpp"
 
 namespace gz::features {
-
-namespace {
-}  // namespace
 
 constinit LockFeature g_lock{};
 
 bool LockFeature::available() const noexcept {
   const auto env = game::active_env();
-  return env.valid() && env.build->lock_slot != 0;
+  return env.valid() && env.build->pair != nullptr && env.build->lock_slot != 0;
+}
+
+bool LockFeature::no_void_available() const noexcept {
+  const auto env = game::active_env();
+  return env.valid() && env.build->lock_slot != 0 && env.build->abyss_check != 0;
 }
 
 void LockFeature::sync_slot() noexcept {
@@ -28,19 +31,28 @@ void LockFeature::sync_slot() noexcept {
 }
 
 void LockFeature::hold_set(bool on) noexcept {
+  if (!available() || hold_ == on)
+    return;
   hold_ = on;
   sync_slot();
 }
 
+// The menu's axis locks hold only in the map the first of them was set in.
 void LockFeature::on_frame(bool /*menu_open*/) noexcept {
-  // Release manual axis locks on map change.
-  if (const auto cur_map = game::current_map(); !cur_map.empty()) {
-    if (!last_map_.empty() && last_map_.view() != cur_map.view()) {
-      lock_x = false;
-      lock_y = false;
-      lock_z = false;
-    }
-    last_map_ = cur_map;
+  const bool any_lock = lock_x || lock_y || lock_z;
+  const auto gd = game::active_gamedata();
+  const auto map = gd.has_value() ? gd->get_str(game::field::kCurrentMap) : std::nullopt;
+  if (!any_lock) {
+    lock_map_set_ = false;
+  } else if (!lock_map_set_) {
+    lock_map_ = map.value_or(FixedString<64>{});
+    lock_map_set_ = true;
+  } else if (map.has_value() && map->view() != lock_map_.view()) {
+    lock_x = false;
+    lock_y = false;
+    lock_z = false;
+    lock_map_set_ = false;
+    render::post_notice("locks released: the map changed");
   }
   sync_slot();
 }
@@ -48,14 +60,13 @@ void LockFeature::on_frame(bool /*menu_open*/) noexcept {
 void LockFeature::on_menu(app::MenuBuilder& root) noexcept {
   root.submenu("link", [&](app::MenuBuilder& link) {
     link.submenu("scene interaction", [&](app::MenuBuilder& sub) {
+      if (!no_void_available())
+        return;
       sub.setting_toggle("no void outs", no_void_outs)
-          .hint("the game never voids link out: he keeps falling instead");
+          .hint("the game never voids link out: he keeps falling instead")
+          .log_label("no void outs:");
     });
   });
-}
-
-void LockFeature::on_settings(app::SettingsVisitor& v) noexcept {
-  v.visit("no_void_outs", no_void_outs);
 }
 
 bool LockFeature::remote_lock(std::string_view args, StringSink& out) noexcept {

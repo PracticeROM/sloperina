@@ -2,6 +2,8 @@
 // when linking real .cpp files into host unit tests.
 #include "app/runtime.hpp"
 #include "game/romfs.hpp"
+#include "game/zstd.hpp"
+#include "render/gpu_ui.hpp"
 #include "platform/fs.hpp"
 #include "platform/got.hpp"
 #include "platform/input.hpp"
@@ -45,8 +47,6 @@ void NpadInput::filter_game_states(void* states, int count) const noexcept {
 NpadInput& npad_input() noexcept { return g_dummy_input; }
 
 uptr sdk_module() noexcept { return 0; }
-const char* hook_save_commits(uptr, SaveCommitObserver) noexcept { return "host stub"; }
-bool commit_save_data(const char*) noexcept { return false; }
 bool SdFs::mount() noexcept { return false; }
 bool SdFs::init_directory_api() noexcept { return false; }
 bool SdFs::can_delete_tree() const noexcept { return false; }
@@ -163,11 +163,29 @@ const RuntimeState& runtime_state() noexcept { return g_host_runtime; }
 namespace gz::game {
 std::span<const u8> sarc_find_member(std::span<const u8>, std::string_view) noexcept { return {}; }
 GameBuf romfs_read_zs(std::string_view) noexcept { return {}; }
+void romfs_release() noexcept {}
+RomFile RomFile::open(std::string_view) noexcept { return {}; }
+i64 RomFile::size() const noexcept { return -1; }
+usize RomFile::read_at(u64, std::span<u8>) const noexcept { return 0; }
+void RomFile::close() noexcept { open_ = false; }
+const char kZstdNoMemory[] = "out of memory";
+ZstdStream* zstd_stream_new(ZstdRead, void*, const char** why) noexcept {
+  *why = "host stub";
+  return nullptr;
+}
+int zstd_stream_step(ZstdStream*, usize, ZstdSink, void*, const char** why) noexcept {
+  *why = "host stub";
+  return -1;
+}
+void zstd_stream_free(ZstdStream*) noexcept {}
 }  // namespace gz::game
 
 namespace gz::render {
+bool gpu_ui_ready() noexcept { return false; }
 struct NvnTraceHooks;
-void nvn_request_texdump() noexcept {}
+void nvn_request_texdump(uptr, int) noexcept {}
+void nvn_texdump_write() noexcept {}
+bool nvn_texture_info(uptr, int&, int&, int&) noexcept { return false; }
 void nvn_set_trace_hooks(const NvnTraceHooks*) noexcept {}
 void nvn_set_hud_test(uptr, uptr, int) noexcept {}
 usize nvn_hud_binds(std::span<uptr>, std::span<int>) noexcept { return 0; }

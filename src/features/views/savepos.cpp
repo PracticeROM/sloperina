@@ -4,6 +4,7 @@
 #include <cmath>
 #include <optional>
 
+#include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "game/env.hpp"
@@ -169,8 +170,8 @@ bool search_moves_link(const Search& s) noexcept {
   return s.done && s.found && dist(s.from, s.to) > kMovedMin;
 }
 
-void run_search(const game::GameEnv& env, Search& s, uptr actor, Vec3 from,
-                bool on_point) noexcept {
+void run_search(const game::GameEnv& env, Search& s, uptr actor, Vec3 from, bool on_point,
+                Vec3 link) noexcept {
   if (!g.search_logged)
     platform::log_printf("save position: first search from (%.2f, %.2f, %.2f)",
                          static_cast<double>(from.x), static_cast<double>(from.y),
@@ -183,11 +184,13 @@ void run_search(const game::GameEnv& env, Search& s, uptr actor, Vec3 from,
   const bool moved = found && dist(from, out) > kMovedMin;
   if (!g.search_logged || moved != search_moves_link(s) || on_point != s.exact)
     platform::log_printf(
-        "save position: %s %s (%.2f, %.2f, %.2f)%s; from (%.2f, %.2f, %.2f), link %s",
+        "save position: %s %s (%.2f, %.2f, %.2f)%s; from (%.2f, %.2f, %.2f), link %s (%.2f, %.2f, "
+        "%.2f)",
         s.name, moved ? "moves link to" : "keeps link at", static_cast<double>(out.x),
         static_cast<double>(out.y), static_cast<double>(out.z), found ? "" : ", nothing found",
         static_cast<double>(from.x), static_cast<double>(from.y), static_cast<double>(from.z),
-        on_point ? "on it" : "away");
+        on_point ? "on it" : "away", static_cast<double>(link.x), static_cast<double>(link.y),
+        static_cast<double>(link.z));
   g.search_logged = true;
   s.done = true;
   s.found = found;
@@ -212,7 +215,7 @@ void update_search(const game::GameEnv& env, Search& s, Vec3 from) noexcept {
   const bool same = s.done && s.from.x == from.x && s.from.y == from.y && s.from.z == from.z;
   if (!s.done || (!same && since >= kSearchGap) ||
       (same && on_point && (!s.exact || since >= kSearchRefresh)))
-    run_search(env, s, actor, from, on_point);
+    run_search(env, s, actor, from, on_point, *link);
 }
 
 void load_marker(render::Overlay3D& ov, const Search& s, u32 rgb) noexcept {
@@ -286,67 +289,61 @@ void note_ocarina(const game::GameEnv& env) noexcept {
 // --- menu text -------------------------------------------------------------------------------
 
 void slot_text(usize slot, StringSink& out) noexcept {
-  static constexpr std::array<std::string_view, kSlots> kNames = {"a", "b"};
-  out.cat(kNames[slot]);
+  static constexpr std::array<const char*, kSlots> kNames = {"a", "b"};
   const auto& env = game::active_env();
   std::array<SlotPos, kSlots> slots{};
   if (!env || !read_slots(env, slots)) {
-    out.cat("  not found");
+    app::trf(out, "%s  not found", kNames[slot]);
     return;
   }
   const SlotPos& s = slots[slot];
   if (!s.valid) {
-    out.cat("  not set");
+    app::trf(out, "%s  not set", kNames[slot]);
     return;
   }
-  for (f32 v : {s.pos.x, s.pos.y, s.pos.z}) {
-    out.cat("  ", Fixed{v, 2});
-  }
-  out.cat("  yaw ", Fixed{s.yaw * kRadToDeg, 0});
-  if (slot == kSlotA || !slots[kSlotA].valid)
-    out.cat("  *");
+  const bool taken = slot == kSlotA || !slots[kSlotA].valid;
+  app::trf(out, "%s  %.2f  %.2f  %.2f  yaw %.0f%s", kNames[slot], static_cast<double>(s.pos.x),
+           static_cast<double>(s.pos.y), static_cast<double>(s.pos.z),
+           static_cast<double>(s.yaw * kRadToDeg), taken ? "  *" : "");
 }
 
 void load_text(StringSink& out) noexcept {
   const Search& s = g.load;
   if (!g_savepos.shown || !g_savepos.load || !s.done) {
-    out.cat("load  not searched");
+    out.cat(app::tr("load  not searched"));
     return;
   }
+  const FixedString<24> approx(s.exact ? std::string_view{} : app::tr("  (approx.)"));
   if (!search_moves_link(s)) {
-    out.cat("load  stays");
+    app::trf(out, "load  stays%s", approx.c_str());
   } else {
-    out.cat("load");
-    for (f32 v : {s.to.x, s.to.y, s.to.z}) {
-      out.cat("  ", Fixed{v, 2});
-    }
-    out.cat("  moved ", Fixed{dist(s.from, s.to), 2});
+    app::trf(out, "load  %.2f  %.2f  %.2f  moved %.2f%s", static_cast<double>(s.to.x),
+             static_cast<double>(s.to.y), static_cast<double>(s.to.z),
+             static_cast<double>(dist(s.from, s.to)), approx.c_str());
   }
-  if (!s.exact)
-    out.cat("  (approx.)");
 }
 
 void here_text(StringSink& out) noexcept {
   if (!g.ocarina_shown)
-    out.cat("here  kept by the game");
+    out.cat(app::tr("here  kept by the game"));
   else if (g.ocarina_no_valid_ground)
-    out.cat("here  not kept: no valid ground near (ocarina keeps it)");
+    out.cat(app::tr("here  not kept: no valid ground near (ocarina keeps it)"));
   else
-    out.cat("here  not kept: ground marked not to keep (ocarina keeps it)");
+    out.cat(app::tr("here  not kept: ground marked not to keep (ocarina keeps it)"));
 }
 
 }  // namespace
 
 constinit SavePosFeature g_savepos{};
 
-bool savepos_link_state(FixedString<32>& out) noexcept {
+bool savepos_link_state(FixedString<48>& out) noexcept {
   constexpr u32 kLinkState = 0x1DC;
   out.clear();
   const auto& env = game::active_env();
   const uptr mgr = env ? autosave_mgr(env) : 0;
   if (!mgr)
     return false;
-  FixedString<32> text{};
+  FixedString<48> text{};
   for (usize i = 0; i < 32; ++i) {
     const auto c = env.mem->read<char>(mgr + kLinkState + i);
     if (!c || *c < 0x21 || *c > 0x7E) {
@@ -371,14 +368,12 @@ void SavePosFeature::on_frame(bool /*menu_open*/) noexcept {
 }
 
 void SavePosFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::SavePos);
   ++g.frames;
   const auto& env = game::active_env();
   std::array<SlotPos, kSlots> slots{};
-  if (!shown || !env || !read_slots(env, slots)) {
-    g.load.done = false;
-    g.ocarina_load.done = false;
+  if (!shown || !env || !read_slots(env, slots))
     return;
-  }
   static constexpr std::array<u32, kSlots> kColour = {render::palette::kSlotA,
                                                       render::palette::kSlotB};
   const usize taken = slots[kSlotA].valid ? kSlotA : kSlotB;
@@ -411,8 +406,10 @@ void SavePosFeature::on_menu(app::MenuBuilder& root) noexcept {
       m.setting_toggle("show slots", shown)
           .hint("pink: slot a  green: slot b  cross: the one a save keeps  dark green: where the "
                 "ocarina would move b")
+          .log_label("save slots:")
           .setting_toggle("where a load puts link", load)
           .hint("yellow: the game's search round the kept slot, run now")
+          .log_label("load position:")
           .indent(2)
           .back("return")
           .dynamic_value("", [](StringSink& out) noexcept { slot_text(kSlotA, out); }, false)

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <optional>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
@@ -127,22 +128,30 @@ struct State {
 
 constinit State g{};
 
+// What is read here: a 4-aligned address, mapped for `size` bytes.
+bool readable(const game::GameEnv& env, uptr addr, usize size) noexcept {
+  return addr && (addr & 3u) == 0 && env.mem->is_mapped(addr, size, platform::MemPerm::Read);
+}
+uptr ptr_at(const game::GameEnv& env, uptr addr) noexcept {
+  return readable(env, addr, 8) ? env.read_or<uptr>(addr) : 0;
+}
+
 // Whether the actor has a SecurityGuardParam of its own (not the getter's shared default).
 bool is_guard(const game::GameEnv& env, uptr actor) noexcept {
-  const uptr components = env.read_ptr(actor + game::off::kActorComponents);
-  const uptr table = components ? env.read_ptr(components + kComponentsParamTable) : 0;
-  if (!table)
+  const uptr components = ptr_at(env, actor + game::off::kActorComponents);
+  const uptr table = ptr_at(env, components + kComponentsParamTable);
+  if (!readable(env, table + kTableEntries, 8))
     return false;
   const i32 count = env.read_or<i32>(table + kTableCount);
-  const uptr entries = env.read_ptr(table + kTableEntries);
-  if (count <= 0 || count > 4096 || !entries)
+  const uptr entries = env.read_or<uptr>(table + kTableEntries);
+  if (count <= 0 || count > 4096 || !readable(env, entries, static_cast<usize>(count) * 8u))
     return false;
   for (i32 i = 0; i < count; ++i) {
-    const uptr e = env.read_ptr(entries + static_cast<uptr>(i) * 8u);
-    if (!e || env.read_or<u32>(e) != kHashSecurityGuardParam)
+    const uptr e = env.read_or<uptr>(entries + static_cast<uptr>(i) * 8u);
+    if (!readable(env, e, kEntryHolder + 8) || env.read_or<u32>(e) != kHashSecurityGuardParam)
       continue;
-    const uptr holder = env.read_ptr(e + kEntryHolder);
-    return holder && env.read_ptr(holder + kHolderParam) != 0;
+    const uptr holder = env.read_or<uptr>(e + kEntryHolder);
+    return ptr_at(env, holder + kHolderParam) != 0;
   }
   return false;
 }
@@ -170,14 +179,16 @@ bool read_guard(const game::GameEnv& env, uptr actor, std::string_view name, Gua
   gd.feet = *pos;
   gd.on_duty = game::call_game<bool(uptr)>(env.main_base, env.build->guard_on_duty, actor);
   gd.dark = game::call_game<bool(uptr)>(env.main_base, env.build->guard_in_dark, actor);
-  gd.custom = alert_mode && env.read_or<u8>(alert_mode + kAlertUseCustomLos) != 0;
-  const uptr close = alert_mode ? env.read_ptr(alert_mode + kAlertClose) : 0;
-  gd.close = close ? env.read_or<f32>(close + (gd.dark ? kCloseDark : kCloseLight)) : 0.0f;
+  gd.custom = readable(env, alert_mode, kAlertUseCustomLos + 1) &&
+              env.read_or<u8>(alert_mode + kAlertUseCustomLos) != 0;
+  const uptr close = ptr_at(env, alert_mode + kAlertClose);
+  const uptr close_at = close + (gd.dark ? kCloseDark : kCloseLight);
+  gd.close = close && readable(env, close_at, 4) ? env.read_or<f32>(close_at) : 0.0f;
   if (!(gd.close >= 0.0f && gd.close < 50.0f))
     gd.close = 0.0f;
-  const uptr components = env.read_ptr(actor + game::off::kActorComponents);
-  const uptr bsa = components ? env.read_ptr(components + kComponentsBsa) : 0;
-  gd.verb = bsa ? env.read_or<u32>(bsa + kBsaBrainVerb) : 0;
+  const uptr components = ptr_at(env, actor + game::off::kActorComponents);
+  const uptr bsa = ptr_at(env, components + kComponentsBsa);
+  gd.verb = readable(env, bsa + kBsaBrainVerb, 4) ? env.read_or<u32>(bsa + kBsaBrainVerb) : 0;
 
   if (const auto m = game::actor_bone_matrix(actor, "Head")) {
     gd.head_known = true;
@@ -304,11 +315,14 @@ void log_guard(const Guard& gd) noexcept {
       static_cast<double>(gd.front_x), static_cast<double>(gd.front_z),
       static_cast<double>(gd.close));
   platform::log_printf(
-      "guard vision:   find %.1f m %.0f deg %.1f..%.1f   alert %.1f m %.0f deg %.1f..%.1f",
+      "guard vision:   find %.1f m %.0f deg %.1f..%.1f   alert %.1f m %.0f deg %.1f..%.1f   rays %s "
+      "%.1f %.1f %.1f",
       static_cast<double>(gd.find.range), static_cast<double>(gd.find.angle),
       static_cast<double>(gd.find.below), static_cast<double>(gd.find.above),
       static_cast<double>(gd.alert.range), static_cast<double>(gd.alert.angle),
-      static_cast<double>(gd.alert.below), static_cast<double>(gd.alert.above));
+      static_cast<double>(gd.alert.below), static_cast<double>(gd.alert.above),
+      gd.rays_known ? "left/mid/right" : "not yet", static_cast<double>(gd.reach[0]),
+      static_cast<double>(gd.reach[kRays / 2]), static_cast<double>(gd.reach[kRays - 1]));
 }
 
 u64 instance_of(uptr actor) noexcept {
@@ -634,6 +648,7 @@ void GuardViewFeature::on_frame(bool /*menu_open*/) noexcept {
 }
 
 void GuardViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::Guards);
   if (!active())
     return;
   for (usize i = 0; i < g.guards.size(); ++i)
@@ -688,7 +703,7 @@ bool GuardViewFeature::active() const noexcept {
 
 void GuardViewFeature::status_text(StringSink& out) const noexcept {
   if (!shown) {
-    out.cat("off");
+    out.cat(app::tr("off"));
     return;
   }
   int on = 0, alerted = 0, caught = 0;
@@ -697,16 +712,15 @@ void GuardViewFeature::status_text(StringSink& out) const noexcept {
     alerted += g.guards[i].status == kAlerted;
     caught += g.guards[i].status == kCaught;
   }
-  if (g.guards.size() == 0) {
-    out.cat("no guards near");
-    return;
-  }
-  out.cat(static_cast<i32>(g.guards.size()), " guards, ", on, " on duty");
-  if (caught) {
-    out.cat("   CAUGHT by ", caught);
-  } else if (alerted) {
-    out.cat("   ", alerted, " alerted");
-  }
+  const int n = static_cast<int>(g.guards.size());
+  if (n == 0)
+    out.cat(app::tr("no guards near"));
+  else if (caught)
+    app::trf(out, "%d guards, %d on duty   CAUGHT by %d", n, on, caught);
+  else if (alerted)
+    app::trf(out, "%d guards, %d on duty   %d alerted", n, on, alerted);
+  else
+    app::trf(out, "%d guards, %d on duty", n, on);
 }
 
 void GuardViewFeature::on_menu(app::MenuBuilder& root) noexcept {
@@ -715,16 +729,18 @@ void GuardViewFeature::on_menu(app::MenuBuilder& root) noexcept {
       [this](app::MenuBuilder& m) {
         m.setting_toggle("guard vision", shown)
             .hint("where guards catch link   green searching, blue alerted, red caught")
+            .log_label("guard vision:")
             .setting_toggle("patrol paths", show_rails)
             .hint("the paths they walk; a ring where they stop and look round")
+            .log_label("patrol paths:")
             .indent(2);
       },
       [this](StringSink& out) noexcept { status_text(out); });
 }
 
 void GuardViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
-  s.visit("guardview_shown", shown);
-  s.visit("guardview_rails", show_rails);
+  s.visit("guard_vision", shown);
+  s.visit("guard_patrol_paths", show_rails);
 }
 
 bool GuardViewFeature::remote_guardview(std::string_view args, StringSink& out) noexcept {

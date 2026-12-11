@@ -9,7 +9,7 @@ and the trigger, an Area actor. An Area is a unit shape standing on its origin, 
 across and 0 to 1 up; 3 a cylinder of radius 1 from 0 to 1 up; 0 (a sphere) is kept as a cylinder of radius 1 from
 -1 to 1, as the collision viewer draws it. Shapes use airwalls.json's form, so gendata.py writes them the same way.
 
-Used by levitate (levitate.c): through walls switches Link's collision off, and the trigger only sees him with it on,
+Used by levitate (link/levitate.cpp): through walls switches Link's collision off, and the trigger only sees him with it on,
 so floating into one ends levitation there.
 """
 import json

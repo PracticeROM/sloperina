@@ -70,7 +70,10 @@ flowchart TD
 > [!NOTE]
 > `L5 --> L1` is restricted to portable platform interface headers (`fs.hpp`, `input.hpp`, `time.hpp`, `log.hpp`, `memory.hpp` types). Low-level OS/ELF plumbing (`platform/got.hpp`, `platform/svc.hpp`, `platform/nn_sdk.hpp`) belongs strictly in Layers 1–2 (and Layer 4 startup). Enforced by `make check-layers`.
 
-**Golden rule for testability:** `core/`, `game/` domain logic, `app/`, and `features/` access memory, filesystem, and input through lightweight typed interfaces (`platform::IMemory`, `platform::IFileSystem`, `platform::IInput`). On Switch 2 these resolve to zero-overhead direct Horizon implementations (or compile-time policy/singletons); on host (`x86_64`) unit tests inject fakes directly—eliminating `#include "../src/ootgz/foo.c"` test hacks.
+> [!NOTE]
+> `make check-layers` enforces exactly these rules: `features/` never includes `platform/{svc,got,nn_sdk}.hpp`; `core/`, `platform/`, `game/` and `render/` never include `app/` or `features/`; `core/`, `platform/` and `game/` never include `render/`; `core/` includes nothing outside `core/`. It does not forbid `app/ -> features/` (`L4 --> L5`), and the code has that edge in three places: `app/runtime.cpp` includes the headers of the features the frame loop calls in a fixed order around the menu, binds and frame advance (actors menu, flag log, free camera, placer, hookshot store, levitate, ragdoll, return to title, save backup, markers, watches), and `app/remote_debug.cpp` / `app/remote_game.cpp` include guard view and warps for their remote verbs. Every other feature reaches the app only through the `Feature` hooks.
+
+**Golden rule for testability:** `core/`, `game/` domain logic, `app/`, and `features/` access memory, filesystem, and input through lightweight typed interfaces (`platform::IMemory`, `platform::IFileSystem`, `platform::IInput`). On Switch 2 these resolve to zero-overhead direct Horizon implementations (or compile-time policy/singletons); on host (`x86_64`) unit tests inject fakes directly and link the real units, without including source files into the tests.
 
 ---
 
@@ -134,6 +137,7 @@ src/
 │   ├── safety_mgr.hpp / .cpp     # GameSafetyMgr vtable lookup & applied safety settings
 │   ├── nav_state.hpp / .cpp      # UIMgr message window & active screen inspection
 │   ├── game_patch.hpp / .cpp     # Runtime RomFS/pack file patching framework
+│   ├── save_commit.hpp / .cpp    # GOT hooks on main's nn::fs::CommitSaveData and nn::fs::Commit (save backups)
 │   └── generated/                # Generated C11 tables (tools/gendata.py, actornames.py) + C++23 std::span adapters; strref.h: Str<strs>
 │       ├── data.h / .c
 │       ├── flagnames.h / .c
@@ -146,19 +150,20 @@ src/
 │   ├── scene_depth.hpp / .cpp    # Capturing the game's scene depth buffer for occluded 3D overlays
 │   ├── ui_shader.hpp / .cpp      # Loading Layout2 MergeShader from RomFS
 │   ├── ui_theme.hpp              # Shared UI color palette & native-preview layout theme constants
-│   ├── ui_curves.hpp             # Easing & fade curves (smooth, hermite, ease_out_quint, fade_ramp)
+│   ├── ui_curves.hpp             # Easing & fade curves (smooth, hermite, fade_ramp)
 │   ├── gpu_ui.hpp                # Public GPU UI init/render entry points
 │   ├── gpu/                      # Modular GPU NVN2 renderer
 │   │   ├── gpu_context.hpp/.cpp  # GPU UI API; NVN procs, pools, shaders, textures & frame submission
 │   │   ├── gpu_state.hpp         # State shared by gpu_context / gpu_atlas / gpu_draw
 │   │   ├── gpu_atlas.cpp         # Glyph/shape atlas, text, 2D lines & triangles
 │   │   ├── gpu_draw.cpp          # Quad batcher: rects, bands, strips & depth-tested quads
-│   │   ├── gpu_shapes.cpp        # SDF checkboxes, chevrons, discs & rich-text button glyph formatting
+│   │   ├── gpu_shapes.cpp        # gz's shapes (chevrons, crosses, icons, checkboxes), discs & button glyphs
 │   │   ├── gpu_menu.cpp          # Game-styled feathered menu panel layout & smooth open/page animations
 │   │   ├── gpu_hud_internal.hpp  # Shared internal helpers between gpu_hud and gpu_input_display
 │   │   ├── gpu_hud.cpp           # Watches, notices, guide, splash & pause icon
-│   │   ├── gpu_input_display.cpp # Input display (minimal/picture)
-│   │   └── gpu_overlay3d.cpp     # Depth-tested 3D lines, triangles, floating HP bars & world labels
+│   │   ├── gpu_input_display.cpp # Input display (row, minimal, controller picture)
+│   │   ├── gpu_overlay3d.cpp     # Depth-tested 3D lines, triangles, floating HP bars & world labels
+│   │   └── ui_text.hpp / .cpp    # The words the GPU UI draws itself, translated on the game thread into the frame
 │   ├── cpu_ui.hpp / .cpp         # CpuUiFrame / TextPanel snapshot model, 8x8 fallback rasterizer & notice queue
 │   ├── font_bitmap.hpp           # Header-only constexpr Press Start 2P 8x8 glyph table
 │   ├── game_font.hpp / .cpp      # RomFS Clarimo UD PE / button glyph rasterizer (stb_truetype)
@@ -186,7 +191,7 @@ src/
 │   └── remote_debug.hpp / .cpp   # Memory/actor/debug inspection remote commands
 │
 ├── features/                     # Layer 5: Self-contained bolt-on features (39 registered)
-│   ├── registry.cpp              # Single registry of all 39 enabled Feature instances
+│   ├── registry.cpp              # Single registry of all 39 enabled Feature instances, and the frame's order (frame_order())
 │   ├── link/
 │   │   ├── cheats.hpp / .cpp     # Infinite HP/MP/rupees/ammo, 2x speed, mute BGM
 │   │   ├── link_menu.hpp / .cpp  # Health, hearts, rupees, equips, inventory & collection menus
@@ -206,7 +211,7 @@ src/
 │   │   ├── eventskip.hpp / .cpp  # Skip active cutscene/dialogue/chest flow
 │   │   └── quests.hpp / .cpp     # Story quest stages & tutorial flags
 │   ├── saves/
-│   │   ├── memfile.hpp / .cpp    # Memfile snapshot engine & std::variant state machine
+│   │   ├── memfile.hpp / .cpp    # Memfile snapshot engine; its save/load steps an enum Phase, each with its frame counts
 │   │   ├── memfile_szm.cpp       # .szm binary format encode/decode
 │   │   ├── memfile_actors.cpp    # Actor, Blackboard, held-actor & Cucco state capture/restore
 │   │   ├── memfile_camera.cpp    # Player camera component capture & post-load restore
@@ -230,6 +235,7 @@ src/
 │       ├── placer.hpp / .cpp     # Free-placement actor spawner
 │       ├── freecam.hpp / .cpp    # Free camera controller
 │       ├── memview.hpp / .cpp    # 64-bit hex/value memory viewer & pointer follower
+│       ├── menu_keys.hpp         # The menu's commands (and their repeat) for rows edited in place
 │       ├── debuginfo.hpp / .cpp  # Build, memory-region & runtime diagnostics menu
 │       ├── flaglog.hpp / .cpp    # Saved progress flag diff logger
 │       ├── frametrace.hpp / .cpp # NVN frame command stream trace
@@ -239,7 +245,8 @@ src/
 │
 ├── third_party/                  # Unmodified C third-party libs (compiled as C, wrapped in game/render)
 │   ├── stb_truetype.h
-│   ├── zstd_decompress.c / .h
+│   ├── zstd_decompress.c / .h    # zstd's educational decoder (built through zstd_stream.c)
+│   ├── zstd_stream.c             # The decoder with a frame's blocks reachable one at a time (game/zstd.cpp's stream)
 │   └── zstd_shim.h
 │
 └── host/                         # Layer 6: Host build/preview utilities
@@ -247,7 +254,7 @@ src/
     ├── native_ui.hpp / .cpp      # IUiCanvas & CPU-rendered panel preview (host nativepreview & test_render_format)
     └── nativepreview.cpp         # PC preview of host/native_ui (defines CpuCanvas inline)
 
-tests/                            # Real C++23 host unit tests (14 suites linking core/ + game/ + app/ + features/)
+tests/                            # Real C++23 host unit tests (22 suites linking core/ + game/ + app/ + features/)
 ├── fakes/                        # FakeMemory, FakeFileSystem, FakeInput, fake_svc.hpp, host_stubs.cpp
 ├── test_core.cpp                 # BinaryReader/Writer, FixedString, FixedPool, TripleBuffer, MurmurHash3
 ├── test_memory.cpp
@@ -259,10 +266,18 @@ tests/                            # Real C++23 host unit tests (14 suites linkin
 ├── test_remote.cpp
 ├── test_render_format.cpp
 ├── test_cct.cpp
+├── test_levitate.cpp
+├── test_actors.cpp
+├── test_frame_order.cpp
 ├── test_memfile.cpp
+├── test_memfile_core.cpp
+├── test_memfile_actors.cpp
 ├── test_save_caption_reload.cpp
 ├── test_safety.cpp
-└── test_gamepatch.cpp
+├── test_gamepatch.cpp
+├── test_markers.cpp
+├── test_views.cpp
+└── test_watches.cpp
 ```
 
 ---
@@ -274,7 +289,7 @@ tests/                            # Real C++23 host unit tests (14 suites linkin
 - **Compile-time & runtime field hashing (`core/hash.hpp`):** `constexpr u32 murmur3(std::string_view)` computes GameData field hashes at compile time (and supports runtime hashing for remote/user input) — replacing magic hex constants with self-documenting `GdField<T>("...")` / `murmur3("...")`.
 - **Explicit allocators & RAII guards (`core/alloc.hpp`):**
   - `ScopeExit` and `ScopedHandle<H, CloseFn, Invalid>` provide zero-overhead deterministic cleanup under `-fno-exceptions`.
-  - `FixedPool<N>` encapsulates the 4 MiB `.bss` pool (from `memfile.c`), paired with RAII `PoolBuf<N>` (with optional `aligned_alloc` fallback when the fixed pool is full).
+  - `FixedPool<N>` encapsulates the 4 MiB `.bss` pool, paired with RAII `PoolBuf<N>` (with optional `aligned_alloc` fallback when the fixed pool is full).
   - `GameBuf` wraps `aligned_alloc` / `free` from `main` as a move-only RAII buffer, eliminating manual leak paths.
 - **Bounds-checked serialization (`core/binary.hpp`):** `BinaryReader` / `BinaryWriter` operate on `std::span<const u8>` / `std::span<u8>` with typed `read_le<T>()`/`read_be<T>()`/`write_le<T>()`/`write_be<T>()` (using `std::byteswap`) and automatic cursor/EOF checking.
 - **Lock-free, all-zero `.bss` render handoff (`core/triple_buffer.hpp`):** Generic `TripleBuffer<T>` template whose slot indices are XOR-encoded (`shared_` encodes `slot ^ 1`, `read_idx_` encodes `slot ^ 2`) so the entire object zero-initializes into `.bss` instead of bloating `.data`. `write_buf_carry()` copies the last snapshot with `T::copy_active_from` when `T` has one (`Overlay3DList` copies only its lists' used elements).
@@ -283,15 +298,16 @@ tests/                            # Real C++23 host unit tests (14 suites linkin
 ### 3.2 Layer 1 (`platform/`) — Horizon OS & Native `nn::` Interop
 - **Native `nn::` declarations (`platform/nn_sdk.hpp`):** Core imports (`nn::fs` file ops, `nn::hid::GetNpadStates`, `nn::time`) use real C++ namespace declarations so `aarch64-none-elf-g++` emits exact Itanium ABI symbols verified against `lib/imports.txt`. Optional or probe-at-runtime SDK APIs (`nn::swkbd`, `nn::fs` directory/delete-tree helpers, `nn::sm::GetServiceHandle`) resolve dynamically via `got_export(sdk_module(), ...)` so missing symbols degrade gracefully (e.g., `swkbd` falls back to the built-in OSK).
 - **Typed safe memory (`platform/memory.hpp`):**
-  - `SafeMem` caches 4 `svcQueryMemory` regions per frame (exact behavior of current `sys.c`), exposed via `IMemory` (with `protected: ~IMemory() = default;` so no deleting destructor is emitted).
+  - `SafeMem` caches 4 `svcQueryMemory` regions per frame, exposed via `IMemory` (with `protected: ~IMemory() = default;` so no deleting destructor is emitted).
   - **`GamePtr<T>`** wraps a guest `uintptr_t` and **never** allows raw `*ptr` dereferencing. Reading requires `.read()` -> `Result<T, MemError>` or `.follow<U>(offset)` -> `Result<GamePtr<U>, MemError>`, chaining cleanly via `.and_then()`.
+  - **Typed reads:** `IMemory::read<T>` / `write<T>` (and `game::read_opt` / `read_or`) take any byte address, as a plain load does: a low or unmapped address, or one without the permission, fails, but alignment is not checked (the game packs some of its data, such as the ground map's node words). Pointers are the exception: `read_ptr`, `follow`, `follow_main`, `singleton` and `game::read_ptr` read only 8-aligned addresses. Where a check needs 4-aligned fields it says so itself (`guardview.cpp`'s `readable`).
 - **Filesystem (`platform/fs.hpp`):** `IFileSystem` interface implemented by `SdFs` (tries `nn::fs::MountSdCard`, then `MountSdCardForDebug`, then kaiHEN CMIF IPC in `sd_ipc.cpp`). RAII `ScopedFile` / `ScopedDir` close handles automatically on scope exit.
 - **Input & GOT hooking (`platform/got.hpp`, `platform/input.hpp`):** `GotHook` parses `MOD0`/`.dynamic`/`.rela.plt` with typed `got_hook<Fn>()`; `NpadInput` drives layered `InputArbitrator` precedence (`block/hold/freecam` → `force` → `hide_from_game` → `remote` → `title_buttons`).
 - **Time (`platform/time.hpp`):** Exposes `nn::time` wall-clock queries (`now_calendar()`) and AArch64 `cntpct_el0`/`cntfrq_el0` monotonic ticks/ms.
 
 ### 3.3 Layer 2 (`game/`) — Reverse-Engineered Engine Facades & `consteval` Dual-Build Validation
 - **Compile-time dual-build validation (`game/build_info.hpp`, `game/builds.hpp`):**
-  - `BuildOffsets` uses non-default-constructible `ReqOff` (`consteval` constructor rejecting `0`) and `OptOff` (`std::optional<u32>`) wrappers so omitting any required offset or setting it to `0` is an immediate compile error for both `1.0.0` and `1.1.1` — completely deleting the `Makefile`'s `awk` field-scraper (`z64hd_fields.h`) and sharing one source of truth between `ootgz.elf` and `host/mkips`.
+  - `BuildOffsets` uses non-default-constructible `ReqOff` (`consteval` constructor rejecting `0`) and `OptOff` (`std::optional<u32>`) wrappers so omitting any required offset or setting it to `0` is an immediate compile error for both `1.0.0` and `1.1.1`, and `ootgz.elf` and `host/mkips` share one source of truth.
 - **Ambient runtime environment (`game/env.hpp`):**
   - `GameEnv` bundles `platform::IMemory*`, `main_base`, and `const BuildOffsets*`, accessed via `game::active_env()` (bindable to `FakeMemory` in host tests), plus `call_game<Sig>(main_base, offset, args...)` for direct engine calls.
 - **Typed game facades (`game/*.hpp`):**
@@ -304,7 +320,7 @@ tests/                            # Real C++23 host unit tests (14 suites linkin
   - `gpu_context.cpp` — NVN procs, pools, shaders, textures & frame submission
   - `gpu_atlas.cpp` — glyph/shape atlas, text, 2D lines & triangles
   - `gpu_draw.cpp` — quad batching, rects, bands & depth-tested quads
-  - `gpu_shapes.cpp` — SDF checkboxes/chevrons/discs & rich-text button glyph layout
+  - `gpu_shapes.cpp` — SDF checkboxes/chevrons/discs & centred button glyphs
   - `gpu_menu.cpp` — feathered native menu panel & smooth animations
   - `gpu_hud.cpp` — watches, notices, guide, splash & pause icon
   - `gpu_input_display.cpp` — input display (minimal/picture)
@@ -320,8 +336,8 @@ This is the core of making features cleanly "bolt on":
    - `name()` — feature identifier
    - `on_module_init(uptr main_base)` — early hook/patch setup during `DT_INIT` (game file patches are registered here, before `game_patch_hook_game` wraps main's `nn::fs` imports)
    - `on_init()` — one-time setup on the first game frame after build detection
-   - `on_input(InputArbitrator&)` — per-frame input masking/injection
-   - `on_frame()` / `on_frame_end()` / `on_pause_tick()` — per-frame game-thread ticks (plus pause-loop hook)
+   - `on_input(InputArbitrator&)` — per-frame input masking/injection, run right after the feature's own `on_frame()`
+   - `on_frame()` / `on_frame_end()` — per-frame game-thread ticks, in the order `frame_order()` lists (below)
    - `on_overlay(Overlay3D&)` — optional 3D world overlay submission
    - `on_ui_frame(CpuUiFrame&)` — optional HUD widget snapshot submission (watches, input display, etc.)
    - `on_menu(MenuBuilder&)` — registers menu items into the 10 pre-registered root tabs
@@ -330,7 +346,7 @@ This is the core of making features cleanly "bolt on":
 
 2. **Declarative Menu Builder (`app/ui/builder.hpp`, `app/ui/menu.hpp`):**
    Uses `SmallFn<Sig, 24>` zero-heap closures, a trivially-copyable `std::variant` `MenuItemPayload`, and fluent builders:
-   - `menu.toggle(...)` / `menu.setting_toggle(...)` — direct `bool&` binding (with optional dirty marking)
+   - `menu.toggle(...)` / `menu.setting_toggle(...)` — direct `bool&` binding (settings.ini is saved when its text changes)
    - `menu.choice(...)` — supports `i32&`, getter/setter lambdas, and scoped `enum class` references via `std::to_underlying`
    - `menu.action(...)`, `menu.dynamic_value(...)`, `menu.bind_item(...)`
    - `menu.submenu("debug", [&](MenuBuilder& sub){ ... })` — auto-merges into existing submenus with the same title on the current page, plus `on_enter` dynamic page builders.
@@ -338,11 +354,11 @@ This is the core of making features cleanly "bolt on":
 3. **Keyed `JobQueue` (`app/job_queue.hpp`) & Runtime Orchestrator (`app/runtime.hpp`):**
    - `JobQueue` runs one deferred step per frame with `JobKey` deduplication, replacement, and cancellation.
    - `ootgz_module_init`: identifies build (`&nnMain - build.nnmain`), validates IPS patch marker & hook slot, installs GOT hooks (`nvnBootstrapLoader`, `nn::hid::GetNpadStates`), calls `Feature::on_module_init`, installs frame hook pointer.
-   - `ootgz_frame_entry`: clears `SafeMem` cache, updates `NpadInput` & `Binds`, handles frame-advance hold/step loop, ticks `JobQueue`, dispatches `Feature` hooks, updates `Menu` + `Remote`, and publishes `TripleBuffer` snapshots to `NvnHook`.
+   - `ootgz_frame_entry`: clears `SafeMem` cache, updates `NpadInput` & `Binds`, writes the debugging captures, runs a remote script's lines, then the menu, then the steps of `frame_order()` (`features/registry.cpp`, checked by `tests/test_frame_order.cpp`): each feature's `on_frame` then its `on_input`, with the runtime's own steps between them (game file patch search, `JobQueue`, game pictures, settings save, log flush) and the cucco test's and flag log's `on_frame_end`; then it publishes the UI and the 3D overlay (`TripleBuffer` snapshots to `NvnHook`) after every feature, and last handles frame advance's hold/step loop.
 
 ### 3.6 Layer 6 (`host/` & `tests/`) — Host Tools & Real Unit Testing
 - **`host/mkips.cpp`:** Includes `game/builds.hpp` and `game/patch_abi.hpp` directly. Because `builds.hpp` validates offsets with `consteval`, `mkips` needs no external `awk` step.
-- **Host Unit Tests (`tests/`):** 14 C++23 test suites compiled with host `g++ -std=c++23 -Wall -Wextra -Werror` and linked against `obj/host_lib/libhost.a` (built from all non-Switch-only units derived via `filter-out $(NSO_ONLY_SRCS)` plus `host/native_ui.cpp` and `tests/fakes/host_stubs.cpp`). `make test` also runs `check-layers` and host `-fsyntax-only` checks of every Switch-only unit.
+- **Host Unit Tests (`tests/`):** 22 C++23 test suites compiled with host `g++ -std=c++23 -Wall -Wextra -Werror` and linked against `obj/host_lib/libhost.a` (built from all non-Switch-only units derived via `filter-out $(NSO_ONLY_SRCS)` plus `host/native_ui.cpp` and `tests/fakes/host_stubs.cpp`). `make test` also runs `check-layers` and host `-fsyntax-only` checks of every Switch-only unit.
 
 ---
 
@@ -380,14 +396,14 @@ Concrete freestanding, NVN, and architectural notes to keep in mind for ongoing 
 - **Auto-merging `MenuBuilder::submenu()` & 10 canonical root categories:** Making `MenuBuilder::submenu(title, fn)` merge into an existing submenu with the same title on the current page prevents duplicate top-level menus (e.g., multiple features each adding items to `"link"`, `"scene"`, `"save / memfile management"`, or `"debug"`). Pre-registering the 10 canonical root categories (`link`, `warps`, `scene`, `cheats`, `inventory`, `watches`, `save / memfile management`, `debug`, `settings`, `about`) in `app/runtime.cpp` guarantees deterministic top-level ordering while keeping features completely decoupled.
 - **Strict layer decoupling via `game::active_env()`, `NvnTraceHooks`, and `Feature` virtual hooks:**
   - All Layer 5 features access guest memory and build offsets through `game::active_env()` (zero direct `platform::safe_mem()` calls in `src/features/`), `GameData` provides `consteval GdField<T>` typed handles, and `BuildOffsets` uses `ReqOff`/`OptOff` so missing offsets are a `consteval` compile error for both `1.0.0` and `1.1.1`.
-  - Layer 3 (`render/nvn_hook`) exposes `NvnTraceHooks` for `features/debug/frametrace`, and Layer 4 (`app/feature`) exposes optional `on_module_init`, `on_input(InputArbitrator&)`, `wants_world_freeze()`, `on_frame_end()`, `on_pause_tick()`, and `on_ui_frame()` hooks — eliminating reverse `L3 -> L5` and `L4 -> L5` dependencies.
+  - Layer 3 (`render/nvn_hook`) exposes `NvnTraceHooks` for `features/debug/frametrace`, and Layer 4 (`app/feature`) exposes optional `on_module_init`, `on_input(InputArbitrator&)`, `on_frame_end()`, and `on_ui_frame()` hooks — no `L3 -> L5` dependency, and `L4 -> L5` only where the frame loop and remote control name a feature (see the note under 1.3).
   - `platform::IFileSystem` path joining with Horizon mount prefixes (e.g. `"save:"`) must always insert `'/'` (`"save:/child"`, not `"save:child"`).
   - Each practice/debug capability is a single-responsibility bolt-on `Feature` (39 total registered in `src/features/registry.cpp`), with `SmallFn<Sig, 24>` / `SmallAction<24>` powering zero-heap menu callbacks, `ChoiceData` enum overloads, and dynamic `on_enter` pages; `memfile` is split into 5 files (`memfile`, `memfile_szm`, `memfile_actors`, `memfile_camera`, `memfile_browser`).
 - **Dual remote protocol support:** `src/app/remote.cpp` supports both `tools/remote.py`'s `sd:/sloperinaGZ/remote/cmd.txt` -> `out.txt` (`id <tag>`, `<frame> <tag> <line> ok|err ...`, `<frame> <tag> end`) and direct `sd:/sloperinaGZ/remote_cmd.txt` -> `remote_out.txt`.
-- **Generated tables & host test caching:** Generated C11 tables live in `src/game/generated/` with C++23 `std::span` adapters (`gz::game::data::*`), `tools/gendata.py` and `tools/actornames.py` emit there directly, and `GD_STR_*` constants live in `data.h` to avoid circular header dependencies. `Makefile` tracks header dependencies via `-MMD -MP`, caches shared host library objects (`.SECONDARY: $(HOST_LIB_OBJS)`) into `obj/host_lib/libhost.a`, and links each of the 14 unit test binaries against the archive.
+- **Generated tables & host test caching:** Generated C11 tables live in `src/game/generated/` with C++23 `std::span` adapters (`gz::game::data::*`), `tools/gendata.py` and `tools/actornames.py` emit there directly, and `GD_STR_*` constants live in `data.h` to avoid circular header dependencies. `Makefile` tracks header dependencies via `-MMD -MP`, caches shared host library objects (`.SECONDARY: $(HOST_LIB_OBJS)`) into `obj/host_lib/libhost.a`, and links each of the 22 unit test binaries against the archive.
 
 ### 4.4 Known Architectural Gaps & Tracked Divergences
 The following deviations between the current implementation and the target architecture above are tracked for cleanup:
-- **Layer 2 facades:** actor component lookups go through `game::actor_component()` (offsets in `game/offsets.hpp`), and event-flow inspection and skipping live in `game/events`. The memfile-specific blackboard and actor-tree walks stay in `memfile_actors.cpp`. Memory-region queries go through the `platform/regions.cpp` helpers; only `platform/` calls `svc::query_memory` directly.
+- **Layer 2 facades:** actor component lookups read the actor's component table with the offsets in `game/offsets.hpp`, and event-flow inspection and skipping live in `game/events`. The memfile-specific blackboard and actor-tree walks stay in `memfile_actors.cpp`. Memory-region queries go through the `platform/regions.cpp` helpers; only `platform/` calls `svc::query_memory` directly.
 - **`.data` & stack budget conventions:** a polymorphic `Feature` global lands in `.data` (its vptr is non-zero), so large per-feature storage lives in separate all-zero `constinit` globals (`MemfileStore`, `WatchesStore`, marker / settings I/O buffers) reached through a `store()` accessor; any non-zero default member initialiser in such storage moves it to `.data`, so prefer zero defaults (e.g. `std::optional`, inverted `hidden` flags).
 - **GOT hook ordering:** `got_hook<Fn>(..., Fn& next, ...)` writes the trampoline before swapping the slot, so a replacement never runs with `next` unset; use it rather than assigning a returned trampoline after the fact.

@@ -105,7 +105,14 @@ std::optional<uptr> GameData::value_addr(GdKind kind, u32 hash) const noexcept {
   return t->objects + static_cast<usize>(*idx) * lay.stride + lay.value_off;
 }
 
-bool GameData::ready() const noexcept { return read_type(GdKind::Int).has_value(); }
+// As the game's own Int objects stand once its save data is set up: the first one's vtable.
+bool GameData::ready() const noexcept {
+  const auto t = read_type(GdKind::Int);
+  if (!t.has_value())
+    return false;
+  const auto vt = mem_.read_ptr(t->objects);
+  return vt.has_value() && *vt == main_ + build_.vt_int_field;
+}
 
 template <typename T>
 std::optional<T> GameData::read_value(GdKind kind, u32 hash) const noexcept {
@@ -120,7 +127,15 @@ bool GameData::write_shadowed(GdKind kind, u32 hash, const T& value) const noexc
 }
 
 std::optional<i32> GameData::get_int(u32 hash) const noexcept {
-  return read_value<i32>(GdKind::Int, hash);
+  const uptr mgr = manager();
+  if (!mgr || !ready())
+    return std::nullopt;
+  if (!build_.gd_getint)
+    return read_value<i32>(GdKind::Int, hash);
+  i32 out = 0;
+  const bool ok = call_game<bool(void*, i32*, u32)>(main_, *build_.gd_getint,
+                                                    reinterpret_cast<void*>(mgr), &out, hash);
+  return ok ? std::optional<i32>(out) : std::nullopt;
 }
 
 bool GameData::poke_int(u32 hash, i32 value) const noexcept {
@@ -129,10 +144,8 @@ bool GameData::poke_int(u32 hash, i32 value) const noexcept {
 
 void GameData::set_int(u32 hash, i32 value) const noexcept {
   const uptr mgr = manager();
-  if (!mgr || !build_.gd_setint) {
-    (void)poke_int(hash, value);
+  if (!mgr || !ready())
     return;
-  }
   call_game<void(void*, i32, u32)>(main_, build_.gd_setint, reinterpret_cast<void*>(mgr), value,
                                    hash);
 }
@@ -165,16 +178,41 @@ std::optional<Vec3> GameData::get_vec3(u32 hash) const noexcept {
   return read_value<Vec3>(GdKind::Vec3, hash);
 }
 
+// Only into a table that is all writable and whose objects are all of one type.
 bool GameData::set_vec3(u32 hash, const Vec3& value) const noexcept {
+  const auto t = read_type(GdKind::Vec3);
+  if (!t.has_value())
+    return false;
+  const auto lay = layout_for(GdKind::Vec3);
+  const usize size = static_cast<usize>(t->count) * lay.stride;
+  if (!mem_.is_mapped(t->objects, size, platform::MemPerm::ReadWrite))
+    return false;
+  if (t->count > 1 &&
+      mem_.read_ptr(t->objects).value_or(0) != mem_.read_ptr(t->objects + lay.stride).value_or(0))
+    return false;
   return write_shadowed<Vec3>(GdKind::Vec3, hash, value);
 }
 
-// A String64 field holds a pointer to its 64-byte character buffer.
-std::optional<FixedString<64>> GameData::read_string_at(uptr field) const noexcept {
-  const auto str_ptr = mem_.read_ptr(field);
-  if (!str_ptr.has_value() || *str_ptr < 0x1000u)
+namespace {
+constexpr usize kStrLen = 64;
+}
+
+// A String64 field holds a pointer to its 64-byte character buffer, then the buffer's capacity:
+// the text as the game's GetString64 leaves it, or nothing.
+std::optional<uptr> GameData::string_text(uptr field) const noexcept {
+  const auto text = mem_.read_ptr(field);
+  const auto capacity = mem_.read<u32>(field + sizeof(uptr));
+  if (!text.has_value() || *text < 0x1000u || !capacity.has_value() || *capacity < kStrLen ||
+      !mem_.is_mapped(*text, kStrLen, platform::MemPerm::ReadWrite))
     return std::nullopt;
-  return GameEnv{&mem_, main_, &build_}.read_cstr<64>(*str_ptr);
+  return *text;
+}
+
+std::optional<FixedString<64>> GameData::read_string_at(uptr field) const noexcept {
+  const auto text = string_text(field);
+  if (!text.has_value())
+    return std::nullopt;
+  return GameEnv{&mem_, main_, &build_}.read_cstr<64>(*text);
 }
 
 GameData::Layout GameData::layout(GdKind kind) noexcept {
@@ -196,6 +234,10 @@ std::optional<FixedString<64>> GameData::get_str(u32 hash) const noexcept {
   });
 }
 
+std::optional<uptr> GameData::str_addr(u32 hash) const noexcept {
+  return value_addr(GdKind::String64, hash).and_then([this](uptr field) { return string_text(field); });
+}
+
 bool GameData::set_str16(u32 hash, const char* value) const noexcept {
   const uptr mgr = manager();
   if (!mgr || !build_.gd_set_string16)
@@ -209,14 +251,14 @@ bool GameData::set_str(u32 hash, std::string_view value) const noexcept {
   auto field_ptr_addr = value_addr(GdKind::String64, hash);
   if (!field_ptr_addr.has_value())
     return false;
-  auto str_ptr = mem_.read_ptr(*field_ptr_addr);
-  if (!str_ptr.has_value() || *str_ptr < 0x1000u)
+  auto str_ptr = string_text(*field_ptr_addr);
+  if (!str_ptr.has_value())
     return false;
 
-  std::array<u8, 64> raw{};
+  std::array<u8, kStrLen> raw{};
   const usize n = value.size() < 63 ? value.size() : 63;
   std::memcpy(raw.data(), value.data(), n);
-  return mem_.write_bytes(*str_ptr, std::span<const u8>(raw.data(), n + 1)).has_value();
+  return mem_.write_bytes(*str_ptr, std::span<const u8>(raw.data(), raw.size())).has_value();
 }
 
 bool GameData::game_paused(bool* is_pause, i32* pause_requests) const noexcept {
@@ -229,6 +271,12 @@ bool GameData::game_paused(bool* is_pause, i32* pause_requests) const noexcept {
   if (pause_requests)
     *pause_requests = reqs;
   return pause || reqs > 0;
+}
+
+bool GameData::game_pausing() const noexcept {
+  constexpr u32 kSeqIsPrePause = "Sequence_IsPreGamePause"_mmh3;
+  constexpr u32 kSeqPrePauseReq = "Sequence_PreGamePauseRequestCount"_mmh3;
+  return get_bool(kSeqIsPrePause).value_or(false) || get_int(kSeqPrePauseReq).value_or(0) > 0;
 }
 
 std::string_view GameData::menu_screen_name() const noexcept {
