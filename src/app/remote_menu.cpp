@@ -554,14 +554,8 @@ bool verb_open(std::string_view args, StringSink& out) noexcept {
   return true;
 }
 
-bool verb_menu(std::string_view args, StringSink& out) noexcept {
-  auto& ms = menu_system();
-  if (iequals(args, "open"))
-    ms.set_open(true);
-  else if (iequals(args, "close"))
-    ms.set_open(false);
-  else if (iequals(args, "toggle"))
-    ms.toggle_open();
+// "menu": where the menu on screen is, and the item under the cursor.
+bool verb_menu(std::string_view /*args*/, StringSink& out) noexcept {
   menu_line(out);
   return true;
 }
