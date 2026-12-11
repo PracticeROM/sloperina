@@ -47,6 +47,9 @@ class JobQueue {
     u32 serial = 0;  // distinguishes a re-submitted job from the entry it replaced
   };
 
+  // Frames; a job still running after this many steps is abandoned.
+  static constexpr u32 kStepLimit = 600;
+
   FixedVec<Entry, 32> jobs_{};
   u32 next_serial_ = 0;
 };
