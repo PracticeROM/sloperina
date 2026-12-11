@@ -35,9 +35,11 @@ constexpr u32 kEndAgainFrames = 20;
 constexpr u32 kRequestAgainFrames = 30;
 constexpr u32 kBDownFrames = 3;
 constexpr u32 kLinkGoneFrames = 10;
-constexpr u32 kReservedWaitFrames = 10 * kGameFps;
-constexpr u32 kLogEveryFrames = kGameFps;
-constexpr u32 kGiveUpFrames = 60 * kGameFps;
+// The frame hook runs 60 times a second.
+constexpr u32 kHookFps = 60;
+constexpr u32 kReservedWaitFrames = 10 * kHookFps;
+constexpr u32 kLogEveryFrames = kHookFps;
+constexpr u32 kGiveUpFrames = 60 * kHookFps;
 
 void act_title() noexcept {
   if (g_title.start())
