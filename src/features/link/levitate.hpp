@@ -79,6 +79,7 @@ class LevitateFeature final : public app::Feature {
   uptr record_for_test() const noexcept { return record_; }
   bool record_has_motion_for_test() const noexcept { return record_has_motion_; }
   bool moving_link_for_test() const noexcept { return moving_link_; }
+  uptr landing_actor_for_test() const noexcept { return landing_actor_; }
   void set_record_for_test(uptr rec, bool has_motion) noexcept {
     record_ = rec;
     record_has_motion_ = has_motion;
@@ -159,6 +160,9 @@ class LevitateFeature final : public app::Feature {
   f64 last_written_[3]{};
   Vec3 last_drawn_{};
   i32 frozen_frames_ = 0;
+  i32 float_trace_ = 0;  // frames of this float logged
+  i32 speed_trace_ = 0;
+  i32 walls_trace_ = 0;
 
   // 2x speed state.
   bool speed_known_ = false;
@@ -179,6 +183,7 @@ class LevitateFeature final : public app::Feature {
 
   // Exit-zone / map-change tracking.
   bool in_exit_ = false;
+  i32 exit_zone_ = -1;  // the zone in_exit_zone() last found Link in
   FixedString<64> seen_next_{};
   FixedString<64> seen_map_{};
   u32 map_change_frame_ = 0;
