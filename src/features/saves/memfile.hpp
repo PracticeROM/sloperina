@@ -592,8 +592,6 @@ class MemfileFeature final : public app::Feature {
   u16 slot_page_id_ = 0xFFFFu;
   i32 armed_import_ = -1;
   i32 armed_delete_ = -1;
-  i32 file_part_idx_ = -1;
-  i32 file_part_ = 0;  // 0 = import, 1 = delete
 };
 
 extern constinit MemfileFeature g_memfile;
