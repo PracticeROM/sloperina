@@ -79,7 +79,6 @@ struct CoreSettings {
   bool hide_world_over_item_wheel = true;
   bool watches_while_exploring = false;
   bool input_display_while_exploring = false;
-  bool watches_in_free_camera = false;
   bool watch_box_header = true;
   bool dirty = false;
 };

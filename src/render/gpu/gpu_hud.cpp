@@ -12,7 +12,7 @@ using namespace gz::render::theme;  // the UI palette (this file only)
 namespace {
 
 // A w x h panel in its corner (or centred at the top or bottom) of the visible area; a custom one
-// where it was put, kept whole on screen inside the margin.
+// where it was put (in thousandths of the area), kept whole on screen inside the margin.
 void place_corner_rect(PanelCorner corner, i32 custom_x, i32 custom_y, f32 w, f32 h, i32 tex_w,
                        i32 tex_h, f32 margin, f32& out_x, f32& out_y) noexcept {
   const f32 aw = static_cast<f32>(tex_w);
@@ -24,8 +24,9 @@ void place_corner_rect(PanelCorner corner, i32 custom_x, i32 custom_y, f32 w, f3
   out_x = centre ? (aw - w) * 0.5f : (right ? aw - w - margin : margin);
   out_y = bottom ? ah - h - margin : margin;
   if (corner == PanelCorner::Custom) {
-    out_x = std::max(std::min(static_cast<f32>(custom_x), aw - w - margin), margin);
-    out_y = std::max(std::min(static_cast<f32>(custom_y), ah - h - margin), margin);
+    // custom_x/y: thousandths of the visible area
+    out_x = std::max(std::min(static_cast<f32>(tex_w * custom_x / 1000), aw - w - margin), margin);
+    out_y = std::max(std::min(static_cast<f32>(tex_h * custom_y / 1000), ah - h - margin), margin);
   }
 }
 

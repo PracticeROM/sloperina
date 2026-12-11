@@ -315,27 +315,10 @@ f32 bits_f32(u64 b) noexcept {
   return f;
 }
 
-// The game's place for one of ours (OLD's numbering); top-centre and bottom-centre are placed as
-// custom, where a move from them starts.
-render::PanelCorner panel_corner(i32 place, i32& x, i32& y) noexcept {
-  switch (place) {
-    case 0:
-      return render::PanelCorner::TopLeft;
-    case 1:
-      return render::PanelCorner::TopRight;
-    case 3:
-      return render::PanelCorner::BottomRight;
-    case 4:
-      x = 400, y = 0;
-      return render::PanelCorner::Custom;
-    case 5:
-      x = 400, y = 1000;
-      return render::PanelCorner::Custom;
-    case kPlaceCustom:
-      return render::PanelCorner::Custom;
-    default:
-      return render::PanelCorner::BottomLeft;
-  }
+// The renderer's place for one of ours (the same numbering); a custom place's x/y are thousandths.
+render::PanelCorner panel_corner(i32 place) noexcept {
+  return place >= 0 && place < kPlaces ? static_cast<render::PanelCorner>(place)
+                                       : render::PanelCorner::BottomLeft;
 }
 
 }  // namespace
@@ -1139,7 +1122,7 @@ void WatchesFeature::fill_input_display(render::InputDisplayFrame& idf) const no
                                            : render::InputDisplayAttach::Free;
   idf.x = input_display_x;
   idf.y = input_display_y;
-  idf.corner = panel_corner(input_display_corner, idf.x, idf.y);
+  idf.corner = panel_corner(input_display_corner);
   const auto& inp = platform::npad_input();
   const auto st = inp.sticks();
   idf.buttons = inp.held();
@@ -1171,7 +1154,7 @@ void WatchesFeature::on_ui_frame(render::CpuUiFrame& ui) noexcept {
   wf.count = 0;
   wf.x = watches_x;
   wf.y = watches_y;
-  wf.corner = panel_corner(watches_corner, wf.x, wf.y);
+  wf.corner = panel_corner(watches_corner);
   for (const WatchEntry& e : store().list) {
     if (e.hidden)
       continue;

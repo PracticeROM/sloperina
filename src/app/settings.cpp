@@ -223,7 +223,6 @@ void visit_core(SettingsVisitor& v, LoadExtras& extras) noexcept {
   v.visit("hide_world_over_item_wheel", cs.hide_world_over_item_wheel);
   v.visit("watches_while_exploring", cs.watches_while_exploring);
   v.visit("input_display_while_exploring", cs.input_display_while_exploring);
-  v.visit("watches_in_free_camera", cs.watches_in_free_camera);
   v.visit("watches_header", cs.watch_box_header);
   v.visit("fa_buffer_input", cs.fa_buffer_input);
   for (const CommandMeta& meta : kCommandMeta) {
