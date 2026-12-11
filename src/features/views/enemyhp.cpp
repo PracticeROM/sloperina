@@ -12,7 +12,6 @@
 #include "game/gamedata.hpp"
 #include "game/link.hpp"
 #include "platform/log.hpp"
-#include "platform/time.hpp"
 #include "render/cpu_ui.hpp"
 #include "render/overlay3d.hpp"
 #include "render/scene_depth.hpp"
@@ -121,62 +120,6 @@ void report(const WalkCounts& c, usize n, uptr link) noexcept {
 
 constinit EnemyHpFeature g_enemyhp{};
 
-namespace {
-
-constexpr f32 kDrainWaitMs = 280.0f;
-constexpr f32 kDrainMs = 420.0f;
-constexpr f32 kForgetMs = 2000.0f;
-
-f32 ms_since(u64 then, u64 now) noexcept {
-  return static_cast<f32>(now - then) * 1000.0f / static_cast<f32>(platform::tick_frequency());
-}
-
-}  // namespace
-
-// The share above the life still shown as lost: it stays for kDrainWaitMs after a hit, then drains
-// over kDrainMs, easing out, in real time; a second hit drains on from where the first got to.
-f32 EnemyHpFeature::drained(uptr actor, i32 life, i32 max_life, f32 share, u64 now) noexcept {
-  TrackedEnemy* slot = nullptr;
-  TrackedEnemy* free_slot = nullptr;
-  for (auto& t : tracked_) {
-    if (t.actor == actor && t.seen)
-      slot = &t;
-    else if (!free_slot && (!t.seen || ms_since(t.seen, now) > kForgetMs))
-      free_slot = &t;
-  }
-  if (!slot) {
-    if (!free_slot)
-      return share;
-    slot = free_slot;
-    *slot = TrackedEnemy{.actor = actor, .life = life, .shown = share, .hit = 0, .seen = 0};
-  }
-  const auto eased = [&](f32 from, f32 to) noexcept {
-    f32 t = (ms_since(slot->hit, now) - kDrainWaitMs) / kDrainMs;
-    t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-    return from + (to - from) * (1.0f - (1.0f - t) * (1.0f - t));
-  };
-  if (life < slot->life) {
-    f32 from = slot->shown;
-    if (slot->hit) {
-      const f32 prev = max_life > 0 ? static_cast<f32>(slot->life) / static_cast<f32>(max_life) : 0.0f;
-      from = eased(from, prev);
-    }
-    slot->shown = from;
-    slot->hit = now;
-  } else if (life > slot->life) {
-    slot->hit = 0;
-  }
-  slot->life = life;
-  slot->seen = now;
-  if (!slot->hit)
-    return slot->shown = share;
-  if ((ms_since(slot->hit, now) - kDrainWaitMs) / kDrainMs >= 1.0f) {
-    slot->hit = 0;
-    return slot->shown = share;
-  }
-  return eased(slot->shown, share);
-}
-
 // Each frame, the game paused too (as the C build's): this frame's enemies near Link, their hits
 // in the log, and now and then a summary.
 void EnemyHpFeature::on_frame(bool /*menu_open*/) noexcept {
@@ -248,15 +191,11 @@ void EnemyHpFeature::on_overlay(render::Overlay3D& ov) noexcept {
     return;
   constexpr f32 kBarHeight = 1.8f;
   const usize n_near = g_n_near;
-  const u64 now = platform::monotonic_ticks();
   for (usize n = 0; n < n_near; ++n) {
     const game::ActorInfo& a = g_near[n].info;
     if (a.hp <= 0)
       continue;
     const f32 frac = a.hp >= a.max_hp ? 1.0f : static_cast<f32>(a.hp) / static_cast<f32>(a.max_hp);
-
-    const f32 trail_frac = drained(a.ptr, a.hp, a.max_hp, frac, now);
-
     render::OverlayBar bar{};
     bar.id = a.ptr;
     bar.base_pos = a.pos;
@@ -264,7 +203,6 @@ void EnemyHpFeature::on_overlay(render::Overlay3D& ov) noexcept {
     bar.hp = a.hp;
     bar.max_hp = a.max_hp;
     bar.hp_frac = frac;
-    bar.trail_frac = trail_frac;
     bar.probe_slot = xray ? -1 : static_cast<i32>(n);
     bar.xray = xray;
     bar.label.cat(a.hp, '/', a.max_hp);

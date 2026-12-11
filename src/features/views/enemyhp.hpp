@@ -1,7 +1,5 @@
 #pragma once
 
-#include <array>
-
 #include "app/feature.hpp"
 #include "core/types.hpp"
 
@@ -22,17 +20,6 @@ class EnemyHpFeature final : public app::Feature {
   bool shown = false;
   bool xray = false;
 
- private:
-  // Each enemy's lost part as it drains: still for a moment after a hit, then easing out.
-  struct TrackedEnemy {
-    uptr actor = 0;
-    i32 life = 0;
-    f32 shown = 0.0f;  // the share the lost part reaches down from
-    u64 hit = 0;       // ticks of the last hit, 0 once drained
-    u64 seen = 0;      // ticks it was last drawn, 0 for a free slot
-  };
-  f32 drained(uptr actor, i32 life, i32 max_life, f32 share, u64 now) noexcept;
-  std::array<TrackedEnemy, 32> tracked_{};
 };
 
 extern constinit EnemyHpFeature g_enemyhp;
