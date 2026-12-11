@@ -60,6 +60,16 @@ constexpr usize kArenaBig = 4 * kStreamBlockMax + 2 * kAlign;
 constexpr usize kArenaSize = kArenaSlots * kArenaSmall + kArenaBig;
 static_assert(kArenaSlots <= 32, "a bit each in small_used");
 
+constexpr u32 kAllSlots = static_cast<u32>((u64{1} << kArenaSlots) - 1);
+
+// the first free small slot, -1 when all are taken (small_used's bits past kArenaSlots are no slots)
+constexpr int free_small_slot(u32 small_used) noexcept {
+  const u32 free_slots = ~small_used & kAllSlots;
+  return free_slots ? __builtin_ctz(free_slots) : -1;
+}
+static_assert(free_small_slot(0) == 0 && free_small_slot(kAllSlots >> 1) == static_cast<int>(kArenaSlots) - 1 &&
+              free_small_slot(kAllSlots) == -1);
+
 struct Arena {
   u8* mem = nullptr;  // the small slots, then the big part
   u32 small_used = 0;
@@ -98,8 +108,7 @@ void* zstd_shim_alloc(std::size_t size) {
   if (g_arena && n > kArenaBig)
     zstd_shim_fail("a block bigger than the format allows");  // damaged, not out of memory
   if (g_arena) {
-    if (n <= kArenaSmall && ~g_arena->small_used) {
-      const int slot = __builtin_ctz(~g_arena->small_used);
+    if (const int slot = n <= kArenaSmall ? free_small_slot(g_arena->small_used) : -1; slot >= 0) {
       g_arena->small_used |= 1u << slot;
       return g_arena->mem + static_cast<usize>(slot) * kArenaSmall;
     }
