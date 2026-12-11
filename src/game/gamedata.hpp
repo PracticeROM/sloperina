@@ -56,7 +56,7 @@ struct GdField {
 
 // Compile-time GameData field hashes (zero runtime cost, impossible to mistype).
 namespace field {
-inline constexpr GdField<i32> kRupees{"PlayerStatus.Rupee"};
+inline constexpr GdField<i32> kRupees{"PlayerStatus.CurrentRupee"};
 inline constexpr GdField<i32> kWalletCap{0xE0010A50u};
 inline constexpr GdField<i32> kMagic{"PlayerStatus.MP"};
 inline constexpr GdField<i32> kMagicCap{0x12D63A97u};

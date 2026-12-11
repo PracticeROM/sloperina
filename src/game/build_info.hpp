@@ -63,6 +63,8 @@ struct BuildOffsets {
   ReqOff gd_unlock;
   ReqOff gd_mgr_ptr;
   ReqOff gd_setint;
+  OptOff gd_getint;
+  ReqOff vt_int_field;
   ReqOff vt_bool_type;
   ReqOff vt_float_type;
   ReqOff vt_enum_type;
@@ -73,6 +75,7 @@ struct BuildOffsets {
   OptOff pouch_notify_ptr;
   ReqOff pouch_remove;
   ReqOff equip_all_fn;
+  ReqOff equip_slot_fn;
   ReqOff vt_equip;
   ReqOff vt_equip_owner;
 

@@ -105,7 +105,14 @@ std::optional<uptr> GameData::value_addr(GdKind kind, u32 hash) const noexcept {
   return t->objects + static_cast<usize>(*idx) * lay.stride + lay.value_off;
 }
 
-bool GameData::ready() const noexcept { return read_type(GdKind::Int).has_value(); }
+// As the game's own Int objects stand once its save data is set up: the first one's vtable.
+bool GameData::ready() const noexcept {
+  const auto t = read_type(GdKind::Int);
+  if (!t.has_value())
+    return false;
+  const auto vt = mem_.read_ptr(t->objects);
+  return vt.has_value() && *vt == main_ + build_.vt_int_field;
+}
 
 template <typename T>
 std::optional<T> GameData::read_value(GdKind kind, u32 hash) const noexcept {
@@ -120,7 +127,15 @@ bool GameData::write_shadowed(GdKind kind, u32 hash, const T& value) const noexc
 }
 
 std::optional<i32> GameData::get_int(u32 hash) const noexcept {
-  return read_value<i32>(GdKind::Int, hash);
+  const uptr mgr = manager();
+  if (!mgr || !ready())
+    return std::nullopt;
+  if (!build_.gd_getint)
+    return read_value<i32>(GdKind::Int, hash);
+  i32 out = 0;
+  const bool ok = call_game<bool(void*, i32*, u32)>(main_, *build_.gd_getint,
+                                                    reinterpret_cast<void*>(mgr), &out, hash);
+  return ok ? std::optional<i32>(out) : std::nullopt;
 }
 
 bool GameData::poke_int(u32 hash, i32 value) const noexcept {
@@ -129,10 +144,8 @@ bool GameData::poke_int(u32 hash, i32 value) const noexcept {
 
 void GameData::set_int(u32 hash, i32 value) const noexcept {
   const uptr mgr = manager();
-  if (!mgr || !build_.gd_setint) {
-    (void)poke_int(hash, value);
+  if (!mgr || !ready())
     return;
-  }
   call_game<void(void*, i32, u32)>(main_, build_.gd_setint, reinterpret_cast<void*>(mgr), value,
                                    hash);
 }
@@ -216,7 +229,7 @@ bool GameData::set_str(u32 hash, std::string_view value) const noexcept {
   std::array<u8, 64> raw{};
   const usize n = value.size() < 63 ? value.size() : 63;
   std::memcpy(raw.data(), value.data(), n);
-  return mem_.write_bytes(*str_ptr, std::span<const u8>(raw.data(), n + 1)).has_value();
+  return mem_.write_bytes(*str_ptr, std::span<const u8>(raw.data(), raw.size())).has_value();
 }
 
 bool GameData::game_paused(bool* is_pause, i32* pause_requests) const noexcept {
