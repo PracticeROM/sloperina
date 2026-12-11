@@ -20,6 +20,16 @@ using namespace gz::render;
 
 namespace {
 
+// A menu command given for one frame, as the menu reads it.
+void press(gz::app::Command c) {
+  auto& bm = gz::app::binds();
+  bm.update(0);
+  bm.fire(c);
+  gz::app::menu_system().handle_binds(bm, 0, 0);
+  bm.cancel(c);
+  bm.update(0);
+}
+
 class CountingCanvas final : public IUiCanvas {
  public:
   void fill_rect(i32, i32, i32, i32, u32) noexcept override { ++rects; }
@@ -196,24 +206,24 @@ int main() {
                          : u16{1};
     ms.goto_page(page);
     TextPanel out{};
-    ms.set_visible_rows(16);
+    set_menu_rows_fit(16);
     ms.render(out, 0);
     assert(out.visible && out.hint[0] == '\0');  // a checkbox has no default hint
     const u32 before = notice_count();
-    ms.handle_input(btn::DRight, false, false);  // air walls on
+    press(Command::MenuRight);  // air walls on
     assert(check && notice_count() == before + 1);
-    ms.handle_input(btn::DDown, false, false);
+    press(Command::MenuDown);
     ms.render(out, 0);
     assert(std::string_view(out.hint.data()) == "d-left/right or L: change");
-    ms.handle_input(btn::DRight, false, false);  // position: two
+    press(Command::MenuRight);  // position: two
     assert(choice == 1 && notice_count() == before + 2);
-    ms.handle_input(btn::DDown, false, false);
+    press(Command::MenuDown);
     ms.render(out, 0);
     assert(std::string_view(out.hint.data()) == "d-left/right: change (L held: by 10)");
-    ms.handle_input(btn::DLeft, false, false);  // numbers aren't in the notices
+    press(Command::MenuLeft);  // numbers aren't in the notices
     assert(number == 4 && notice_count() == before + 2);
     number = 1;
-    ms.handle_input(btn::DLeft, false, false);  // a single step wraps round with a maximum
+    press(Command::MenuLeft);  // a single step wraps round with a maximum
     assert(number == 20);
     // 16 rows less the title and a gap, a gap and the hint: 12 rows of the list on screen.
     assert(out.scroll_visible == 12 && out.title_rows == 1);
@@ -225,6 +235,7 @@ int main() {
     assert(count_row < kPanelRows);
     const std::string_view value(out.row_meta[count_row].value.data());
     assert(value == std::string_view("20\x1F/ 20") && value[2] == render::gpu::kValueAfter);
+    set_menu_rows_fit(0);
   }
 
   // 9. An option whose value isn't one of its choices shows "-"; either direction goes to the first.
@@ -241,8 +252,72 @@ int main() {
     TextPanel out{};
     ms.render(out, 0);
     assert(std::string_view(out.row_meta[2].value.data()) == "-");
-    ms.handle_input(btn::DLeft, false, false);
+    press(Command::MenuLeft);
     assert(unknown == 0);
+    ms.set_open(false);
+  }
+
+  // 9b. gz's menu model: a page goes back to its parent however it was reached; an edit ends when
+  // the page or the row changes; d-left/right always run a checkbox's setter; return keeps the group.
+  {
+    using namespace gz::app;
+    auto& ms = menu_system();
+    ms.reset();
+    static int sets = 0;
+    static bool box = false;
+    MenuBuilder root(ms, ms.root_page());
+    MenuBuilder debug = root.submenu("debug");
+    MenuBuilder memory = debug.submenu("memory");
+    memory.action("x", [] {});
+    MenuBuilder watches = root.submenu("watches");
+    watches.check("box", []() noexcept { return box; }, [](bool on) noexcept { box = on; ++sets; })
+        .heading("group")
+        .label("a")
+        .back("return")
+        .label("b");
+    ms.finalize_pages();
+    const MenuPage* wp = ms.page(watches.page_id());
+    assert(wp->items[2].indent == 1 && wp->items[3].indent == 0 && wp->items[4].indent == 1);
+    ms.set_open(true);
+    ms.goto_page(watches.page_id());
+    ms.goto_page(memory.page_id());  // a watch's wrench to debug > memory
+    ms.goto_page(watches.page_id());  // memory's "watch it" back to the watches
+    ms.goto_page(memory.page_id());
+    assert(ms.page_stack().size() == 3);  // sloperinaGZ > debug > memory, not deeper
+    ms.go_back();
+    assert(ms.current_page() == debug.page_id());
+    ms.goto_page(watches.page_id());
+    // an edit started on the box's row ends when a remote "open" goes elsewhere
+    ms.start_edit([](u32, u32, u32) noexcept { return true; }, "editing");
+    assert(ms.editing());
+    const u16 chain[2] = {ms.root_page(), debug.page_id()};
+    ms.open_chain(chain);
+    assert(!ms.editing() && ms.current_page() == debug.page_id());
+    // ... and when the cursor leaves its row
+    ms.goto_page(watches.page_id());
+    ms.start_edit([](u32, u32, u32) noexcept { return true; }, "editing");
+    ms.page(watches.page_id())->cursor = 4;
+    press(Command::MenuDown);
+    assert(!ms.editing());
+    // d-left on an unticked box still runs its setter (bomb t-pose: unticking clears a real one)
+    ms.show_item(0);
+    box = false;
+    sets = 0;
+    press(Command::MenuLeft);
+    assert(sets == 1 && !box);
+    // a footer as long as the page is none: its rows can still be chosen
+    MenuPage* p = ms.page(watches.page_id());
+    p->footer = p->items.size();
+    ms.refresh_page(watches.page_id());
+    press(Command::MenuDown);
+    assert(p->cursor != 0);
+    p->footer = 0;
+    // the render thread's words come from the frame, translated on the game thread
+    TextPanel words{};
+    ms.render(words, 0);
+    render::gpu::use_ui_words(&words);
+    assert(render::gpu::ui_tr("watches") == "watches" && render::gpu::ui_tr("other") == "other");
+    render::gpu::use_ui_words(nullptr);
     ms.set_open(false);
   }
 
@@ -265,6 +340,7 @@ int main() {
       ms.finalize_pages();
       const u16 chain[4] = {ms.root_page(), a.page_id(), b.page_id(), c.page_id()};
       ms.open_chain(chain);
+      k.open("name", "ab", 12, {});  // (going to a page closes the keyboard: opened from it again)
       TextPanel o2{};
       k.render(o2);
       // as gz's menu lays out its page: the crumb wrapped at 38 cells ("..." for the start), the widest of

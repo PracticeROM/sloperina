@@ -5,6 +5,7 @@
 #include "app/binds.hpp"
 #include "app/lang.hpp"
 #include "app/settings.hpp"
+#include "render/gpu/ui_text.hpp"
 #include "platform/swkbd.hpp"
 
 namespace gz::app::ui {
@@ -58,6 +59,7 @@ void OskState::open(std::string_view title, std::string_view initial, usize max_
   shift_ = false;
   on_commit_ = on_commit;
   active_ = true;
+  suspended_ = false;
 }
 
 void OskState::replace_range(usize pos, usize len, std::string_view repl) noexcept {
@@ -124,42 +126,6 @@ OskResult OskState::confirm() noexcept {
   return OskResult::Confirmed;
 }
 
-OskResult OskState::update(u32 fired) noexcept {
-  if (!active_)
-    return OskResult::Cancelled;
-
-  if ((fired & btn::DUp) != 0)
-    move_row(-1);
-  if ((fired & btn::DDown) != 0)
-    move_row(1);
-  if ((fired & btn::DLeft) != 0)
-    move_col(-1);
-  if ((fired & btn::DRight) != 0)
-    move_col(1);
-
-  if ((fired & btn::L) != 0)
-    move_cursor(-1);
-  if ((fired & btn::R) != 0)
-    move_cursor(1);
-  if ((fired & btn::Y) != 0)
-    shift_ = !shift_;
-  if ((fired & btn::X) != 0)
-    erase_before_cursor();
-
-  if ((fired & btn::A) != 0 && nav_row_ >= 1 && nav_row_ <= kKeyRows)
-    type_selected_key();
-
-  if ((fired & btn::Plus) != 0)
-    return confirm();
-
-  if ((fired & btn::B) != 0) {
-    active_ = false;
-    return OskResult::Cancelled;
-  }
-
-  return OskResult::Active;
-}
-
 OskResult OskState::update_binds(BindManager& bm) noexcept {
   if (!active_)
     return OskResult::Cancelled;
@@ -213,6 +179,7 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   if (!active_)
     return;
   panel.clear(0x14161Eu);
+  render::gpu::translate_ui_words(panel);
   panel.visible = true;
   panel.is_menu = true;
   panel.show_controls = true;

@@ -42,8 +42,8 @@ class MenuBuilder {
 
   MenuBuilder& blank() noexcept { return label("", false); }
 
+  // gz's return: not indented, and the group goes on after it.
   MenuBuilder& back(std::string_view text = "return") noexcept {
-    grouping_ = false;
     push(MenuItem{.label = text, .indent = 0, .data = BackData{}});
     return *this;
   }
@@ -62,13 +62,15 @@ class MenuBuilder {
     const auto sub_id = sys_.create_page(title);
     if (!sub_id.has_value())
       return MenuBuilder(sys_, kNoPage);
-    push(item(title, SubmenuData{.target_page = *sub_id}));
+    if (push(item(title, SubmenuData{.target_page = *sub_id})))
+      sys_.link_page(*sub_id, page_id_);
     return MenuBuilder(sys_, *sub_id);
   }
 
   // A submenu row opening the existing page `target`.
   MenuBuilder& submenu_link(std::string_view title, u16 target) noexcept {
-    push(item(title, SubmenuData{.target_page = target}));
+    if (push(item(title, SubmenuData{.target_page = target})))
+      sys_.link_page(target, page_id_);
     return *this;
   }
 

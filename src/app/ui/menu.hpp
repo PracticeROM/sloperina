@@ -25,6 +25,7 @@ inline constexpr usize kMaxItemsPerPage = 512;
 inline constexpr usize kMenuChunkItems = 8;
 inline constexpr usize kMenuChunks = 512;
 inline constexpr usize kMaxMenuDepth = 16;
+inline constexpr u16 kNoMenuPage = 0xFFFFu;
 // A number whose value isn't known: shown "-", left/right do nothing.
 inline constexpr i32 kNumUnknown = INT32_MIN;
 
@@ -256,6 +257,12 @@ class MenuItems {
 
 struct MenuPage {
   std::string_view title{};
+  // The page return goes to, plus one (0: none, return closes the menu): the last page that added a
+  // row opening it (`linked`), else the page it was last opened from, as gz's menus keep a parent.
+  u16 parent_plus1 = 0;
+  bool linked = false;
+  u16 parent() const noexcept { return parent_plus1 ? static_cast<u16>(parent_plus1 - 1u) : kNoMenuPage; }
+  void set_parent(u16 id) noexcept { parent_plus1 = id == kNoMenuPage ? u16{0} : static_cast<u16>(id + 1u); }
   MenuItems items{};
   SmallAction<> on_enter{};
   usize cursor = 0;
@@ -298,8 +305,12 @@ class MenuSystem {
   void set_open(bool o) noexcept;
   void toggle_open() noexcept { set_open(!open_); }
 
-  void set_visible_rows(usize rows) noexcept;
+  // Goes to `page_id`, wherever it is (gz's menu_goto): an edit ends; return goes to its parent.
   void goto_page(u16 page_id) noexcept;
+  // `parent` adds a row that opens `page_id`: return from it goes there.
+  void link_page(u16 page_id, u16 parent) noexcept;
+  // Puts the cursor of the page on screen on `index`, as it is (a line of text too).
+  void show_item(usize index) noexcept;
   // Opens the menu on `page_id` alone: return or B closes the menu.
   void open_alone(u16 page_id) noexcept;
   void refresh_page(u16 page_id) noexcept;
@@ -322,18 +333,19 @@ class MenuSystem {
   };
   OverLayout over_layout(std::string_view title, usize items_w, std::span<const std::string_view> hints) const noexcept;
 
-  void handle_input(u32 fired, bool select_pressed, bool back_pressed) noexcept;
   // Leaves the page on screen for the one under it (closes the menu at the top).
   void go_back() noexcept;
   void handle_binds(BindManager& bm, u32 held, u32 pressed) noexcept;
-  void render(render::TextPanel& out, i32 scale) const noexcept;
+  void render(render::TextPanel& out, i32 scale) noexcept;
 
   u16 root_page() const noexcept { return 0; }
-  u16 current_page() const noexcept { return stack_.empty() ? 0 : stack_.back(); }
-  // The pages from the root to the one on screen.
+  u16 current_page() const noexcept { return current_; }
+  // The pages from the topmost (the root, or a page with no parent) to the one on screen, by
+  // their parents.
   std::span<const u16> page_stack() const noexcept { return stack_.span(); }
   bool editing() const noexcept { return bool(edit_fn_); }
-  // Opens the menu on the last page of `chain` (root first), return going back through the rest.
+  // Opens the menu (where it was) and goes to the last page of `chain` (root first), as a remote
+  // "open": return goes to that page's parent.
   void open_chain(std::span<const u16> chain) noexcept;
   // As the return button: up a page, closing the menu from the root.
   void back() noexcept { go_back(); }
@@ -360,6 +372,8 @@ class MenuSystem {
   };
   ScrollLayout compute_scroll_layout(const MenuPage& p) const noexcept;
   void render_rows(render::TextPanel& out, i32 scale) const noexcept;
+  // stack_ again from current_ and the parents.
+  void rebuild_chain() noexcept;
   // The breadcrumb's rows and the most rows any hint of the page takes, in gz's cells.
   struct Measured {
     usize title_rows = 0;  // (all zero, so the menu stays in .bss)
@@ -382,24 +396,28 @@ class MenuSystem {
   void change(int delta, bool big) noexcept;
   void activate() noexcept;
 
-  // The panel's rows that fit under the HUD's D-pad: set_visible_rows, else what the render
-  // thread found at its scale, else gz's whole grid.
+  // The panel's rows that fit under the HUD's D-pad: what the render thread found at its scale,
+  // else gz's whole grid.
   usize effective_visible_rows() const noexcept;
 
   FixedVec<MenuPage, kMaxMenuPages> pages_{};
   FixedVec<u16, kMaxMenuDepth> stack_{};
+  u16 current_ = 0;
   bool open_ = false;
-  usize visible_rows_ = 0;  // 0 -> kDefaultVisibleRows (keeps g_menu in .bss)
   mutable i8 nav_dir_ = 0;
   bool select_held_ = false;
   bool select_used_as_mod_ = false;
   MenuEditFn edit_fn_{};
+  // The row the edit is on (gz's menu_editing): the cursor leaving it ends the edit.
+  u16 edit_page_ = 0;
+  usize edit_row_ = 0;
   std::string_view edit_hint_{};
   bool edit_alone_ = false;
   mutable Measured measured_{};
   mutable const MenuPage* measured_for_ = nullptr;
   mutable usize measured_n_ = 0;  // 0: none measured yet
   mutable u32 measured_age_ = 0;
+  mutable u32 measured_key_ = 0;  // the breadcrumb's pages and the edit's hint measured with
   bool input_held_ = false;
 };
 
