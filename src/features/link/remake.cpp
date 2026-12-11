@@ -1,6 +1,5 @@
 #include "features/link/remake.hpp"
 
-#include "app/runtime.hpp"
 #include "core/state_machine.hpp"
 #include "features/link/age.hpp"
 #include "features/link/levitate.hpp"
@@ -10,6 +9,7 @@
 #include "game/gamedata.hpp"
 #include "game/link.hpp"
 #include "platform/log.hpp"
+#include "render/cpu_ui.hpp"
 
 namespace gz::features {
 
@@ -27,12 +27,12 @@ constinit RemakeFeature g_remake{};
 
 bool RemakeFeature::start(int target_age) noexcept {
   if (pending()) {
-    platform::log_raw("remake: already in progress");
+    render::post_notice("link is being made again: wait for it");
     return false;
   }
   const int cur = age_feature().current();
   if (!game::link_actor() || cur < 0) {
-    platform::log_raw("remake: no link here");
+    render::post_notice("can't make link again: no link here");
     return false;
   }
   target_age_ = (target_age == kAgeChild) ? kAgeChild : kAgeAdult;
@@ -51,16 +51,16 @@ bool RemakeFeature::start(int target_age) noexcept {
   } else {
     have_spot_ = false;
   }
-  state_ = Starting{app::runtime_state().frames_run};
+  state_ = Starting{game::frame_counter()};
   return true;
 }
 
 void RemakeFeature::start_load(int age, bool to_target) noexcept {
   if (!age_feature().reload_map_as(age)) {
-    state_ = Idle{};
+    state_ = Idle{};  // reload_map_as said why
     return;
   }
-  const u32 now = app::runtime_state().frames_run;
+  const u32 now = game::frame_counter();
   if (to_target)
     state_ = ToTarget{now, false, 0};
   else
@@ -69,18 +69,18 @@ void RemakeFeature::start_load(int age, bool to_target) noexcept {
 
 void RemakeFeature::finish() noexcept {
   state_ = Idle{};
-  platform::log_raw("remake: link made again");
+  render::post_notice("link made again");
 }
 
 void RemakeFeature::on_frame(bool /*menu_open*/) noexcept {
   if (!pending())
     return;
-  const u32 now = app::runtime_state().frames_run;
+  const u32 now = game::frame_counter();
 
   auto handle_load_phase = [&](bool& lost, u32& found_frame, bool is_through_other) {
     if (warp_feature().abandoned()) {
       state_ = Idle{};
-      platform::log_raw("remake: cancelled because map did not reload");
+      render::post_notice("link wasn't made again: the map didn't reload");  // age's frame puts the age back
       return;
     }
     if (warp_feature().pending())
@@ -128,14 +128,16 @@ void RemakeFeature::on_frame(bool /*menu_open*/) noexcept {
                 levitate_feature().record_status() != LinkRecordStatus::Ready || cur < 0) {
               if (now - st.start_frame > kStartMaxFrames) {
                 state_ = Idle{};
-                platform::log_raw("remake: timed out waiting for game");
+                render::post_notice("link wasn't made again: the game stayed busy");
               }
               return;
             }
             if (cur != target_age_) {
+              platform::log_printf("remake: one load, to %s", target_age_ == kAgeChild ? "child" : "adult");
               start_load(target_age_, true);
             } else {
               const int other = (target_age_ == kAgeChild) ? kAgeAdult : kAgeChild;
+              platform::log_printf("remake: two loads, through %s", other == kAgeChild ? "child" : "adult");
               start_load(other, false);
             }
           },

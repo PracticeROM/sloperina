@@ -22,7 +22,6 @@ class LankFeature final : public app::Feature {
  public:
   constexpr std::string_view name() const noexcept override { return "lank"; }
   const char* on_module_init(uptr main_base) noexcept override;
-  void on_frame(bool menu_open) noexcept override;
   void on_menu(app::MenuBuilder& root) noexcept override;
   void on_settings(app::SettingsVisitor& v) noexcept override;
   std::span<const app::FeatureVerb> remote_verbs() const noexcept override;
