@@ -6,6 +6,8 @@
 
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
+#include "app/ui/osk.hpp"
+#include "render/gpu/ui_text.hpp"
 #include "game/astc.hpp"
 #include "render/cpu_ui.hpp"
 #include "host/native_ui.hpp"
@@ -192,7 +194,51 @@ int main() {
     assert(number == 20);
     // 16 rows less the title and a gap, a gap and the hint: 12 rows of the list on screen.
     assert(out.scroll_visible == 12 && out.title_rows == 1);
+    // "< 20 > / 20": the maximum after the value's chevrons
+    ms.render(out, 0);
+    usize count_row = 0;
+    while (count_row < kPanelRows && std::string_view(out.row_meta[count_row].label.data()) != "count")
+      ++count_row;
+    assert(count_row < kPanelRows);
+    const std::string_view value(out.row_meta[count_row].value.data());
+    assert(value == std::string_view("20\x1F/ 20") && value[2] == render::gpu::kValueAfter);
   }
+
+  // 9. An option whose value isn't one of its choices shows "-"; either direction goes to the first.
+  {
+    using namespace gz::app;
+    auto& ms = menu_system();
+    ms.reset();
+    static i32 unknown = -1;
+    static constexpr std::array<std::string_view, 3> kChoices = {"a", "b", "c"};
+    MenuBuilder root(ms, ms.root_page());
+    root.choice("pick", unknown, kChoices);
+    ms.finalize_pages();
+    ms.set_open(true);
+    TextPanel out{};
+    ms.render(out, 0);
+    assert(std::string_view(out.row_meta[2].value.data()) == "-");
+    ms.handle_input(btn::DLeft, false, false);
+    assert(unknown == 0);
+    ms.set_open(false);
+  }
+
+  // 10. The keyboard opens on its text line ("name_"), where L is done.
+  {
+    using namespace gz::app;
+    auto& k = ui::osk();
+    k.open("name", "ab", 12, {});
+    TextPanel out{};
+    k.render(out);
+    assert(std::string_view(out.row_meta[2].label.data()) == "ab_" && out.row_meta[2].selected);
+    assert(std::string_view(out.row_meta[3].label.data()) == "1 2 3 4 5 6 7 8 9 0");
+    assert(std::string_view(out.row_meta[7].label.data()) == "shift space back del ok");
+    assert(std::string_view(out.hint.data()).find("done") != std::string_view::npos);
+    k.close();
+  }
+
+  // 11. The overlay's depth: no notice left for the game's thread unless its memory ran out.
+  assert(scene_depth_take_notice() == nullptr);
 
   std::printf("test_render_format: all checks passed\n");
   return 0;
