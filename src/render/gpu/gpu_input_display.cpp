@@ -238,7 +238,7 @@ void draw_mini_shape(int kind, bool filled, f32 ox, f32 oy, f32 x0, f32 y0, f32 
   const i32 h = static_cast<i32>((y1 - y0 + 1.0f) * sc + 0.5f);
   if (w < 2 || h < 2)
     return;
-  const u32 key = 0x90000000u ^ (static_cast<u32>(kind) << 26) ^ (static_cast<u32>(filled) << 25) ^
+  const u32 key = 0xA0000000u ^ (static_cast<u32>(kind) << 26) ^ (static_cast<u32>(filled) << 25) ^
                   (static_cast<u32>(line) << 20) ^ (static_cast<u32>(w) << 10) ^ static_cast<u32>(h);
   const MiniPaintArg arg{kind, filled, static_cast<f32>(line)};
   const AtlasEntry* ae = get_or_paint_shape_arg(key, w, h, paint_mini_shape, &arg);
