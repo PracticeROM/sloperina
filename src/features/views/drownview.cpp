@@ -577,12 +577,12 @@ void log_actor(const char* what, uptr actor, u64 id) noexcept {
 
 // Lists drowning actors near Link: by name, or one actor by "0x" address.
 usize find_named(std::string_view name, std::span<uptr> out) noexcept {
-  if (name.starts_with("0x")) {
-    const auto v = parse_u64(std::string_view(name.data() + 2, name.size() - 2), 16);
+  if (name.starts_with("0x")) {  // the hex digits up to the first that isn't one
+    const uptr actor = static_cast<uptr>(app::parse_hex_prefix(name));
     game::ActorInfo a{};
-    if (!v || !game::actor_read(static_cast<uptr>(*v), a))
+    if (!game::actor_read(actor, a))
       return 0;
-    out[0] = static_cast<uptr>(*v);
+    out[0] = actor;
     return 1;
   }
   return name.empty() ? 0 : game::actors_named(name, out);
