@@ -336,10 +336,14 @@ bool AgeFeature::warp_to_silent(std::string_view map_name, std::string_view last
     return false;
   platform::log_printf("reload: %.*s, start point \"%.*s\" (memfile load)", static_cast<int>(map_name.size()),
                        map_name.data(), static_cast<int>(target.spawn.size()), target.spawn.data());
-  wanted_age_ = kAgeNone;
+  wanted_age_ = kAgeNone;  // the caller's game data says the age
   undo_age_ = kAgeNone;
   warp_feature().start_warp(target.map, target.spawn, target.has_starter, target.event, true);
-  return true;
+  // false when the game refused the map change (the warp fell back to an armed exit)
+  FixedString<96> state{};
+  auto sink = state.sink();
+  warp_feature().format_state(sink);
+  return state.view().starts_with("starting");
 }
 
 void AgeFeature::override_age_frame() noexcept {
