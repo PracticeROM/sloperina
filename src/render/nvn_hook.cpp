@@ -244,8 +244,9 @@ bool load_nvn_procs() noexcept {
   auto load_opt = [&]<typename Fn>(Fn& dst, const char* name) {
     dst = reinterpret_cast<Fn>(g_real_getproc(g_device, name));
   };
-  if (!g_fn.pool.load(g_device, g_real_getproc)) {
-    platform::log_raw("NVN has no nvnMemoryPool functions");
+  const char* missing = "nvnMemoryPool";
+  if (!g_fn.pool.load(g_device, g_real_getproc, &missing)) {
+    platform::log_printf("NVN has no %s", missing);
     return false;
   }
   load(g_fn.cmd_init, "nvnCommandBufferInitialize");
@@ -312,7 +313,10 @@ bool init_render_slots() noexcept {
     s.fenced = false;
   }
   g_ready = true;
-  platform::log_raw("on-screen drawing ready");
+  using OriginFn = int (*)(const NvnDevice*);
+  const auto origin = reinterpret_cast<OriginFn>(g_real_getproc(g_device, "nvnDeviceGetWindowOriginMode"));
+  platform::log_printf("on-screen drawing ready (scale %d, origin %s)", gz_auto_scale(g_fn.tex_height(first)),
+                       origin && origin(g_device) == 0 ? "lower left" : "upper left");
   return true;
 }
 
@@ -385,6 +389,8 @@ NvnRect visible_area(const NvnWindow* window, i32 tw, i32 th) noexcept {
 }
 
 // Equal-size formats share the buffers; another size isn't drawn on.
+void drop_kept_picture() noexcept;
+
 bool accept_format(int format) noexcept {
   if (format == g_swapchain_format)
     return true;
@@ -398,6 +404,7 @@ bool accept_format(int format) noexcept {
   }
   g_warned_format = false;
   g_swapchain_format = format;
+  drop_kept_picture();  // kept in the other format: not copied back raw
   platform::log_printf("swapchain format changed from %d to %d; drawing continues", previous,
                        format);
   return true;
@@ -595,7 +602,11 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
     if (!g_on_screen) {
       g_on_screen = true;
       set_drawn_on_screen();
-      platform::log_printf("drawing on screen: %dx%d of %dx%d", area.w, area.h, tw, th);
+      // gz's menu scale in 16ths: the size chosen, else the screen's, at most what the start-up's allows
+      const i32 most = gz_auto_scale(g_fn.tex_height(g_swapchain[0])) * 16;
+      i32 menu_scale = frame.scale_units >= 16 ? frame.scale_units : gz_auto_scale(area.h) * 16;
+      menu_scale = menu_scale > most ? most : menu_scale;
+      platform::log_printf("drawing on screen: scale %d/16 on %dx%d", menu_scale, tw, th);
     }
   }
 }
@@ -634,11 +645,6 @@ constinit bool g_frozen = false;
 constinit NvnQueue* g_present_queue = nullptr;
 constinit NvnWindow* g_present_window = nullptr;
 constinit u32 g_held_presents = 0;
-// "Is the picture still presented, by the game or by us?" over the first second of a pause.
-constinit u32 g_stats_presents = 0;
-constinit u32 g_stats_held = 0;
-constinit u64 g_stats_since = 0;
-constinit bool g_stats_logged = true;
 constinit std::atomic<bool> g_present_lock{false};
 
 // The game's presents (its render thread) and ours while frame advance holds it (the game's
@@ -648,6 +654,11 @@ void lock_present() noexcept {
     platform::svc::sleep_ns(0);
 }
 void unlock_present() noexcept { g_present_lock.store(false, std::memory_order_release); }
+
+void drop_kept_picture() noexcept {
+  g_clean_valid = false;
+  g_clean_wanted = false;
+}
 
 bool clean_target_matches(int width, int height, int format) noexcept {
   return nvn_same_target(width, height, format, g_clean_w, g_clean_h, g_swapchain_format);
@@ -693,7 +704,7 @@ bool clean_ready() noexcept {
   const i32 h = g_fn.tex_height(first);
   const usize bpp = nvn_format_bpp(g_swapchain_format);
   const usize size = (static_cast<usize>(w) * static_cast<usize>(h) * bpp + kPage - 1) & ~(kPage - 1);
-  if (bpp == 0 || bpp > 4 || size > kCleanMaxBytes) {
+  if (bpp == 0 || size > kCleanMaxBytes) {  // (gz's own test: the bytes, whatever the format)
     static constinit bool warned = false;
     if (!warned)
       platform::log_printf(
@@ -970,12 +981,6 @@ void nvn_freeze(bool paused) noexcept {
   if (paused == g_frozen)
     return;
   g_frozen = paused;  // a pause whose memory couldn't be had isn't asked again
-  if (paused) {
-    g_stats_presents = g_presents.load(std::memory_order_relaxed);
-    g_stats_held = g_held_presents;
-    g_stats_since = 0;
-    g_stats_logged = false;
-  }
   if (g_held_state == HeldState::Failed)
     return;
   lock_present();
@@ -985,17 +990,6 @@ void nvn_freeze(bool paused) noexcept {
 }
 
 bool nvn_present_held() noexcept {
-  if (g_frozen && !g_stats_logged) {
-    const u64 now = platform::monotonic_ticks();
-    if (!g_stats_since) {
-      g_stats_since = now ? now : 1;
-    } else if (now - g_stats_since > platform::tick_frequency()) {
-      g_stats_logged = true;
-      platform::log_printf("frame advance: %u presents by the game, %u of ours in the first second paused",
-                           g_presents.load(std::memory_order_relaxed) - g_stats_presents,
-                           g_held_presents - g_stats_held);
-    }
-  }
   if (!g_clean_valid)
     return false;
   lock_present();

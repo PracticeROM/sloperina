@@ -7,6 +7,7 @@
 #include "app/binds.hpp"
 #include "app/settings.hpp"
 #include "app/ui/menu.hpp"
+#include "platform/log.hpp"
 
 namespace gz::app {
 
@@ -411,7 +412,17 @@ class MenuBuilder {
 
   bool push(const MenuItem& it) noexcept {
     MenuPage* p = page();
-    return p && p->items.push_back(it);
+    if (!p)
+      return false;
+    if (p->items.full()) {  // gz's two lines, each time
+      if (p->items.size() >= kMaxItemsPerPage)
+        platform::log_printf("menu %.*s: more than %d items", static_cast<int>(p->title.size()), p->title.data(),
+                             static_cast<int>(kMaxItemsPerPage));
+      else
+        platform::log_printf("menu pool full (%.*s)", static_cast<int>(p->title.size()), p->title.data());
+      return false;
+    }
+    return p->items.push_back(it);
   }
 
   MenuItem* last_item() noexcept {

@@ -13,8 +13,9 @@ namespace gz::render::gpu {
 // "/ max").
 inline constexpr char kValueAfter = '\x1F';
 
-// The words the GPU UI draws itself (the watches' header, the menu's controls bar).
-inline constexpr std::array<std::string_view, 4> kUiWords = {"watches", "select", "return", "close"};
+// The words the GPU UI draws itself (the watches' header, the menu's controls bar, a
+// command with no buttons).
+inline constexpr std::array<std::string_view, 5> kUiWords = {"watches", "select", "return", "close", "unbound"};
 
 // Their translations are made on the game thread, into the menu panel of the frame being built
 // (the language table is loaded and freed there); the render thread reads them from the frame it

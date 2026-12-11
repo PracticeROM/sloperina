@@ -149,12 +149,15 @@ volatile u32* result_at(usize slot, usize i) noexcept {
 bool init_depth_nvn(NvnGetProcFn get_proc, NvnDevice* dev) noexcept {
   if (!get_proc || !dev || !g_orig_copy_tex)
     return false;
+  const char* missing = "nvnMemoryPool";
   auto fetch = [&]<typename Fn>(Fn& dst, const char* name) -> bool {
     dst = reinterpret_cast<Fn>(get_proc(dev, name));
+    if (!dst)
+      missing = name;
     return dst != nullptr;
   };
   auto& f = g_fns;
-  if (!(f.pool.load(dev, get_proc) && fetch(f.tex_format, "nvnTextureGetFormat") &&
+  if (!(f.pool.load(dev, get_proc, &missing) && fetch(f.tex_format, "nvnTextureGetFormat") &&
         fetch(f.tex_width, "nvnTextureGetWidth") && fetch(f.tex_height, "nvnTextureGetHeight") &&
         fetch(f.copy_to_buffer, "nvnCommandBufferCopyTextureToBuffer") &&
         fetch(f.sync_init, "nvnSyncInitialize") && fetch(f.queue_fence, "nvnQueueFenceSync") &&
@@ -170,7 +173,7 @@ bool init_depth_nvn(NvnGetProcFn get_proc, NvnDevice* dev) noexcept {
         fetch(f.tb_storage_align, "nvnTextureBuilderGetStorageAlignment") &&
         fetch(f.tb_storage, "nvnTextureBuilderSetStorage") &&
         fetch(f.texture_init, "nvnTextureInitialize"))) {
-    platform::log_raw("scene_depth: missing NVN proc; bars will show through walls");
+    platform::log_printf("scene depth: NVN has no %s; the lines and bars show through as before", missing);
     g_failed = true;
     return false;
   }
@@ -184,7 +187,7 @@ bool init_depth_nvn(NvnGetProcFn get_proc, NvnDevice* dev) noexcept {
     g_slot_state[s].store(kSlotFree, std::memory_order_relaxed);
   }
   if (!ok) {
-    platform::log_raw("scene_depth: failed to allocate depth readback pool/sync");
+    platform::log_raw("scene depth: no memory or sync for the bars' read-back; they show through the scenery");
     g_failed = true;
     return false;
   }
@@ -195,7 +198,7 @@ bool init_depth_nvn(NvnGetProcFn get_proc, NvnDevice* dev) noexcept {
   g_device = dev;
   g_lower_left = (g_fns.window_origin(dev) == kNvnOriginLowerLeft);
   g_ready.store(true, std::memory_order_release);
-  platform::log_printf("scene_depth: ready (origin %s)", g_lower_left ? "lower-left" : "upper-left");
+  platform::log_printf("scene depth ready (origin %s)", g_lower_left ? "lower left" : "upper left");
   return true;
 }
 
@@ -329,7 +332,7 @@ bool make_line_texture(i32 w, i32 h) noexcept {
   if (!g_line_mem ||
       !g_fns.pool.make_pool(g_device, &g_line_pool, g_line_mem.data(), size,
                             kNvnPoolCpuNoAccess | kNvnPoolGpuCached | kNvnPoolCompressible)) {
-    platform::log_printf("scene_depth: no memory for the overlay's depth (%u KiB); it shows through",
+    platform::log_printf("scene depth: no memory for the lines' depth (%u KiB); they show through Link",
                          static_cast<unsigned>(size / 1024));
     g_notice_later.store("air walls: no memory to hide them behind Link", std::memory_order_release);
     g_line_mem = {};
@@ -337,12 +340,12 @@ bool make_line_texture(i32 w, i32 h) noexcept {
   }
   g_fns.tb_storage(&tb, &g_line_pool, 0);
   if (!g_fns.texture_init(&g_line_texture, &tb)) {
-    platform::log_raw("scene_depth: the overlay's depth texture didn't initialise");
+    platform::log_raw("scene depth: the lines' depth texture didn't initialise");
     return false;
   }
   g_line_w = w;
   g_line_h = h;
-  platform::log_printf("scene_depth: overlay depth %dx%d (%u KiB)", w, h,
+  platform::log_printf("scene depth: the lines' depth %dx%d (%u KiB)", w, h,
                        static_cast<unsigned>(size / 1024));
   return true;
 }

@@ -6,6 +6,7 @@
 
 #include "platform/buttons.hpp"
 #include "core/string.hpp"
+#include "render/gpu/ui_text.hpp"
 
 namespace gz::render::gpu {
 
@@ -248,8 +249,8 @@ f32 draw_or_measure_bind_glyphs(f32 x, f32 y, u32 bind, i32 px_h, GpuColor dim_c
   const int n = platform::bind_length(bind);
   if (n == 0) {
     if (draw)
-      push_text(x, y, "unbound", FontFace::Regular, px_h, dim_col);
-    return measure_text("unbound", FontFace::Regular, px_h);
+      push_text(x, y, ui_tr("unbound"), FontFace::Regular, px_h, dim_col);
+    return measure_text(ui_tr("unbound"), FontFace::Regular, px_h);
   }
   f32 cx = x;
   const f32 gap = static_cast<f32>(px_h) * 0.25f;

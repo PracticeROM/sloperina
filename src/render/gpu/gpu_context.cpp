@@ -469,6 +469,11 @@ bool emit_ui_quads(const CpuUiFrame& frame, const Overlay3DList& ov, i32 tex_w,
   const f32 watches_top = gpu::emit_hud_widgets_gpu(frame, tex_w, tex_h, fp_px, band_op);
   gpu::emit_hud_overlays_gpu(frame, watches_top, tex_w, tex_h, fp_px, band_op);
   gpu::emit_menu_panel_gpu(frame.menu, tex_w, tex_h);  // last: over everything else
+  static constinit bool warned = false;
+  if (g_n_quads >= kFrameQuads && !warned) {
+    platform::log_printf("gpu drawing: more than %d quads in a frame; the rest left out", static_cast<int>(kFrameQuads));
+    warned = true;
+  }
   return g_n_quads != 0 || g_frame_depth_clear;
 }
 

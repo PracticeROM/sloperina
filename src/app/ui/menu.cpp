@@ -433,15 +433,8 @@ const MenuItem& MenuItems::operator[](usize i) const noexcept {
 }
 
 bool MenuItems::push_back(const MenuItem& it) noexcept {
-  if (full()) {
-    static constinit bool warned = false;
-    if (!warned)
-      platform::log_printf(count_ >= kMaxItemsPerPage ? "menu: more than %u items in a menu"
-                                                      : "menu pool full (%u items in this menu)",
-                           static_cast<unsigned>(count_));
-    warned = true;
+  if (full())
     return false;
-  }
   if (count_ % kMenuChunkItems == 0) {
     const u16 chunk = g_items.n_given_back > 0 ? g_items.given_back[--g_items.n_given_back]
                                                : static_cast<u16>(g_items.n_used++);
