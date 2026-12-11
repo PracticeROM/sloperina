@@ -6,7 +6,16 @@
 #include "core/types.hpp"
 #include "render/nvn_types.hpp"
 
+// Debugging only: the game's render target binds, recordings and submits are wrapped (for the
+// frame trace's calls, the HUD test and rtbinds) when built with -DFRAMETRACE_HOOKS=1. Off by
+// default: a release wraps none of them.
+#ifndef FRAMETRACE_HOOKS
+#define FRAMETRACE_HOOKS 0
+#endif
+
 namespace gz::render {
+
+inline constexpr bool kWrapGameCalls = FRAMETRACE_HOOKS != 0;
 
 // Optional decoupled trace callbacks registered by Layer 5 frametrace (zero L3 -> L5 coupling).
 struct NvnTraceHooks {

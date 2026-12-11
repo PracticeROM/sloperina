@@ -927,12 +927,6 @@ constexpr std::array<ProcHook, 6> kProcHooks = {{
     {"nvnCommandBufferSetSamplerPool", &install_proc<g_real_set_sampler_pool, &hook_set_sampler_pool>},
 }};
 
-// Debugging only (the frame trace's calls, the HUD test, rtbinds): the game's render target binds,
-// recordings and submits wrapped. Off, as in 0.0.18's release build, which wraps none of them.
-#ifndef FRAMETRACE_HOOKS
-#define FRAMETRACE_HOOKS 0
-#endif
-constexpr bool kWrapGameCalls = FRAMETRACE_HOOKS != 0;
 constexpr std::array<ProcHook, 3> kTraceProcHooks = {{
     {"nvnCommandBufferSetRenderTargets", &install_proc<g_real_set_rt, &hook_set_rt>},
     {"nvnCommandBufferEndRecording", &install_proc<g_real_end_rec, &hook_end_rec>},
