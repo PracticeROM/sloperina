@@ -189,6 +189,7 @@ struct BuildOffsets {
   OptOff frame_counter_node_vtable;
   OptOff lifter_drop;
   OptOff player_camera_holder;
+  OptOff player_camera_arrive;
 
   std::array<LinkPath, 5> link_paths;
 };

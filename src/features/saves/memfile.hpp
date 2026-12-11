@@ -4,7 +4,6 @@
 #include <optional>
 #include <span>
 #include <string_view>
-#include <variant>
 
 #include "app/feature.hpp"
 #include "core/alloc.hpp"
@@ -13,6 +12,7 @@
 #include "core/state_machine.hpp"
 #include "core/string.hpp"
 #include "core/types.hpp"
+#include "game/link.hpp"
 #include "game/world.hpp"
 #include "platform/fs.hpp"
 #include "platform/memory.hpp"
@@ -382,6 +382,22 @@ u32 szm_crc32(std::span<const u8> data) noexcept;
                                   std::string_view expected_game_version,
                                   MemfilePool& pool) noexcept;
 
+// Host-test overrides for the game state and game functions the save and load phases use
+// (nullptr: read the game / call the game's function).
+struct MemfileCoreHooks {
+  uptr (*link_actor)() noexcept = nullptr;
+  std::optional<Vec3> (*link_pos)() noexcept = nullptr;
+  std::optional<game::LinkFacing> (*link_facing)() noexcept = nullptr;
+  bool (*in_cutscene)() noexcept = nullptr;
+  bool (*eventskip_start)() noexcept = nullptr;
+  u8 (*warp_state)() noexcept = nullptr;  // 0 none, 1 starting, 2 armed, 3 done, 4 abandoned
+  bool (*warp_silent)(std::string_view map, std::string_view start, bool have_pos) noexcept = nullptr;
+  bool (*request_save)(uptr mgr, void* buf) noexcept = nullptr;
+  bool (*request_load)(uptr mgr, const void* buf) noexcept = nullptr;
+  bool (*teleport)(Vec3 to, const f32* rotation) noexcept = nullptr;
+};
+void memfile_set_core_hooks(const MemfileCoreHooks* hooks) noexcept;
+
 // The actor an actor handle points at (generation-checked), or 0.
 uptr memfile_handle_actor(platform::IMemory& mem, uptr handle) noexcept;
 
@@ -413,10 +429,27 @@ bool memfile_link_at(const MemfileSlot& st, i32 frames) noexcept;
 bool memfile_move_link(const MemfileSlot& st) noexcept;
 void memfile_restore_link_extra(const MemfileSlot& st) noexcept;
 
-// Camera capture, restore & guard helpers (implemented in memfile_camera.cpp).
-void capture_camera_state(const game::GameEnv& env, MemfileSlot& st) noexcept;
-void apply_camera_state(const game::GameEnv& env, const MemfileSlot& st) noexcept;
-bool camera_angle_exceeded(const MemfileSlot& st) noexcept;
+// The player camera (implemented in memfile_camera.cpp).
+// Saves the camera state, its component, its AI action nodes and the drawn view into `st`.
+void memfile_camera_take(MemfileSlot& st) noexcept;
+// Writes the saved orbit and view back (false when the camera isn't found).
+bool memfile_camera_put(const MemfileSlot& st) noexcept;
+void memfile_camera_put_component(const MemfileSlot& st) noexcept;
+// Writes the saved AI action nodes back; `find` looks for the live nodes afresh.
+void memfile_camera_put_actions(const MemfileSlot& st, bool find) noexcept;
+// The drawn camera's eye and look-at.
+bool memfile_camera_view(std::array<f32, 6>& out) noexcept;
+// After an in-place load, rebuilds the camera's target as a map's arrival does.
+bool memfile_camera_arrive() noexcept;
+// The largest axis between the drawn look-at and `a`, and how far it moved since `last_at`.
+bool memfile_camera_at_gap(const f32* a, std::array<f32, 3>& last_at, f32& gap, f32& moved) noexcept;
+// Degrees between the drawn view direction and the saved one.
+bool memfile_camera_angle_off(const MemfileSlot& st, f32& deg) noexcept;
+// Whether the drawn view is the player camera's.
+bool memfile_camera_drawn() noexcept;
+// Logs, once, why the player camera can't be found; and looks it up (logging that).
+void memfile_camera_log_why(bool on) noexcept;
+void memfile_camera_probe() noexcept;
 
 // MemfileFeature's large buffers, kept in a separate all-zero global so they stay in .bss (the
 // feature has a vptr, which puts its whole object in .data).
@@ -439,8 +472,10 @@ class MemfileFeature final : public app::Feature {
 
   usize active_slot() const noexcept { return active_slot_; }
   void set_active_slot(usize idx) noexcept { active_slot_ = idx % kMemfileSlots; }
-  bool busy() const noexcept { return !std::holds_alternative<Idle>(state_); }
-  bool loading() const noexcept;
+  bool busy() const noexcept { return phase_ != Phase::Idle && !(phase_ == Phase::Camera && camera_guard_); }
+  bool loading() const noexcept {
+    return phase_ >= Phase::CancelEvent && !(phase_ == Phase::Camera && camera_guard_);
+  }
   std::string_view status_text() const noexcept { return status_.view(); }
 
   bool save_slot(usize idx) noexcept;
@@ -479,74 +514,44 @@ class MemfileFeature final : public app::Feature {
   void set_actors_enabled(bool v) noexcept { actors_ = v; }
 
  private:
-  struct Idle {};
-  struct SavingGd {
-    usize slot_idx = 0;
-    FrameTimer timeout;
+  enum class Phase : u8 {
+    Idle,
+    SavingReq,
+    SavingWait,
+    CancelEvent,
+    FastWaitGd,
+    FastMovePre,
+    FastWaitReset,
+    WaitLoading,
+    FullWaitGd,
+    WaitArrival,
+    WaitSettle,
+    Moving,
+    Actors,
+    Held,
+    Camera,
   };
-  struct CancelEvent {
-    usize slot_idx = 0;
-    bool fast_reload = false;
-    FrameTimer timeout;
-  };
-  struct LoadingGd {
-    usize slot_idx = 0;
-    bool fast_reload = false;
-    FrameTimer timeout;
-  };
-  struct WaitLoading {
-    usize slot_idx = 0;
-    bool saw_unload = false;
-    bool arrived = false;
-    uptr old_actor = 0;
-    u32 quiet_frames = 0;
-    FrameTimer timeout;
-  };
-  struct FastWaitReset {
-    usize slot_idx = 0;
-    bool saw_req = false;
-    u32 unpaused_frames = 0;
-    FrameTimer timeout;
-  };
-  struct RestoreActors {
-    usize slot_idx = 0;
-    bool fast_reload = false;
-    u32 pass = 0;
-  };
-  struct RestoreHeld {
-    usize slot_idx = 0;
-    bool fast_reload = false;
-  };
-  struct RestoreCamera {
-    usize slot_idx = 0;
-    bool fast_reload = false;
-    u32 frames = 0;
-    std::array<f32, 3> last_at{};
-    FrameTimer timeout;
-  };
-  struct CameraGuard {
-    usize slot_idx = 0;
-    u32 frames_left = 0;
-    u32 reapplies = 0;
-  };
-
-  using State = std::variant<Idle, SavingGd, CancelEvent, LoadingGd, WaitLoading, FastWaitReset,
-                             RestoreActors, RestoreHeld, RestoreCamera, CameraGuard>;
 
   void handle_binds() noexcept;
-  void frame(SavingGd& sg, const game::GameEnv& env) noexcept;
-  void frame(LoadingGd& lg, const game::GameEnv& env) noexcept;
-  void frame(FastWaitReset& fw) noexcept;
-  void frame(WaitLoading& wl) noexcept;
-  void frame(RestoreActors& ra) noexcept;
-  void frame(RestoreCamera& rc, const game::GameEnv& env) noexcept;
-  void frame(CameraGuard& cg, const game::GameEnv& env) noexcept;
-  void set_status(std::string_view msg) noexcept;
-  void start_gd_load(usize idx, bool fast) noexcept;
-  void begin_post_load(usize idx, bool fast) noexcept;
-  void finish_camera_restore(usize idx, bool fast) noexcept;
-  void begin_direct_load(usize idx, bool fast, bool refresh_warp) noexcept;
-  void enter_camera_or_done(usize idx, bool fast) noexcept;
+  void set_phase(Phase p) noexcept;
+  void end_camera_guard() noexcept;
+  void retire_inflight_buf() noexcept;
+  void save_fail(std::string_view notice) noexcept;
+  void finish_save(uptr desc0) noexcept;
+  void step_saving(uptr mgr, uptr desc0) noexcept;
+  void fail(std::string_view notice) noexcept;
+  bool can_fast_reload(const MemfileSlot& st) const noexcept;
+  bool start_load_now(usize idx, uptr mgr) noexcept;
+  void trigger_reset_gimmick() noexcept;
+  void step_fast_load(const MemfileSlot& st, uptr desc0) noexcept;
+  void step_full_load(const MemfileSlot& st, uptr mgr, uptr desc0, bool loading) noexcept;
+  void step_post_move(const MemfileSlot& st) noexcept;
+  void finish_load() noexcept;
+  void begin_camera_or_finish(const MemfileSlot& st) noexcept;
+  void begin_held_or_camera(const MemfileSlot& st) noexcept;
+  void begin_actors_or_camera(const MemfileSlot& st) noexcept;
+  void begin_move_or_camera(const MemfileSlot& st) noexcept;
+  void set_statusf(const char* fmt, usize idx) noexcept;
   void build_sd_path(FixedString<256>& out, std::string_view name, std::string_view ext) const noexcept;
   void rebuild_browser_page() noexcept;
   void add_browser_actions(app::MenuBuilder& b, bool top) noexcept;
@@ -555,8 +560,21 @@ class MemfileFeature final : public app::Feature {
   void rebuild_delete_page() noexcept;
   static MemfileStore& store() noexcept;
 
-  MemfileBuf saving_staging_{};
-  State state_{Idle{}};
+  MemfileBuf inflight_save_buf_{};  // never freed while the game's save worker holds it
+  Phase phase_ = Phase::Idle;
+  usize load_slot_ = 0;  // the slot being saved or loaded
+  uptr old_actor_ = 0;
+  bool saw_unload_ = false;
+  bool overrides_armed_ = false;
+  bool saw_reset_req_ = false;
+  bool fast_load_ = false;
+  i32 phase_frames_ = 0;
+  i32 quiet_frames_ = 0;
+  i32 camera_frames_ = 0;
+  i32 reset_unpaused_frames_ = 0;
+  i32 camera_guard_ = 0;
+  i32 camera_reapplies_ = 0;
+  std::array<f32, 3> camera_last_at_{};
 
   usize active_slot_ = 0;
   bool fast_reload_ = true;

@@ -156,6 +156,7 @@ inline constexpr std::array<BuildOffsets, 2> kBuilds = {{
         .frame_counter_node_vtable = 0x4A98280,
         .lifter_drop = 0x2DFC500,
         .player_camera_holder = 0x4C18B70,
+        .player_camera_arrive = 0x2E2D590,
         .link_paths = {{
             {0x4DC7210, 0x480},
             {0x4E243F8, 0x2E0},
@@ -287,6 +288,7 @@ inline constexpr std::array<BuildOffsets, 2> kBuilds = {{
         .frame_counter_node_vtable = 0x4AFD250,
         .lifter_drop = 0x2E50DB0,
         .player_camera_holder = 0x4C7E818,
+        .player_camera_arrive = 0x2E82190,
         .link_paths = {{
             {0x4E371D0, 0x480},
             {0x4E94858, 0x2E0},

@@ -257,6 +257,26 @@ class FixedPool : NonCopyable {
     }
   }
 
+  // Whether `bytes` would fit in one run of adjacent blocks that are free or that `reclaimable`
+  // (called with a block's payload) says are about to be freed.
+  template <typename Pred>
+  bool would_fit(usize bytes, Pred reclaimable) const noexcept {
+    const usize want = (bytes + 15u) & ~usize{15u};
+    if (!initialized_)
+      return want <= CapacityBytes - kHeaderSize;
+    usize run = 0;
+    for (const BlockHeader* b = head_; b != nullptr; b = b->next) {
+      if (b->free || reclaimable(static_cast<const void*>(reinterpret_cast<const u8*>(b) + kHeaderSize))) {
+        run += (run ? kHeaderSize : 0) + b->size;
+        if (run >= want)
+          return true;
+      } else {
+        run = 0;
+      }
+    }
+    return false;
+  }
+
   usize free_bytes() const noexcept {
     if (!initialized_)
       return CapacityBytes - kHeaderSize;
