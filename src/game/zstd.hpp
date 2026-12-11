@@ -29,7 +29,10 @@ class ZstdDict {
     }
     return *this;
   }
-  ~ZstdDict() noexcept { reset(); }
+  constexpr ~ZstdDict() noexcept {
+    if (dict_)
+      reset();
+  }
 
   // A dictionary from a .zsdic (it copies what it keeps); empty if it's damaged.
   static ZstdDict load(std::span<const u8> data) noexcept;
