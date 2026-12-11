@@ -228,6 +228,12 @@ inline constinit i32 g_dirty_y1 = 0;
 
 inline constinit std::array<Quad, kMaxQuads> g_quads{};
 inline constinit usize g_n_quads = 0;
+struct ColourMapping {
+  GpuColor black{0, 0, 0, 0};
+  GpuColor white{0, 0, 0, 0};
+};
+inline constinit std::array<ColourMapping, kMaxMaterials> g_mappings{};
+inline constinit usize g_n_mappings = 0;
 
 // The depth layer: R8 coverage at the scene depth copy's size. Depth-tested quads are drawn into
 // it one colour at a time, in white with their alpha, against that depth; it is then laid over the
@@ -238,6 +244,7 @@ inline constinit NvnObj g_depth_beyond{};
 inline constinit NvnObj g_depth_far{};
 inline constinit usize g_off_world = 0;
 inline constinit usize g_off_mask = 0;
+inline constinit usize g_off_materials = 0;  // kSlots x kMaxMaterials uniforms
 inline constinit NvnMemoryPool g_layer_pool{};
 inline constinit NvnObj g_layer{};
 inline constinit NvnObj g_layer_view{};

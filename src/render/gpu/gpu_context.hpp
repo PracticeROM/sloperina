@@ -18,6 +18,8 @@
 namespace gz::render::gpu {
 
 inline constexpr usize kMaxQuads = 4096;
+// A frame's colour mappings (push_game_pic_mapped), besides the plain material.
+inline constexpr usize kMaxMaterials = 8;
 // Colours a frame's depth-tested quads may have: each is a layer pass, composited at the end
 // (its element is one of the last kLayerColours).
 inline constexpr usize kLayerColours = 16;
@@ -62,6 +64,7 @@ struct Quad {
   bool world = false;         // its matrix gives world points: drawn with the camera's view
   bool triangle = false;      // only (0, 0), (w, 0), (0, h)
   u8 layer = 0;
+  u8 material = 0;  // 0 the plain material, else 1 + one of the frame's colour mappings
 };
 
 constexpr usize round_up(usize v, usize a) noexcept { return (v + a - 1u) & ~(a - 1u); }
@@ -158,6 +161,10 @@ void push_ctrl_image(int dev, f32 x, f32 y, f32 w, f32 h, const f32 st[4], GpuCo
 // w x h quad at (x, y), its part crop (s0, t0, s1, t1), times col.
 bool game_pic_ready(GamePic pic) noexcept;
 void push_game_pic(GamePic pic, f32 x, f32 y, f32 w, f32 h, const f32 crop[4], GpuColor col) noexcept;
+// As push_game_pic, the picture's black and white mapped to `black` and `white` (at `alpha`), as the
+// game's materials do. Nothing when the frame has used all its mappings.
+void push_game_pic_mapped(GamePic pic, f32 x, f32 y, f32 w, f32 h, const f32 crop[4], GpuColor black,
+                          GpuColor white, f32 alpha) noexcept;
 void push_atlas_entry(const AtlasEntry* ae, f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept;
 const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept;
 

@@ -211,6 +211,7 @@ bool init_data_pool(AtlasInit& ai) noexcept {
   g_off_view = at; at += kSlots * kUniformSize;
   g_off_world = at; at += kSlots * kUniformSize;
   g_off_mask = at; at += kUniformSize;
+  g_off_materials = at; at += kSlots * kMaxMaterials * kUniformSize;
   at = round_up(at, kPage);
   const usize tex_desc = static_cast<usize>(dev_info(kInfoTexDescSize, 32));
   const usize smp_desc = static_cast<usize>(dev_info(kInfoSmpDescSize, 32));
@@ -456,6 +457,7 @@ bool emit_ui_quads(const CpuUiFrame& frame, const Overlay3DList& ov, i32 tex_w,
     return false;
 
   g_n_quads = 0;
+  g_n_mappings = 0;
   begin_frame_depth(ov, tex_w, tex_h);
   const f32 band_op = std::clamp(frame.opacity, 0.0f, 1.0f);
 
@@ -525,7 +527,8 @@ void upload_one_icon(NvnCommandBuffer* cmd) noexcept {
 struct DrawState {
   int prog = -1;
   int tex = 0;
-  bool mask = false;
+  int material = 0;     // -1 the Link mask, 0 the plain material, else 1 + a mapping
+  usize materials = 0;  // where this frame's mappings are in the data pool
 };
 
 // Binds the pipeline state, the pixel view and the glyph atlas shared by every pass.
@@ -562,9 +565,13 @@ bool draw_quad(NvnCommandBuffer* cmd, const Quad& q, usize elem_at, DrawState& s
     g.cmd_program(cmd, &g_programs[want_prog], kStagesGraphics);
     st.prog = want_prog;
   }
-  if (q.mask != st.mask) {
-    st.mask = q.mask;
-    g.cmd_uniform(cmd, kStageFragment, 4, g_data_gpu + (q.mask ? g_off_mask : g_off_material), 64);
+  const int material = q.mask ? -1 : static_cast<int>(q.material);
+  if (material != st.material) {
+    st.material = material;
+    const usize at = material < 0   ? g_off_mask
+                     : material > 0 ? st.materials + static_cast<usize>(material - 1) * kUniformSize
+                                    : g_off_material;
+    g.cmd_uniform(cmd, kStageFragment, 4, g_data_gpu + at, 64);
   }
   if (q.textured && static_cast<int>(q.tex_slot) != st.tex) {
     st.tex = static_cast<int>(q.tex_slot);
@@ -740,6 +747,15 @@ void record_quad_draws(NvnCommandBuffer* cmd, const GpuTarget& tgt, usize slot) 
   const usize elems_base = g_off_elements + slot * kMaxQuads * kElementSize;
   for (usize i = 0; i < g_n_quads; ++i)
     write_element(g_data_mem.data() + elems_base + i * kElementSize, g_quads[i]);
+  // The frame's colour mappings, in its slot's place: the texture's black and white to two colours.
+  const usize materials = g_off_materials + slot * kMaxMaterials * kUniformSize;
+  for (usize m = 0; m < g_n_mappings; ++m) {
+    const GpuColor b = g_mappings[m].black, w = g_mappings[m].white;
+    f32 words[16] = {w.r - b.r, w.g - b.g, w.b - b.b, w.a - b.a, b.r, b.g, b.b, b.a, 1, 1};
+    const u32 discard_clear = 0x2u;
+    std::memcpy(&words[10], &discard_clear, 4);
+    std::memcpy(g_data_mem.data() + materials + m * kUniformSize, words, sizeof(words));
+  }
 
   g.cmd_render_enable(cmd, true);
   // The scene-tested colours first, against the scene depth as the game left it; then the depth
@@ -776,6 +792,7 @@ void record_quad_draws(NvnCommandBuffer* cmd, const GpuTarget& tgt, usize slot) 
   g.cmd_scissor(cmd, vx, vy, tex_w, tex_h);
   bind_frame(cmd, view_at);
   DrawState st{};
+  st.materials = materials;
   for (usize i = 0; i < g_n_quads; ++i) {
     const Quad& q = g_quads[i];
     if ((q.depth_tested && layered) || q.world)

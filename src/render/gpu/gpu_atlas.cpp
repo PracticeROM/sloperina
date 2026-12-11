@@ -167,6 +167,25 @@ void push_game_pic(GamePic pic, f32 x, f32 y, f32 w, f32 h, const f32 crop[4], G
   q.tex_slot = pic_tex_slot(i);
 }
 
+void push_game_pic_mapped(GamePic pic, f32 x, f32 y, f32 w, f32 h, const f32 crop[4], GpuColor black,
+                          GpuColor white, f32 alpha) noexcept {
+  const auto same = [](GpuColor a, GpuColor b) noexcept {
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+  };
+  usize m = 0;
+  while (m < g_n_mappings && !(same(g_mappings[m].black, black) && same(g_mappings[m].white, white)))
+    ++m;
+  if (m == g_n_mappings) {
+    if (g_n_mappings == kMaxMaterials)
+      return;
+    g_mappings[g_n_mappings++] = ColourMapping{black, white};
+  }
+  const usize before = g_n_quads;
+  push_game_pic(pic, x, y, w, h, crop, GpuColor{1.0f, 1.0f, 1.0f, alpha});
+  if (g_n_quads > before)
+    g_quads[g_n_quads - 1].material = static_cast<u8>(m + 1);
+}
+
 void push_atlas_entry(const AtlasEntry* ae, f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept {
   if (!ae || g_n_quads >= kFrameQuads)
     return;

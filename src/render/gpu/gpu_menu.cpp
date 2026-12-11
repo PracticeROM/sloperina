@@ -106,11 +106,50 @@ void draw_ornament_line(f32 x0, f32 x1, f32 cy, f32 fp_px, f32 alpha) noexcept {
   push_rect(x0, cy - thick / 2.0f, x1 - x0, thick, rgb_to_gpu(kDimRgb, 0.6f * alpha));
 }
 
-// Master ScrollBarBase_00 + ScrollBar_00 (gold gradient thumb inside dark track).
+// One of the game's pictures (tw x th texels) stretched down a w x h box with its ends kept (its first
+// and last `cap` texels, scaled as its width is); tinted by `colour`, or with `map` its black and
+// white mapped to map[0] and map[1] (at colour's alpha), as the game's materials do.
+void picture_bar_down(GamePic pic, f32 tw, f32 th, f32 x, f32 y, f32 w, f32 h, f32 cap, GpuColor colour,
+                      const GpuColor* map) noexcept {
+  if (tw <= 0.0f || w <= 0.0f || h <= 0.0f)
+    return;
+  f32 end = cap * w / tw;  // an end on screen
+  if (2.0f * end > h)
+    end = h / 2.0f;
+  const f32 c = cap / th;  // an end in the picture
+  const f32 at[4] = {0.0f, end, h - end, h}, st[4] = {0.0f, c, 1.0f - c, 1.0f};
+  for (int k = 0; k < 3; ++k) {
+    const f32 crop[4] = {0.0f, st[k], 1.0f, st[k + 1]};
+    if (map)
+      push_game_pic_mapped(pic, x, y + at[k], w, at[k + 1] - at[k], crop, map[0], map[1], colour.a);
+    else
+      push_game_pic(pic, x, y + at[k], w, at[k + 1] - at[k], crop, colour);
+  }
+}
+
+// The game's scroll bar (ScrollBarBase_00, ScrollBar_00) over the track: the track a shade lighter
+// than the box, the thumb for `visible` of `total` rows from `top` in the menu's gold, the
+// picture's grain kept as darker and lighter gold. Without the pictures, plain bars.
 void draw_scrollbar(f32 x, f32 y, f32 track_h, i32 top, i32 visible, i32 total, f32 fp_px,
                     f32 alpha) noexcept {
   if (track_h <= 4.0f)
     return;
+  if (game_pic_ready(GamePic::ScrollBase) && game_pic_ready(GamePic::ScrollBar)) {
+    constexpr f32 kScrollW = 4.5f, kThumbW = 0.55f;
+    const f32 bw = kScrollW * fp_px;
+    picture_bar_down(GamePic::ScrollBase, 32.0f, 312.0f, x, y, bw, track_h, 26.0f,
+                     rgb_to_gpu(kFaintRgb, 0.7f * alpha), nullptr);
+    const f32 tw = bw * kThumbW, inset = (bw - tw) / 2.0f;  // the thumb runs inside the track
+    const f32 run = track_h - 2.0f * inset;
+    const f32 share = total > visible && visible > 0 ? static_cast<f32>(visible) / static_cast<f32>(total) : 1.0f;
+    const f32 th = run * share > 3.0f * tw ? run * share : 3.0f * tw;
+    const i32 last = total - visible;
+    const f32 ty = y + inset + (run - th) * (last > 0 ? static_cast<f32>(top) / static_cast<f32>(last) : 0.0f);
+    static constexpr GpuColor kGold[2] = {{0.62f, 0.48f, 0.22f, 0.0f}, {1.0f, 0.93f, 0.70f, 1.0f}};
+    picture_bar_down(GamePic::ScrollBar, 22.0f, 136.0f, x + inset, ty, tw, th, 12.0f,
+                     GpuColor{1.0f, 1.0f, 1.0f, alpha}, kGold);
+    return;
+  }
   const f32 track_w = 4.5f * fp_px;
   const f32 thumb_w = track_w * 0.55f;
   const f32 thumb_x = x + (track_w - thumb_w) * 0.5f;
