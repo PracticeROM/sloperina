@@ -42,7 +42,8 @@ class LockFeature final : public app::Feature {
   void sync_slot() noexcept;
 
   bool hold_ = false;
-  FixedString<64> last_map_{};
+  FixedString<64> lock_map_{};  // the map the first axis lock was set in
+  bool lock_map_set_ = false;
 };
 
 extern constinit LockFeature g_lock;

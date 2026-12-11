@@ -13,6 +13,7 @@
 #include "game/gamedata.hpp"
 #include "game/link.hpp"
 #include "platform/log.hpp"
+#include "render/cpu_ui.hpp"
 
 namespace gz::features {
 
@@ -104,18 +105,23 @@ constinit std::array<game::GamePatch, 2> g_patches = {{
     },
 }};
 
+// The age the map Link is in was made for, by its name; the age he is when it has none.
 int current_map_age() noexcept {
   const auto map = game::current_map();
-  if (map.view().contains("_Child"))
-    return kAgeChild;
-  if (map.view().contains("_Adult"))
-    return kAgeAdult;
+  const std::string_view name = map.view();
+  for (usize i = 0; i < name.size(); ++i) {
+    const std::string_view tail = sv_slice(name, i);
+    if (tail.starts_with("_Child"))
+      return kAgeChild;
+    if (tail.starts_with("_Adult"))
+      return kAgeAdult;
+  }
   return age_feature().current();
 }
 
 void on_apply_action() noexcept {
   if (g_lank.apply())
-    app::menu_system().set_open(false);
+    app::menu_system().set_open(false);  // so the reload can be watched
 }
 
 }  // namespace
@@ -174,15 +180,17 @@ bool LankFeature::apply() noexcept {
   if (!game::game_patch_available())
     return false;
   if (remake_feature().pending()) {
-    platform::log_raw("lank: remake already pending");
+    render::post_notice("link is being made again: wait for it");
     return false;
   }
   const bool made = game::link_actor() != 0 && age_feature().current() >= 0;
   const int age = mode_chosen() == kLankModeLank
                       ? kAgeChild
                       : (mode_chosen() == kLankModeLonk ? kAgeAdult : current_map_age());
-  if (mode_chosen() == applied_ && (!made || age_feature().current() == age))
+  if (mode_chosen() == applied_ && (!made || age_feature().current() == age)) {
+    render::post_notice("already applied");
     return false;
+  }
 
   applied_ = mode_chosen();
   game::game_patch_set(&g_patches[0], applied_ == kLankModeLank);
@@ -194,16 +202,18 @@ bool LankFeature::apply() noexcept {
     age_feature().set_override(kAgeNone);
     set_override_ = false;
   }
-  if (!made)
+  platform::log_printf("lank / lonk: %.*s applied", static_cast<int>(kModeNames[static_cast<usize>(applied_)].size()),
+                       kModeNames[static_cast<usize>(applied_)].data());
+  if (!made) {  // before a file is loaded: Link will be made with it anyway
+    render::post_notice("applied: it shows when a file is loaded");
     return false;
+  }
   return remake_feature().start(age);
 }
 
-void LankFeature::on_frame(bool /*menu_open*/) noexcept {
-  game::game_patch_frame();
-}
-
 void LankFeature::on_menu(app::MenuBuilder& root) noexcept {
+  if (!game::game_patch_available())
+    return;  // the file hooks couldn't be put in
   root.submenu("link", [&](app::MenuBuilder& link) {
     link.submenu("lank / lonk mode (beta)", [&](app::MenuBuilder& sub) {
       sub.choice(

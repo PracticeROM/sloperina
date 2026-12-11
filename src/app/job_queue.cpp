@@ -1,5 +1,7 @@
 #include "app/job_queue.hpp"
 
+#include "platform/log.hpp"
+
 namespace gz::app {
 
 namespace {
@@ -13,13 +15,22 @@ bool JobQueue::submit(JobKey key, KeyedStepFn fn, std::array<u64, 4> args) noexc
     return false;
   const Entry e{.key = key, .fn = fn, .state = JobState{.step = 0, .args = args},
                 .serial = ++next_serial_};
-  if (key != 0) {
-    if (Entry* job = jobs_.find([key](const Entry& j) { return j.key == key; })) {
-      *job = e;
+  // Replaces a queued (not yet started) job with the same key; a running one finishes first.
+  for (usize i = 1; i < jobs_.size(); ++i) {
+    if (jobs_[i].key == key) {
+      jobs_[i] = e;
       return true;
     }
   }
-  return jobs_.push_back(e);
+  if (!jobs_.empty() && jobs_[0].key == key && jobs_[0].state.step == 0) {
+    jobs_[0] = e;
+    return true;
+  }
+  if (!jobs_.push_back(e)) {
+    platform::log_printf("job queue full, dropped %08x", key);
+    return false;
+  }
+  return true;
 }
 
 bool JobQueue::is_pending(JobKey key) const noexcept {
@@ -36,15 +47,18 @@ void JobQueue::tick() noexcept {
   // The step runs on a copy: it may submit (replace) or cancel its own key, or submit others,
   // which would leave a reference into jobs_ pointing at a different entry.
   Entry job = jobs_[0];
-  const bool done = job.fn(job.state) == JobStatus::Done;
+  bool done = job.fn(job.state) == JobStatus::Done;
   if (jobs_.empty() || jobs_[0].serial != job.serial)
     return;  // replaced or cancelled while running: the new state stands
-  if (done) {
-    jobs_.remove_at(0);
-  } else {
-    jobs_[0].state = job.state;
-    ++jobs_[0].state.step;
+  ++job.state.step;
+  if (!done && job.state.step > kStepLimit) {
+    platform::log_printf("job %08x abandoned after %u steps", job.key, job.state.step);
+    done = true;
   }
+  if (done)
+    jobs_.remove_at(0);
+  else
+    jobs_[0].state = job.state;
 }
 
 }  // namespace gz::app

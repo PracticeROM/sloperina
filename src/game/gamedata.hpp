@@ -56,7 +56,7 @@ struct GdField {
 
 // Compile-time GameData field hashes (zero runtime cost, impossible to mistype).
 namespace field {
-inline constexpr GdField<i32> kRupees{"PlayerStatus.Rupee"};
+inline constexpr GdField<i32> kRupees{"PlayerStatus.CurrentRupee"};
 inline constexpr GdField<i32> kWalletCap{0xE0010A50u};
 inline constexpr GdField<i32> kMagic{"PlayerStatus.MP"};
 inline constexpr GdField<i32> kMagicCap{0x12D63A97u};
@@ -169,6 +169,8 @@ class GameData {
 
   // Game pause & menu screen state queries.
   bool game_paused(bool* is_pause = nullptr, i32* pause_requests = nullptr) const noexcept;
+  // The pause screen opening (Sequence_IsPreGamePause, or Sequence_PreGamePauseRequestCount > 0).
+  bool game_pausing() const noexcept;
   bool game_menu_screen() const noexcept;
   std::string_view menu_screen_name() const noexcept;
 

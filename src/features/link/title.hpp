@@ -11,19 +11,23 @@ class TitleFeature final : public app::Feature {
   constexpr TitleFeature() noexcept = default;
 
   std::string_view name() const noexcept override { return "title"; }
-  void on_input(platform::InputArbitrator& arb) noexcept override;
   void on_frame(bool menu_open) noexcept override;
   void on_menu(app::MenuBuilder& root) noexcept override;
   std::span<const app::FeatureVerb> remote_verbs() const noexcept override;
   bool remote_title(std::string_view args, StringSink& out) noexcept;
 
-  bool start() noexcept;  // false (with a notice) if it can't start
-  bool active() const noexcept { return run_.has_value(); }
+  enum class Status : u8 { None, Pending, Done, Failed };
 
-  // How the last return to the title screen went, and its text.
-  enum class Outcome : u8 { Idle, Pending, Done, Failed };
-  Outcome outcome() const noexcept { return outcome_; }
-  std::string_view outcome_text() const noexcept { return outcome_text_; }
+  // Starts going to the title screen: "" if it started, else why not.
+  std::string_view begin() noexcept;
+  bool start() noexcept;  // begin(), with a notice if it can't start
+  bool active() const noexcept { return run_.has_value(); }
+  // How the last return to the title screen went, and its text ("at the title screen", why it failed...).
+  Status status(std::string_view* text = nullptr) const noexcept {
+    if (text)
+      *text = status_text_;
+    return status_;
+  }
 
  private:
   // One return to the title screen, from start() until stop().
@@ -40,13 +44,11 @@ class TitleFeature final : public app::Feature {
     bool set_game_over = false;  // Sequence_ToTitleFromGameOver was set
   };
 
-  // Why start() can't start now (empty: it can).
-  std::string_view start_problem() const noexcept;
   void stop(bool ok, std::string_view reason) noexcept;
 
   std::optional<Run> run_{};
-  Outcome outcome_ = Outcome::Idle;
-  std::string_view outcome_text_{};
+  Status status_ = Status::None;
+  std::string_view status_text_{};
 };
 
 extern constinit TitleFeature g_title;

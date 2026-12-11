@@ -185,7 +185,7 @@ struct BuildOffsets {
   ReqOff bsa_set_action_verb;
   ReqOff aal_system_ptr;
 
-  ReqOff gd_getint;             // GameData GetInt(mgr, &out, hash)
+  OptOff gd_getint;             // GameData GetInt(mgr, &out, hash); unset: read directly (host tests)
   ReqOff vt_int_field;          // the Int type's objects vtable (GameData ready)
   ReqOff equip_slot_fn;         // equips one item slot (the ocarina's)
   ReqOff ragdoll_controller;    // (link object): Link's ragdoll controller, null if none

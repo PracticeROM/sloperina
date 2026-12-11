@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include "app/feature.hpp"
 
 namespace gz::features {
@@ -20,7 +22,13 @@ class TPoseFeature final : public app::Feature {
   bool enabled = false;
 
  private:
-  void apply() noexcept;
+  struct Face {
+    uptr b1 = 0;
+    bool glitched = false;
+  };
+  std::optional<Face> find_face(u16& spine_2) noexcept;
+
+  uptr reported_ = 0;  // the Link the table was last reported missing for
 };
 
 extern constinit TPoseFeature g_tpose;

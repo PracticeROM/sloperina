@@ -133,9 +133,10 @@ void CheatsFeature::on_frame(bool /*menu_open*/) noexcept {
   if (!gd.has_value() || !gd->ready())
     return;
 
+  // SetInt is queued: only when the value was read and differs.
   auto fill_to = [&](u32 hash, i32 target) {
     auto cur = gd->get_int(hash);
-    if (!cur.has_value() || *cur != target)
+    if (cur.has_value() && *cur != target)
       gd->set_int(hash, target);
   };
 
@@ -149,15 +150,17 @@ void CheatsFeature::on_frame(bool /*menu_open*/) noexcept {
   }
 
   if (enabled(Cheat::Rupees)) {
-    if (auto cap = gd->get_int(game::field::kWalletCap); cap.has_value() && *cap > 0)
+    if (auto cap = gd->get_int(game::field::kWalletCap); cap.has_value())
       fill_to(game::field::kRupees, *cap);
   }
 
   if (enabled(Cheat::Magic)) {
-    if (auto cap = gd->get_int(game::field::kMagicCap); cap.has_value() && *cap > 0) {
+    const auto cap = gd->get_int(game::field::kMagicCap);
+    const auto cur = gd->get_int(game::field::kMagic);
+    if (cap.has_value() && *cap > 0 && cur.has_value() && *cur != *cap) {
       if (auto meter = game::link_magic_meter(); meter.valid())
         (void)meter.write(*cap);
-      fill_to(game::field::kMagic, *cap);
+      gd->set_int(game::field::kMagic, *cap);
     }
   }
 
@@ -184,7 +187,7 @@ void CheatsFeature::on_frame(bool /*menu_open*/) noexcept {
 
 void CheatsFeature::on_menu(app::MenuBuilder& root) noexcept {
   constexpr std::array<render::GamePic, 10> kInfIcons = {
-      render::GamePic::Heart,   render::GamePic::Rupee,   render::GamePic::Magic,
+      render::GamePic::Heart,   render::GamePic::Rupee,   render::GamePic::PotionGreen,
       render::GamePic::Stick,   render::GamePic::Nut,     render::GamePic::Seed,
       render::GamePic::Bomb,    render::GamePic::Arrow,   render::GamePic::Bombchu,
       render::GamePic::Bean,

@@ -11,7 +11,9 @@ using namespace gz::game;
 
 int main() {
   test::FakeMemory mem;
-  const auto& build = kBuilds[0];  // 1.0.0
+  // 1.0.0, reading Int values directly (the game's GetInt can't run on the host).
+  BuildOffsets build = kBuilds[0];
+  build.gd_getint = std::nullopt;
   const uptr kMain = 0x10000000;
   const uptr kMgrHolder = kMain + build.gd_mgr_ptr;
   const uptr kMgr = 0x20000000;
@@ -33,7 +35,7 @@ int main() {
   assert(mem.write<uptr>(kMgrHolder, kMgrHolder + 0x10).has_value());
   assert(mem.write<uptr>(kMgrHolder + 0x10, kMgr).has_value());
 
-  // Set up Int type entry with 1 field (kRupees) at index 0.
+  // Set up Int type entry with 1 field (PlayerStatus.CurrentRupee) at index 2.
   const u32 table_size = 16;
   const GdTypeEntry int_type{
       .vtable = 0,
@@ -69,7 +71,13 @@ int main() {
   assert(mem.write_bytes(kStrBuf, {reinterpret_cast<const u8*>(init_map), sizeof(init_map)}).has_value());
 
   GameData gd(mem, kMain, build);
+  // Not ready (nor readable) until the first Int object carries the game's Int field vtable.
+  assert(!gd.ready());
+  assert(!gd.get_int(field::kRupees).has_value());
+  assert(mem.write<uptr>(kIntObjs, kMain + build.vt_int_field).has_value());
   assert(gd.ready());
+  static_assert(field::kRupees.hash == 0xA77921D7u);  // murmur3("PlayerStatus.CurrentRupee")
+  static_assert(field::kEquipOcarina.hash == "PlayerStatus.EquipOcarina"_mmh3);
 
   // Int read & poke.
   auto rupees = gd.get_int(field::kRupees);

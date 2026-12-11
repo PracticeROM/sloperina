@@ -5,38 +5,65 @@
 #include "app/remote.hpp"
 #include "app/ui/builder.hpp"
 #include "core/string.hpp"
-#include "game/offsets.hpp"
+#include "features/link/age.hpp"
 #include "game/env.hpp"
-#include "game/gamedata.hpp"
 #include "game/link.hpp"
+#include "game/offsets.hpp"
+#include "platform/log.hpp"
+#include "platform/memory.hpp"
 
 namespace gz::features {
 
 namespace {
 
 constexpr u32 kComponentsAs = 0x40;
-constexpr u32 kAsNext = 0x18;
+constexpr u32 kAsNext = 0x18;  // twice: [[components+0x40]+0x18]+0x18
 constexpr u32 kSlotsCount = 0x18;
 constexpr u32 kSlotsEntries = 0x20;
-constexpr u32 kSlotStride = 0x48;
+constexpr u32 kSlotEntrySize = 0x48;
+constexpr i32 kMaxSlots = 16;
 constexpr u32 kTablePtr = 0x17198;
 constexpr u32 kTableInner = 0x08;
 constexpr u32 kInnerCap = 0x08;
 constexpr u32 kInnerFlags = 0x10;
 constexpr u32 kInnerBones = 0x28;
+constexpr u64 kMinCapacity = 2;
+constexpr u64 kMaxCapacity = 64;
+constexpr u8 kFlagIn = 0x80;
+constexpr u8 kFlagOut = 0x83;
+constexpr u32 kBoneHalf = 2;  // the bone is the u16 at +2 of each u32 entry
 constexpr u16 kFaceRoot = 0x6B;
 constexpr u16 kSpine2Child = 0x0B;
 constexpr u16 kSpine2Adult = 0x06;
 
-// Follows the pointer chain base->[o0]->[o1]...; the final pointer, or 0 if any link is bad.
-uptr chase(const game::GameEnv& env, uptr base, std::initializer_list<u32> offsets) noexcept {
-  for (const u32 off : offsets) {
-    const auto next = env.ptr(base).follow(off);
-    if (!next)
-      return 0;
-    base = next->addr();
+struct Face {
+  uptr b1 = 0;  // entry 1's bone half
+  bool glitched = false;
+};
+
+// Table T is the Face layer's, with either mask (spine_2: this age's Spine_2).
+std::optional<Face> face_table(const game::GameEnv& env, uptr t, u16 spine_2) noexcept {
+  auto& mem = *env.mem;
+  const uptr inner = t ? env.follow(t, {kTableInner}).value_or(0) : 0;
+  if (!inner || !mem.is_mapped(inner, kInnerBones + 8, platform::MemPerm::Read))
+    return std::nullopt;
+  const u64 capacity = env.read_or<u64>(inner + kInnerCap);
+  if (capacity < kMinCapacity || capacity > kMaxCapacity)
+    return std::nullopt;
+  const uptr flags = env.read_ptr(inner + kInnerFlags);
+  const uptr bones = env.read_ptr(inner + kInnerBones);
+  if (!flags || !bones || (bones & 3u) != 0 || !mem.is_mapped(flags, 2, platform::MemPerm::Read) ||
+      !mem.is_mapped(bones, 2 * 4, platform::MemPerm::ReadWrite)) {
+    return std::nullopt;
   }
-  return base;
+  if (env.read_or<u8>(flags) != kFlagOut || env.read_or<u8>(flags + 1) != kFlagIn ||
+      env.read_or<u16>(bones + kBoneHalf, 1) != 0) {
+    return std::nullopt;
+  }
+  const u16 b1 = env.read_or<u16>(bones + 4 + kBoneHalf);
+  if (b1 != kFaceRoot && b1 != spine_2)
+    return std::nullopt;
+  return Face{bones + 4 + kBoneHalf, b1 == spine_2};
 }
 
 }  // namespace
@@ -44,59 +71,57 @@ uptr chase(const game::GameEnv& env, uptr base, std::initializer_list<u32> offse
 constinit TPoseFeature g_tpose{};
 
 void TPoseFeature::on_frame(bool /*menu_open*/) noexcept {
-  if (enabled)
-    apply();
+  if (!enabled)
+    return;
+  u16 spine_2 = 0;
+  if (const auto face = find_face(spine_2); face.has_value() && !face->glitched)
+    (void)game::active_env().mem->write<u16>(face->b1, spine_2);
 }
 
 void TPoseFeature::set(bool on) noexcept {
   enabled = on;
-  apply();
+  u16 spine_2 = 0;
+  const auto face = find_face(spine_2);
+  if (!face.has_value())
+    return;
+  if (on)
+    (void)game::active_env().mem->write<u16>(face->b1, spine_2);
+  else if (face->glitched)
+    (void)game::active_env().mem->write<u16>(face->b1, kFaceRoot);
 }
 
-void TPoseFeature::apply() noexcept {
-  const auto env = game::active_env();
-  if (!env.mem)
-    return;
-  const uptr actor = game::link_actor();
-  if (!actor)
-    return;
-
+// The Face layer's mask table and this age's Spine_2.
+std::optional<TPoseFeature::Face> TPoseFeature::find_face(u16& spine_2) noexcept {
+  const int age = age_feature().current();
+  if (age < 0)
+    return std::nullopt;
+  spine_2 = age == kAgeChild ? kSpine2Child : kSpine2Adult;
+  const auto& env = game::active_env();
+  if (!env)
+    return std::nullopt;
   auto& mem = *env.mem;
-  const uptr slots = chase(env, actor, {game::off::kActorComponents, kComponentsAs, kAsNext, kAsNext});
-  if (!slots)
-    return;
-
-  auto count = mem.read<i32>(slots + kSlotsCount);
-  if (!count || *count <= 0 || *count > 16)
-    return;
-
-  bool is_child = true;
-  if (auto gd = game::active_gamedata(); gd.has_value())
-    is_child = gd->get_bool(game::field::kIsChildhood).value_or(true);
-  const u16 spine2 = is_child ? kSpine2Child : kSpine2Adult;
-  const u16 want = enabled ? spine2 : kFaceRoot;
-
-  for (i32 i = 0; i < *count; ++i) {
-    const uptr inner = chase(
-        env, slots, {kSlotsEntries + static_cast<u32>(i) * kSlotStride, kTablePtr, kTableInner});
-    if (!inner)
-      continue;
-    auto cap = mem.read<u64>(inner + kInnerCap);
-    auto flags = mem.read_ptr(inner + kInnerFlags);
-    auto bones = mem.read_ptr(inner + kInnerBones);
-    if (!cap || *cap < 2 || *cap > 64 || !flags || !bones || (*bones & 3u) != 0)
-      continue;
-    auto f0 = mem.read<u8>(*flags);
-    auto f1 = mem.read<u8>(*flags + 1);
-    auto b1 = mem.read<u16>(*bones + 4 + 2);
-    if (f0 && f1 && b1 && *f0 == 0x83 && *f1 == 0x80 &&
-        (*b1 == kFaceRoot || *b1 == kSpine2Child || *b1 == kSpine2Adult)) {
-      // Off: only the spine bone of this age is put back to the face root.
-      if (*b1 != want && (enabled || *b1 == spine2))
-        (void)mem.write<u16>(*bones + 4 + 2, want);
-      return;
-    }
+  const uptr actor = game::link_actor();
+  const uptr slots =
+      actor ? env.follow(actor, {game::off::kActorComponents, kComponentsAs, kAsNext, kAsNext}).value_or(0) : 0;
+  if (!slots || !mem.is_mapped(slots + kSlotsCount, 4, platform::MemPerm::Read))
+    return std::nullopt;
+  const i32 count = env.read_or<i32>(slots + kSlotsCount);
+  const uptr entries = env.follow(slots, {kSlotsEntries}).value_or(0);
+  if (count <= 0 || count > kMaxSlots || !entries ||
+      !mem.is_mapped(entries, static_cast<usize>(count) * kSlotEntrySize, platform::MemPerm::Read)) {
+    return std::nullopt;
   }
+  for (i32 i = 0; i < count; ++i) {
+    const uptr object = env.read_ptr(entries + static_cast<uptr>(i) * kSlotEntrySize);
+    const uptr table = object ? env.follow(object, {kTablePtr}).value_or(0) : 0;
+    if (const auto face = face_table(env, table, spine_2))
+      return Face{face->b1, face->glitched};
+  }
+  if (reported_ != actor) {  // once per Link, not every frame
+    reported_ = actor;
+    platform::log_raw("tpose: no Face mask table found");
+  }
+  return std::nullopt;
 }
 
 void TPoseFeature::on_menu(app::MenuBuilder& root) noexcept {
