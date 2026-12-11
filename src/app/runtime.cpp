@@ -915,6 +915,7 @@ void publish_overlay3d() noexcept {
     ov.set_hit(false);
     f.on_overlay(ov);
   });
+  ov.set_hit(false);  // the last feature's lines and faces put in their places too
   ch.publish();
 }
 
