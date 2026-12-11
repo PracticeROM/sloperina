@@ -55,10 +55,8 @@ void trigger_spawn_warp(int map_idx, int spawn_idx) noexcept {
   app::menu_system().set_open(false);
 }
 
-std::optional<game::GameData> gamedata() noexcept { return game::active_gamedata(); }
-
 bool set_str(u32 hash, std::string_view value) noexcept {
-  auto gd = gamedata();
+  auto gd = game::active_gamedata();
   return gd.has_value() && gd->set_str(hash, value);
 }
 
@@ -178,7 +176,7 @@ void WarpFeature::cancel() noexcept {
 // Instant warp: wait for the event's EventReserveBancChange to write our map into
 // Sequence_ReservedNextBanc.
 void WarpFeature::wait_for_reservation() noexcept {
-  auto gd = gamedata();
+  auto gd = game::active_gamedata();
   const auto next = gd ? gd->get_str(game::field::kReservedNextMap.hash) : std::nullopt;
   if (next && next->view() == target_.map.view()) {
     fix_reservation();
@@ -210,7 +208,7 @@ void WarpFeature::swap_exit_destination() noexcept {
     render::post_notice("warp timed out");
     return;
   }
-  auto gd = gamedata();
+  auto gd = game::active_gamedata();
   const auto next = gd ? gd->get_str(game::field::kReservedNextMap.hash) : std::nullopt;
   if (!next || next->empty())
     return;

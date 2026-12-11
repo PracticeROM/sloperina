@@ -766,16 +766,9 @@ void MarkersFeature::build_edit_page() noexcept {
 void MarkersFeature::on_menu(app::MenuBuilder& root) noexcept {
   root.submenu("debug", [this](app::MenuBuilder& d) {
     d.submenu("mark coordinates", [this](app::MenuBuilder& m) {
-      list_page_id_ = m.page_id();
-      rebuild_list_page();
-    });
-    if (auto* p = app::menu_system().page(d.page_id())) {
-      for (auto& it : p->items) {
-        if (it.label == "mark coordinates")
-          it.hint = "magenta markers at the hookshot's hook, the free camera or the actor "
-                    "browser, kept on the SD card";
-      }
-    }
+       list_page_id_ = m.page_id();
+       rebuild_list_page();
+     }).hint("magenta markers at the hookshot's hook, the free camera or the actor browser, kept on the SD card");
   });
   build_edit_page();
 }

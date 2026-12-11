@@ -221,13 +221,7 @@ void EnemyHpFeature::on_menu(app::MenuBuilder& root) noexcept {
         .indent(2)
         .hint("also the bars of enemies behind the scenery (the game's style)")
         .log_label("enemy health through walls:")
-        .action("reload map",
-                []() noexcept {
-                  render::post_noticef("reload map (%s)",
-                                       age_feature().wanted() == kAgeAdult ? "adult" : "child");
-                  age_feature().reload_scene();
-                  app::menu_system().set_open(false);  // so the reload can be watched
-                })
+        .action("reload map", []() noexcept { age_feature().reload_map(); })
         .hint("L: reload this map (at the age set in the link menu)");
   });
 }

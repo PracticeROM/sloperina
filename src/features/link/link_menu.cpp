@@ -116,7 +116,7 @@ u32 is_get_hash(std::string_view item) noexcept { return prefixed_hash("IsGet.",
 
 // --- queued pouch work (one game call a frame, as the game's own event nodes) -----------------
 
-enum JobKind : u8 { kJobGear = 2, kJobUnequip, kJobRefresh, kJobUpgrade, kJobOcarina };
+enum JobKind : u8 { kJobGear = 2, kJobUnequip, kJobRefresh, kJobUpgrade, kJobOcarina, kJobContainers = 0x20 };
 
 app::JobKey job_key(JobKind kind, u32 n) noexcept { return app::make_job_key(kind, n); }
 
@@ -462,7 +462,7 @@ struct LabelPic {
   GamePic pic;
 };
 
-constexpr std::array<LabelPic, 62> kItemPictures = {{
+constexpr auto kItemPictures = std::to_array<LabelPic>({
     {"energy", GamePic::Heart},
     {"rupees", GamePic::Rupee},
     {"magic", GamePic::PotionGreen},
@@ -523,9 +523,7 @@ constexpr std::array<LabelPic, 62> kItemPictures = {{
     {"amiibo mask", GamePic::MaskFairyKid},
     {"child trade item", GamePic::WeirdEgg},
     {"adult trade item", GamePic::PocketEgg},
-    {"", GamePic::None},
-    {"", GamePic::None},
-}};
+});
 
 // The game's picture of the row just added, by its label (the game's style).
 app::MenuBuilder& picture(app::MenuBuilder& m, std::string_view label) noexcept {
@@ -835,7 +833,7 @@ constexpr u32 kLogFrames = 4;  // frames on which the game's values are logged i
 constexpr u32 kHudFrame = 2;   // the frame (counting from Link found) the HUD is first redrawn
 constexpr u32 kMaxHeartsField = 0xFBE01DA1u;  // save field, quarter hearts
 constexpr u32 kLifeField = 0x31AB5580u;       // PlayerStatus.Life, quarter hearts
-const app::JobKey kContainersJob = app::make_job_key(0x20u, 0);
+constexpr app::JobKey kContainersJob = app::make_job_key(kJobContainers, 0);
 constinit i32 g_pending_containers = 0;
 
 void log_health_object(const char* what, uptr value) noexcept {

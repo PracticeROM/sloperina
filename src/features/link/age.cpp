@@ -134,15 +134,17 @@ bool last_warp_target(std::string_view map_name, ReloadTarget& out) noexcept {
 }
 
 // The menu's action and the bind (which runs only with the menu closed).
-void act_reload() noexcept {
-  render::post_noticef("reload map (%s)", g_age.wanted() == kAgeAdult ? "adult" : "child");
-  g_age.reload_scene();
-  app::menu_system().set_open(false);  // so the reload can be watched
-}
+void act_reload() noexcept { g_age.reload_map(); }
 
 }  // namespace
 
 constinit AgeFeature g_age{};
+
+void AgeFeature::reload_map() noexcept {
+  render::post_noticef("reload map (%s)", wanted() == kAgeAdult ? "adult" : "child");
+  reload_scene();
+  app::menu_system().set_open(false);  // so the reload can be watched
+}
 
 int AgeFeature::current() const noexcept {
   auto gd = game::active_gamedata();
