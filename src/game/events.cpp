@@ -9,6 +9,7 @@
 #include "game/offsets.hpp"
 #include "game/patch_abi.hpp"
 #include "platform/libc_imports.hpp"
+#include "platform/log.hpp"
 #include "platform/memory.hpp"
 
 namespace gz::game {
@@ -56,6 +57,23 @@ bool add_param(std::string_view name, u32 type, const void* value) noexcept {
   return true;
 }
 
+// What the manager's acceptance (1.1.1 main+0xD7A9D0) refuses on: M+0xB8 bit 0, the running event's name at
+// [M+0xC0] (capacity at M+0xC8) other than the request's, or any running event ([M+0x68]) for a request that isn't a
+// sub-event.
+void log_refusal(const GameEnv& env, uptr manager) noexcept {
+  const u32 flags = env.read_or<u32>(manager + 0xB8);
+  const uptr name = env.read_or<uptr>(manager + 0xC0);
+  const u32 cap = env.read_or<u32>(manager + 0xC8);
+  FixedString<64> pending("?");
+  if (name && cap) {
+    if (const auto text = env.read_cstr<64>(name)) {
+      pending.assign(sv_slice(text->view(), 0, cap - 1));
+    }
+  }
+  platform::log_printf("event request refused with manager flags %x, running event \"%s\", event running %d",
+                       static_cast<unsigned>(flags), pending.c_str(), env.read_or<uptr>(manager + 0x68) != 0 ? 1 : 0);
+}
+
 template <typename SetupFn>
 bool submit_event_request(std::string_view event_name, SetupFn&& setup) noexcept {
   const auto& env = active_env();
@@ -81,8 +99,11 @@ bool submit_event_request(std::string_view event_name, SetupFn&& setup) noexcept
   if (!setup(env))
     return false;
 
-  return call_game<bool(void*, void*)>(env.main_base, env.build->event_req_submit,
-                                       reinterpret_cast<void*>(mgr->addr()), g_request.data());
+  const bool ok = call_game<bool(void*, void*)>(env.main_base, env.build->event_req_submit,
+                                                reinterpret_cast<void*>(mgr->addr()), g_request.data());
+  if (!ok)
+    log_refusal(env, mgr->addr());
+  return ok;
 }
 
 constexpr u32 kMgrEvent = 0x68;
