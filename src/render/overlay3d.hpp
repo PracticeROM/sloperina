@@ -196,8 +196,6 @@ class Overlay3D {
   };
   template <typename T, usize N>
   bool add(FixedVec<T, N>& v, Pending& p, const T& item) noexcept;
-  template <typename T, usize N>
-  static void settle(FixedVec<T, N>& v, Pending& p, u8 rank) noexcept;
 
   Overlay3DList& list_;
   bool hit_ = false;

@@ -5,8 +5,8 @@
 
 namespace gz::features {
 
-// Remote "frametrace": one frame of the game's render target changes (each with how many draws
-// follow it on its command buffer), from one frame to the next, to sloperinaGZ/dump/frametrace.txt.
+// Remote "frametrace": one frame of the game's render target changes, recordings and submits, from
+// one frame to the next, to sloperinaGZ/dump/frametrace.txt.
 // Remote "rtlist": the colour targets bound in the last whole frame. Debugging only.
 class FrameTraceFeature final : public app::Feature {
  public:

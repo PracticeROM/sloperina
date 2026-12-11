@@ -18,7 +18,7 @@ constexpr usize kMaxEvents = 4096;
 constexpr usize kRtSeen = 48;
 constexpr usize kHandles = 6;
 
-enum Kind : u8 { kRt, kDraw, kEnd, kSubmit };
+enum Kind : u8 { kRt, kEnd, kSubmit };
 
 struct Event {
   u8 kind = kRt;
@@ -27,7 +27,6 @@ struct Event {
   u64 a = 0;                  // kRt colour 0, kEnd its handle, kSubmit the first handle
   u32 w = 0, h = 0, fmt = 0;  // colour 0's
   u32 dw = 0, dh = 0, dfmt = 0;
-  std::atomic<u32> draws{0};  // kRt: draws after it on this command buffer
   u32 n = 0;                  // kSubmit: handles
   std::array<u64, kHandles> handles{};  // kSubmit: the first few
 };
@@ -94,27 +93,9 @@ void on_set_rt(render::NvnCommandBuffer* cmd, int n, render::NvnTexture* const* 
   e.kind = kRt;
   e.cmd = reinterpret_cast<uptr>(cmd);
   e.n_colors = static_cast<u8>(n);
-  e.draws.store(0, std::memory_order_relaxed);
   e.a = reinterpret_cast<uptr>(c);
   tex_info(c, e.w, e.h, e.fmt);
   tex_info(depth, e.dw, e.dh, e.dfmt);
-}
-
-// A draw: counted on the latest render target event of the same command buffer.
-void on_draw(render::NvnCommandBuffer* cmd, u32 /*kind*/, u32 /*count*/) noexcept {
-  if (!recording())
-    return;
-  const u32 top = std::min<u32>(g_n_ev.load(std::memory_order_relaxed), kMaxEvents);
-  for (u32 i = top; i-- > 0 && i + 64 >= top;)
-    if (g_ev[i].cmd == reinterpret_cast<uptr>(cmd) && g_ev[i].kind == kRt) {
-      g_ev[i].draws.fetch_add(1, std::memory_order_relaxed);
-      return;
-    }
-  const i32 i = add();  // none seen yet on it this frame
-  if (i >= 0) {
-    g_ev[static_cast<usize>(i)].kind = kDraw;
-    g_ev[static_cast<usize>(i)].cmd = reinterpret_cast<uptr>(cmd);
-  }
 }
 
 void on_end_recording(render::NvnCommandBuffer* cmd, render::NvnHandle handle) noexcept {
@@ -171,7 +152,6 @@ constexpr bool kTraceCalls = render::kWrapGameCalls;
 
 constexpr render::NvnTraceHooks kTraceHooks{
     .on_set_render_targets = kTraceCalls ? on_set_rt : nullptr,
-    .on_draw = kTraceCalls ? on_draw : nullptr,
     .on_end_recording = kTraceCalls ? on_end_recording : nullptr,
     .on_queue_submit = kTraceCalls ? on_queue_submit : nullptr,
     .on_present = on_present,
@@ -222,29 +202,13 @@ void FrameTraceFeature::write() noexcept {
   const auto ul = [](u64 v) noexcept { return static_cast<unsigned long>(v); };
   const auto ull = [](u64 v) noexcept { return static_cast<unsigned long long>(v); };
   put(std::snprintf(line.data(), line.size(), "%d events, presented %#lx\n", static_cast<int>(n), ul(presented)));
-  int draws_run = 0;
-  uptr run_cmd = 0;
   for (u32 i = 0; i < n; ++i) {
     const Event& e = g_ev[i];
     const int idx = static_cast<int>(i);
-    if (e.kind == kDraw) {  // runs of draws on one command buffer: one line
-      if (e.cmd == run_cmd) {
-        ++draws_run;
-        continue;
-      }
-      if (draws_run)
-        put(std::snprintf(line.data(), line.size(), "  ... %d draws on %#lx\n", draws_run, ul(run_cmd)));
-      run_cmd = e.cmd, draws_run = 1;
-      continue;
-    }
-    if (draws_run) {
-      put(std::snprintf(line.data(), line.size(), "  ... %d draws on %#lx\n", draws_run, ul(run_cmd)));
-      draws_run = 0, run_cmd = 0;
-    }
     if (e.kind == kRt)
-      put(std::snprintf(line.data(), line.size(), "%4d cmd %#lx rt %#lx%s %ux%u fmt %#x depth %ux%u fmt %#x: %u draws\n",
+      put(std::snprintf(line.data(), line.size(), "%4d cmd %#lx rt %#lx%s %ux%u fmt %#x depth %ux%u fmt %#x\n",
                         idx, ul(e.cmd), ul(e.a), e.a == presented ? " PRESENTED" : "", e.w, e.h, e.fmt, e.dw, e.dh,
-                        e.dfmt, e.draws.load(std::memory_order_relaxed)));
+                        e.dfmt));
     else if (e.kind == kEnd)
       put(std::snprintf(line.data(), line.size(), "%4d cmd %#lx end -> %#llx\n", idx, ul(e.cmd), ull(e.a)));
     else if (e.kind == kSubmit)

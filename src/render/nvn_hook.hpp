@@ -21,7 +21,6 @@ inline constexpr bool kWrapGameCalls = FRAMETRACE_HOOKS != 0;
 struct NvnTraceHooks {
   void (*on_set_render_targets)(NvnCommandBuffer* cmd, int num_colors,
                                 NvnTexture* const* colors, const NvnTexture* depth) noexcept = nullptr;
-  void (*on_draw)(NvnCommandBuffer* cmd, u32 kind, u32 count) noexcept = nullptr;
   // The handle EndRecording returned.
   void (*on_end_recording)(NvnCommandBuffer* cmd, NvnHandle handle) noexcept = nullptr;
   void (*on_queue_submit)(NvnQueue* queue, int num_cmds, const NvnHandle* handles) noexcept = nullptr;
