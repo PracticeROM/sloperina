@@ -9,6 +9,7 @@
 #include "app/remote.hpp"
 #include "app/runtime.hpp"
 #include "app/settings.hpp"
+#include "core/alloc.hpp"
 #include "app/ui/builder.hpp"
 #include "features/views/savepos.hpp"
 #include "game/env.hpp"
@@ -578,14 +579,23 @@ bool take_copy() noexcept {
       g.fields.clear();
       return false;
     }
-    g.n_by_kind[kind_index(kind)] = 0;
+    // In the objects' order, as the game keeps them: each object's hash from the lookup table.
+    auto scratch = game_scratch();
+    const std::span<u32> hash_of = scratch.array<u32>(type->count);
+    if (hash_of.size() != type->count) {
+      g.fields.clear();
+      return false;
+    }
     for (u32 slot = 0; slot < type->table_size; ++slot) {
       const auto pair = env.mem->read<std::array<u32, 2>>(type->table + static_cast<usize>(slot) * 8u);
-      if (!pair)
-        continue;
-      const u32 hash = (*pair)[0], index = (*pair)[1];
+      if (pair && (*pair)[0] && (*pair)[1] < type->count)
+        hash_of[(*pair)[1]] = (*pair)[0];
+    }
+    g.n_by_kind[kind_index(kind)] = 0;
+    for (u32 index = 0; index < type->count; ++index) {
+      const u32 hash = hash_of[index];
       bool status = false;
-      if (!hash || index >= type->count || g.fields.full() || !watched(hash, status))
+      if (!hash || g.fields.full() || !watched(hash, status))
         continue;
       const uptr object = type->objects + static_cast<usize>(index) * lay.stride;
       const u32 reset_bits = env.mem->read<u32>(object + kFieldResetBits).value_or(1);
