@@ -89,11 +89,11 @@ bool PositionFeature::in_saved_map() const noexcept {
   return !m.has_value() || active_.map.empty() || m->view() == active_.map.view();
 }
 
-void PositionFeature::save_now() noexcept {
+bool PositionFeature::save_now() noexcept {
   auto p = game::link_drawn_pos();
   if (!p.has_value()) {
     render::post_notice("save position: Link not found");
-    return;
+    return false;
   }
   slot_.x = p->x;
   slot_.y = p->y;
@@ -110,6 +110,7 @@ void PositionFeature::save_now() noexcept {
   platform::log_printf("position saved: %.3f %.3f %.3f facing %.3f,%.3f in %s", slot_.x, slot_.y, slot_.z,
                        slot_.fx, slot_.fz, slot_.map.c_str());
   render::post_notice("position saved");
+  return true;
 }
 
 void PositionFeature::set_saved(f64 x, f64 y, f64 z, f64 facing_degrees) noexcept {
@@ -436,8 +437,9 @@ bool PositionFeature::remote_place(std::string_view args, StringSink& out) noexc
 
 bool PositionFeature::remote_pos(std::string_view args, StringSink& out) noexcept {
   if (iequals(args, "save")) {
-    save_now();
-    out.cat(saved_ ? "pos saved\n" : "pos save failed\n");
+    if (!save_now())
+      return app::reply_err(out, "pos save failed");
+    out.cat("pos saved\n");
     return true;
   }
   if (iequals(args, "load")) {
