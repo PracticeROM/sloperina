@@ -6,6 +6,7 @@
 #include <optional>
 
 #include "app/binds.hpp"
+#include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
@@ -637,6 +638,20 @@ std::string_view option_hint(uptr actor, Opt o) noexcept {
   return {};
 }
 
+// The name in the change notice ("": the feature posts its own).
+std::string_view option_log_label(uptr actor, Opt o) noexcept {
+  switch (o.kind) {
+    case kOptVision:
+      return "its vision:";
+    case kOptPath:
+      return guardview_feature().is_guard(actor) ? "its patrol path:" : "its path:";
+    case kOptHit:
+      return "its hitboxes:";
+    default:
+      return "";
+  }
+}
+
 // "open door" while it's shut, "close door" while it's open.
 void act_door(uptr door) noexcept {
   auto& iv = interactview_feature();
@@ -681,12 +696,14 @@ void open_options(uptr actor) noexcept {
            g_opts.labels[i].view(),
            [i]() noexcept { return option_on(g_opts.actor, g_opts.opts[i]); },
            [i](bool on) noexcept { option_set(g_opts.actor, g_opts.opts[i], on); })
-          .hint(option_hint(g_opts.actor, g_opts.opts[i]));
+          .hint(option_hint(g_opts.actor, g_opts.opts[i]))
+          .log_label(option_log_label(g_opts.actor, g_opts.opts[i]));
       if (g_opts.opts[i].kind == kOptDoorWatch)
         b.dynamic_value(
              "",
              [](StringSink& out) noexcept {
-               out.cat(interactview_feature().door_is_open(g_opts.actor) == 1 ? "close door" : "open door");
+               out.cat(app::tr(interactview_feature().door_is_open(g_opts.actor) == 1 ? "close door"
+                                                                                       : "open door"));
              },
              true, []() noexcept { act_door(g_opts.actor); })
             .hint("L: it opens by itself, or it shuts at once, even with link holding it open");

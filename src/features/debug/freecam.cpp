@@ -322,6 +322,7 @@ void FreecamFeature::on_menu(app::MenuBuilder& root) noexcept {
     // A getter/setter pair: binding `enabled` directly would flip it before set_enabled() ran.
     d.check("free camera", [this]() noexcept { return enabled; },
             [this](bool on) noexcept { (void)set_enabled(on); })
+        .log_label("free camera:")
         .to_front();
   });
 }

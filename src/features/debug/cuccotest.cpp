@@ -114,7 +114,7 @@ void CuccoTestFeature::stop(std::string_view why) noexcept {
     slot_kept_ = false;
   }
   platform::log_printf("cucco test: %.*s", static_cast<int>(why.size()), why.data());
-  render::post_noticef("cucco test: %.*s", static_cast<int>(why.size()), why.data());
+  render::post_noticef("cucco test: %s", FixedString<96>(why).c_str());
 }
 
 void CuccoTestFeature::toggle() noexcept {
@@ -295,11 +295,13 @@ void CuccoTestFeature::on_menu(app::MenuBuilder& root) noexcept {
                   })
           .hint("Link holding a cucco: (to the well's ledge first, if ticked below) sets it down and "
                 "catches it as it falls in, so it drowns in his hands (L again: stop)")
+          .log_label("cucco test: Try to Drown")
           .check(
               "move Link to the ledge", [this]() noexcept { return move; },
               [this](bool on) noexcept { move = on; })
           .hint("on: the test takes him to Kakariko's well's ledge, facing the water, first; off: "
                 "it starts where he stands (put him at the edge facing the water)")
+          .log_label("cucco test, move Link to the ledge:")
           .end_group();
     });
   });

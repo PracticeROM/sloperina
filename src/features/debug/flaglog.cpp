@@ -877,10 +877,13 @@ void FlagLogFeature::on_menu(app::MenuBuilder& root) noexcept {
     d.submenu("flag logging", [this](app::MenuBuilder& m) {
       m.setting_toggle("record flag changes", enabled)
           .hint("named flag changes, added to the newest flaglog/flags-NNN.csv")
+          .log_label("flag logging:")
           .setting_toggle("record player status", log_player_status)
           .hint("health, magic, rupees, equipment, bottles to flaglog/PlayerStatusChanges.csv")
+          .log_label("player status log:")
           .setting_toggle("record story events", log_story)
           .hint("quest stages the game changes, and why, to flaglog/StoryEvents.csv")
+          .log_label("story events log:")
           .back("return")
           .dynamic_value("", [this](StringSink& out) noexcept {
             sink_text(g.flags, enabled, "flags", out);

@@ -238,8 +238,10 @@ void DiveTestFeature::on_menu(app::MenuBuilder& root) noexcept {
       t.heading("dive tests")
           .action("from heights", [act]() noexcept { act(kHeights); })
           .hint("Link swimming at the surface: drops him 1 to 192 up, twice each, and logs how deep he goes (L again: stop)")
+          .log_label("dive test from heights")
           .action("while moving", [act]() noexcept { act(kMoving); })
           .hint("as from heights, from 16 and 96 up, moving 0 to 13.6 u/s the way he faces (face open water)")
+          .log_label("dive test while moving")
           .end_group();
     });
   });

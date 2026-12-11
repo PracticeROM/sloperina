@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/remote_args.hpp"
 #include "app/settings.hpp"
@@ -198,22 +199,35 @@ int full_index(usize g, usize row) noexcept {
   return at < g_full[g].n ? g_full[g].match[at] : -1;
 }
 
+constinit std::array<u16, kFullLists.size()> g_full_page{};  // the page each list is on
+
+// Keeps the window in range, and the scroll bar beside it told where it is.
+void full_window(usize g) noexcept {
+  Full& f = g_full[g];
+  const usize most = f.n > kAllRows ? f.n - kAllRows : 0;
+  f.top = f.top > most ? most : f.top;
+  if (auto* p = app::menu_system().page(g_full_page[g])) {
+    p->inner_items = static_cast<i32>(f.n > full_rows(g) ? f.n : full_rows(g));
+    p->inner_top = static_cast<i32>(f.top);
+  }
+}
+
+// The line above the names: the arrow up and which show, or (when they all fit) how many.
 void format_count(usize g, StringSink& out) noexcept {
+  full_window(g);
   const Full& f = g_full[g];
-  std::array<char, 64> buf{};
-  int n = 0;
   if (f.n == 0) {
-    n = std::snprintf(buf.data(), buf.size(), "none with \"%s\" in the name", f.filter.c_str());
+    app::trf(out, "none with \"%s\" in the name", f.filter.c_str());
   } else if (f.n <= kAllRows) {
-    n = std::snprintf(buf.data(), buf.size(), "%u found", static_cast<unsigned>(f.n));
+    app::trf(out, "%d found", static_cast<int>(f.n));
   } else {
     const usize last = f.top + kAllRows < f.n ? f.top + kAllRows : f.n;
-    n = std::snprintf(buf.data(), buf.size(), "%u-%u / %u", static_cast<unsigned>(f.top + 1),
-                      static_cast<unsigned>(last), static_cast<unsigned>(f.n));
+    std::array<char, 40> buf{};
+    const int n = std::snprintf(buf.data(), buf.size(), "%c  %d-%d / %d", render::gfx_icon::kUp,
+                                static_cast<int>(f.top + 1), static_cast<int>(last), static_cast<int>(f.n));
+    if (n > 0)
+      out.append({buf.data(), static_cast<usize>(n) < buf.size() ? static_cast<usize>(n) : buf.size() - 1});
   }
-  if (n > 0)
-    out.append({buf.data(), static_cast<usize>(n) < buf.size() ? static_cast<usize>(n)
-                                                                : buf.size() - 1});
 }
 
 }  // namespace
@@ -448,17 +462,28 @@ void ActorsMenuFeature::add_full_list(app::MenuBuilder& b, usize g) noexcept {
                                         fill_list_menu(g);
                                       });
            })
-      .hint("L: type a piece of the name (any case), e.g. wolfos, tsubo, rupee");
+      .hint("L: type a piece of the name (any case), e.g. wolfos, tsubo, rupee")
+      .log_label("");
+  g_full_page[g] = b.page_id();
+  // only the arrow shows the cursor
+  constexpr auto arrow_cursor = [](i16& start, i16& len) noexcept {
+    start = 0;
+    len = 1;
+    return true;
+  };
   const bool scrolls = g_full[g].n > kAllRows;
   if (scrolls) {
     b.dynamic_value("", [g](StringSink& out) noexcept { format_count(g, out); }, true,
                     [this, g]() noexcept { start_scroll(g, -1); })
-        .gfx_icon(render::gfx_icon::kUp)
-        .indent(2)
+        .cursor(arrow_cursor)
+        .indent(2)  // as the names, the scroll bar left of them
         .hint("L: scroll up the list (held: keeps going)");
   } else {
+    // the count alone: nothing to scroll
     b.dynamic_value("", [g](StringSink& out) noexcept { format_count(g, out); }).indent(2);
   }
+  const auto* page = app::menu_system().page(b.page_id());
+  const i32 first = page ? static_cast<i32>(page->items.size()) : 0;
   for (usize row = 0; row < full_rows(g); ++row) {
     b.dynamic_value(
          "",
@@ -471,13 +496,27 @@ void ActorsMenuFeature::add_full_list(app::MenuBuilder& b, usize g) noexcept {
            if (const int i = full_index(g, row); i >= 0)
              spawn_named(actor_names[i], false);
          })
-        .indent(2)
-        .hint(kSpawnHint);
+        .indent(2)  // a level in from name has: room for the scroll bar
+        .hint(kSpawnHint)
+        .log_label("");
   }
+  // the panel kept as wide as the longest name it can show, found or not, so it doesn't change size
+  // as the list scrolls or the filter changes
+  std::string_view widest{};
+  for (int i = 0; i < actor_names_count; ++i) {
+    const std::string_view name = actor_names[i];
+    if (in_list(name, kFullLists[g]) && name.size() > widest.size())
+      widest = name;
+  }
+  b.inner_list(first, static_cast<i32>(full_rows(g)), 0, 0, widest, 2);
+  full_window(g);
   if (scrolls) {
-    b.dynamic_value("", [](StringSink&) noexcept {}, true,
-                    [this, g]() noexcept { start_scroll(g, 1); })
-        .gfx_icon(render::gfx_icon::kDown)
+    b.dynamic_value("",
+                    [](StringSink& out) noexcept {
+                      out.push_back(static_cast<char>(render::gfx_icon::kDown));
+                    },
+                    true, [this, g]() noexcept { start_scroll(g, 1); })
+        .cursor(arrow_cursor)
         .indent(2)
         .hint("L: scroll down the list (held: keeps going)");
   }
@@ -506,7 +545,7 @@ void ActorsMenuFeature::fill_kind(usize c) noexcept {
       add_full_list(b, static_cast<usize>(k.all));
     b.end_group().back("return");
     if (!k.note.empty())
-      b.label(k.note).footer_rows(1);
+      b.label(k.note).indent(1);
   });
 }
 
