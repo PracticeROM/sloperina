@@ -989,8 +989,12 @@ void RemoteController::poll(platform::IFileSystem& fs) noexcept {
   const i64 size = fs.file_size(*file).value_or(-1);
   const bool fits = size >= 0 && static_cast<u64>(size) < kScriptMax;
   usize got = 0;
-  if (fits && size > 0)
-    got = fs.read_at(*file, 0, bytes_of(script_.data(), static_cast<usize>(size))).value_or(0);
+  bool read = true;
+  if (fits && size > 0) {
+    const auto n = fs.read_at(*file, 0, bytes_of(script_.data(), static_cast<usize>(size)));
+    read = n.has_value();
+    got = n.value_or(0);
+  }
   fs.close_file(*file);
   if (stuck_)
     return;
@@ -1006,6 +1010,10 @@ void RemoteController::poll(platform::IFileSystem& fs) noexcept {
     FixedString<64> text;
     text.cat("cmd.txt is over ", kScriptMax - 1, " bytes: not run");
     result(false, text.view());
+    return;
+  }
+  if (!read) {
+    result(false, "cmd.txt can't be read: not run");
     return;
   }
   start_script(got);

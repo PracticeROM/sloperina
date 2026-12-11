@@ -16,11 +16,12 @@ using namespace gz::app;
 
 namespace {
 
-// The fake SD card, with a cmd.txt that can be made impossible to delete.
+// The fake SD card, with a cmd.txt that can be made impossible to delete, and files impossible to read.
 class LockableFs final : public platform::IFileSystem {
  public:
   test::FakeFileSystem fs;
   bool cmd_locked = false;
+  bool unreadable = false;
 
   bool mount() noexcept override { return fs.mount(); }
   bool is_mounted() const noexcept override { return fs.is_mounted(); }
@@ -51,6 +52,8 @@ class LockableFs final : public platform::IFileSystem {
   }
   Result<usize, platform::FsError> read_at(platform::FsFileHandle h, i64 o,
                                            std::span<u8> out) noexcept override {
+    if (unreadable)
+      return Err(platform::FsError::IoError);
     return fs.read_at(h, o, out);
   }
   Result<void, platform::FsError> write_at(platform::FsFileHandle h, i64 o, std::span<const u8> d,
@@ -585,6 +588,16 @@ int main() {
   (void)g_fs.fs.delete_file(kToolCmdPath);  // the sender takes it away: the next is run again
   for (u32 i = 0; i < 2 * RemoteController::kPollCalls; ++i)
     frame();
+  // one that can't be read is taken away and not run (not run as an empty script)
+  clear_out();
+  g_fs.unreadable = true;
+  send("echo unread\n");
+  for (u32 i = 0; i < 2 * RemoteController::kPollCalls; ++i)
+    frame();
+  g_fs.unreadable = false;
+  assert(!cmd_there() && !rc.running());
+  out_has(" - 0 err cmd.txt can't be read: not run\n");
+  assert(out_lacks("unread") && out_lacks(" end\n"));
 
   // A long script: at most kLinesPerTick lines a frame, all of them in the end.
   std::string many;
