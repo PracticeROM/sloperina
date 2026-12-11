@@ -298,6 +298,48 @@ int main() {
     assert(decode_szm(copy, dst, "1.0.0", mf.pool()).error() == SzmError::Damaged);
     copy.back() ^= 0x01;
 
+    // CRC-valid but badly built: the body changed and its size and CRC put right after.
+    const auto reseal = [](std::vector<u8>& f) {
+      u16 head = 0;
+      std::memcpy(&head, f.data() + 6, 2);
+      const u32 body = static_cast<u32>(f.size() - head);
+      std::memcpy(f.data() + 8, &body, 4);
+      const u32 crc = szm_crc32({f.data() + head, body});
+      std::memcpy(f.data() + 12, &crc, 4);
+    };
+    const auto section = [](std::vector<u8>& f, u32 tag, u32 size, std::span<const u8> bytes) {
+      const u8* t = reinterpret_cast<const u8*>(&tag);
+      const u8* n = reinterpret_cast<const u8*>(&size);
+      f.insert(f.end(), t, t + 4);
+      f.insert(f.end(), n, n + 4);
+      f.insert(f.end(), bytes.begin(), bytes.end());
+    };
+    {  // a last section shorter than its size says
+      std::vector<u8> bad = copy;
+      const std::array<u8, 4> four{1, 2, 3, 4};
+      section(bad, szm::kExtra, 1000, four);
+      reseal(bad);
+      assert(decode_szm(bad, dst, "1.0.0", mf.pool()).error() == SzmError::Damaged);
+    }
+    {  // a second game data section
+      std::vector<u8> bad = copy;
+      std::array<u8, 16> gd{};
+      std::memcpy(gd.data(), &kGdSaveMagic, 4);
+      section(bad, szm::kGameData, static_cast<u32>(gd.size()), gd);
+      reseal(bad);
+      assert(decode_szm(bad, dst, "1.0.0", mf.pool()).error() == SzmError::UnreadableGameData);
+    }
+    {  // the sections cut short (no room for a section's head) and no state
+      u16 head = 0;
+      std::memcpy(&head, copy.data() + 6, 2);
+      std::vector<u8> bad(copy.begin(), copy.begin() + head);
+      bad.push_back(0x47);
+      reseal(bad);
+      assert(decode_szm(bad, dst, "1.0.0", mf.pool()).error() == SzmError::Damaged);
+    }
+    // The file as encoded still decodes after all that.
+    assert(decode_szm(copy, dst, "1.0.0", mf.pool()).has_value());
+
     // 4. SD folder browser & 5-slot export/import via FakeFileSystem.
     StrictFs fs;
     mf.slot_mut(0) = std::move(src);
