@@ -413,7 +413,59 @@ void list_page(const MenuPage& page, StringSink& out) noexcept {
   out.cat(page.title.empty() ? std::string_view("the menu") : page.title, '\n');
 }
 
-// "menu open path=[a/b] cursor=@n kind=k editing=0|1 line=[label value]", or "menu closed".
+// An item's line as the menu draws it: the label with its binds' buttons, then its value
+// ("name >", a checkbox's box, "name  < choice >", "name  < 150 > / 999"). The game's pictures
+// before some labels are left out.
+void item_line(const MenuItem& it, StringSink& out) noexcept {
+  FixedString<160> label;
+  auto ls = label.sink();
+  binds().expand(it.label, ls);
+  std::visit(Overloaded{
+                 [&](const SubmenuData&) noexcept { out.cat(label.view(), " >"); },
+                 [&](const ToggleData& t) noexcept {
+                   out.push_back(t.has_binding() && t.read() ? '\x02' : '\x01');
+                   out.cat('\x03', label.view());
+                 },
+                 [&](const ChoiceData& ch) noexcept {
+                   const i32 idx = ch.has_binding() ? ch.read_index() : -1;
+                   out.cat(label.view(), "  < ");
+                   if (idx >= 0 && static_cast<usize>(idx) < ch.options.size())
+                     out.cat(ch.options[static_cast<usize>(idx)]);
+                   else
+                     out.cat('-');
+                   out.cat(" >");
+                 },
+                 [&](const IntRangeData& ir) noexcept {
+                   out.cat(label.view(), "  < ");
+                   if (ir.ptr)
+                     out.cat(*ir.ptr, " > / ", ir.max_val);
+                   else
+                     out.cat("- >");
+                 },
+                 [&](const DynamicValueData& dv) noexcept {
+                   FixedString<80> shown;
+                   auto s = shown.sink();
+                   if (dv.format)
+                     dv.format(s);
+                   if (is_number_row(dv))
+                     out.cat(label.view(), "  < ", shown.empty() ? std::string_view("-") : shown.view(), " >");
+                   else if (label.empty())
+                     out.cat(shown.view());
+                   else
+                     out.cat(label.view(), "  ", shown.view());
+                 },
+                 [&](const BindData& bd) noexcept {
+                   out.cat(label.view(), "  < ");
+                   if (bd.cmd < Command::Count)
+                     out.cat(format_bind(binds().bind(bd.cmd)).view());
+                   out.cat(" >");
+                 },
+                 [&](const auto&) noexcept { out.cat(label.view()); },
+             },
+             it.data);
+}
+
+// "menu open path=[a/b] cursor=@n kind=k editing=0|1 line=[the item's line]", or "menu closed".
 void menu_line(StringSink& out) noexcept {
   auto& ms = menu_system();
   if (!ms.is_open()) {
@@ -432,15 +484,8 @@ void menu_line(StringSink& out) noexcept {
   const MenuItem* it = p && p->cursor < p->items.size() ? &p->items[p->cursor] : nullptr;
   out.cat("] cursor=@", p ? p->cursor : 0, " kind=", it ? kind_name(*it) : std::string_view("-"));
   out.cat(" editing=", ms.editing() ? 1 : 0, " line=[");
-  if (it) {
-    plain_name(it->label, out);
-    FixedString<160> value;
-    auto vs = value.sink();
-    item_value(*it, vs);
-    if (!value.empty()) {
-      out.cat(' ', value.view());
-    }
-  }
+  if (it)
+    item_line(*it, out);
   out.cat("]\n");
 }
 

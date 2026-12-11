@@ -494,7 +494,11 @@ int main() {
   run_script("menu\nopen cheats\nmenu whatever\n");
   out_has(" 1 ok menu closed\n");
   out_has(" 2 ok open cheats\n");
-  out_has(" 3 ok menu open path=[cheats] cursor=@");
+  out_has(" 3 ok menu open path=[cheats] cursor=@0 kind=check editing=0 line=[\x01\x03infinite magic]\n");
+  run_script("open cheats/speed\nmenu\nopen cheats/rupees\nmenu\nopen\nmenu\n");
+  out_has(" 2 ok menu open path=[cheats] cursor=@1 kind=option editing=0 line=[speed  < fast >]\n");
+  out_has(" 4 ok menu open path=[cheats] cursor=@2 kind=number editing=0 line=[rupees  < 4 > / 999]\n");
+  out_has(" 6 ok menu open path=[] cursor=@0 kind=menu editing=0 line=[cheats >]\n");
   menu_system().set_open(false);
 
   // onerr stop: the first failing line ends the script (and what it waits for); onerr go: on.
