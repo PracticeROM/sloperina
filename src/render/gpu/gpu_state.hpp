@@ -216,7 +216,10 @@ inline constinit NvnObj g_depth{};
 inline constinit NvnVertexAttribState g_attribs[2]{};
 inline constinit NvnVertexStreamState g_streams[1]{};
 
-inline constinit std::array<AtlasEntry, 512> g_atlas_map{};
+// gz's glyph map: 2048 hash slots (a power of two), filled to 3/4 at most.
+inline constexpr usize kAtlasSlots = 2048;
+inline constinit std::array<AtlasEntry, kAtlasSlots * 3 / 4> g_atlas_map{};
+inline constinit std::array<u16, kAtlasSlots> g_atlas_index{};  // an entry of g_atlas_map plus one, 0: empty
 inline constinit usize g_atlas_count = 0;
 // The atlas ran out of room: started afresh at the next frame, once the GPU is done with it.
 inline constinit bool g_atlas_full = false;

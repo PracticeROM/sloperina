@@ -46,6 +46,36 @@ namespace gpu {
 
 void mark_dirty(i32 ay, i32 h) noexcept;
 
+namespace {
+
+usize atlas_hash(u32 key) noexcept {
+  const u32 h = key * 2654435761u;
+  return (h ^ h >> 15) & (kAtlasSlots - 1);
+}
+
+const AtlasEntry* atlas_find(u32 key) noexcept {
+  for (usize probe = 0, i = atlas_hash(key); probe < kAtlasSlots; ++probe, i = (i + 1) & (kAtlasSlots - 1)) {
+    const u16 at = g_atlas_index[i];
+    if (at == 0)
+      return nullptr;
+    if (g_atlas_map[at - 1u].key == key)
+      return &g_atlas_map[at - 1u];
+  }
+  return nullptr;
+}
+
+// A new entry for `key` (alloc_atlas_slot has made sure there's room).
+AtlasEntry& atlas_add(u32 key) noexcept {
+  const usize n = g_atlas_count++;
+  usize i = atlas_hash(key);
+  while (g_atlas_index[i] != 0)
+    i = (i + 1) & (kAtlasSlots - 1);
+  g_atlas_index[i] = static_cast<u16>(n + 1);
+  return g_atlas_map[n];
+}
+
+}  // namespace
+
 // Shelf-allocates a w x h slot (plus a 1px gutter, cleared); false when the atlas is full (it
 // starts afresh at the next frame: reset_full_atlas).
 bool alloc_atlas_slot(i32 w, i32 h, i32& ax, i32& ay) noexcept {
@@ -80,6 +110,7 @@ void reset_full_atlas() noexcept {
   if (!g_atlas_full)
     return;
   g_atlas_count = 0;
+  g_atlas_index.fill(0);
   g_atlas_cx = 1;
   g_atlas_cy = 1;
   g_atlas_row_h = 0;
@@ -95,10 +126,8 @@ void mark_dirty(i32 ay, i32 h) noexcept {
 const AtlasEntry* get_or_paint_shape(u32 key, i32 w, i32 h,
                                      void (*paint)(u8* staging_base, i32 ax, i32 ay, i32 w,
                                                    i32 h) noexcept) noexcept {
-  for (usize i = 0; i < g_atlas_count; ++i) {
-    if (g_atlas_map[i].key == key)
-      return &g_atlas_map[i];
-  }
+  if (const AtlasEntry* found = atlas_find(key))
+    return found;
   if (w <= 0 || h <= 0 || w >= kAtlasW - 4 || h >= kAtlasH - 4)
     return nullptr;
   i32 ax, ay;
@@ -108,7 +137,7 @@ const AtlasEntry* get_or_paint_shape(u32 key, i32 w, i32 h,
   paint(g_data_mem.data() + g_off_staging, ax, ay, w, h);
   mark_dirty(ay, h);
 
-  AtlasEntry& e = g_atlas_map[g_atlas_count++];
+  AtlasEntry& e = atlas_add(key);
   e = AtlasEntry{key, ax, ay, w, h};
   return &e;
 }
@@ -117,10 +146,8 @@ const AtlasEntry* get_or_paint_shape_arg(
     u32 key, i32 w, i32 h,
     void (*paint)(u8* staging_base, i32 ax, i32 ay, i32 w, i32 h, const void* arg) noexcept,
     const void* arg) noexcept {
-  for (usize i = 0; i < g_atlas_count; ++i) {
-    if (g_atlas_map[i].key == key)
-      return &g_atlas_map[i];
-  }
+  if (const AtlasEntry* found = atlas_find(key))
+    return found;
   if (w <= 0 || h <= 0 || w >= kAtlasW - 4 || h >= kAtlasH - 4)
     return nullptr;
   i32 ax, ay;
@@ -130,7 +157,7 @@ const AtlasEntry* get_or_paint_shape_arg(
   paint(g_data_mem.data() + g_off_staging, ax, ay, w, h, arg);
   mark_dirty(ay, h);
 
-  AtlasEntry& e = g_atlas_map[g_atlas_count++];
+  AtlasEntry& e = atlas_add(key);
   e = AtlasEntry{key, ax, ay, w, h};
   return &e;
 }
@@ -209,10 +236,8 @@ constexpr f32 kShadowAlpha = 0.55f;
 // a = g + s (1 - g): the texel's luminance is g / a and its coverage a. `plain`: the glyph alone.
 const AtlasEntry* atlas_glyph(const RasterGlyph& rg, bool plain) noexcept {
   const u32 key = plain ? rg.key | kPlainGlyph : rg.key;
-  for (usize i = 0; i < g_atlas_count; ++i) {
-    if (g_atlas_map[i].key == key)
-      return &g_atlas_map[i];
-  }
+  if (const AtlasEntry* found = atlas_find(key))
+    return found;
   if (!rg.bitmap || rg.w <= 0 || rg.h <= 0)
     return nullptr;
   const i32 em = static_cast<i32>((rg.key >> 20) & 0xFFu);
@@ -242,7 +267,7 @@ const AtlasEntry* atlas_glyph(const RasterGlyph& rg, bool plain) noexcept {
     }
   }
   mark_dirty(ay, ph);
-  AtlasEntry& e = g_atlas_map[g_atlas_count++];
+  AtlasEntry& e = atlas_add(key);
   e = AtlasEntry{key, ax, ay, pw, ph};
   return &e;
 }
