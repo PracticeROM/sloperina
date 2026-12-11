@@ -1563,7 +1563,7 @@ bool InventoryFeature::remote_remove(std::string_view args, StringSink& out) noe
 bool InventoryFeature::remote_equip(std::string_view args, StringSink& out) noexcept {
   std::string_view rest = args;
   const std::string_view slot = next_token(rest);
-  const std::string_view item = next_token(rest).substr(0, 63);
+  const std::string_view item = sv_slice(next_token(rest), 0, 63);
   if (!iequals(slot, "shield") || item.empty() || !game::pouch_equip_shield_now(item))
     return app::reply_err(out, "equip: shield <actor name> (Weapon_Shield_Deku, _Hylian, _Mirror), "
                                "Link's gear found");
