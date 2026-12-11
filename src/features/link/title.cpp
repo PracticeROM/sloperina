@@ -98,7 +98,7 @@ std::string_view TitleFeature::begin() noexcept {
     warp_feature().cancel();  // armed for the next exit: nothing will load until Link takes one
   status_ = Status::Pending;
   status_text_ = "on the way to the title screen";
-  platform::log_raw("title: going");
+  platform::log_printf("title: going");
   return {};
 }
 

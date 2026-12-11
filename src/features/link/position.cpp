@@ -108,7 +108,8 @@ void PositionFeature::save_now() noexcept {
   slot_.map.assign(game::current_map().view());
   saved_ = true;
   active_ = slot_;
-  platform::log_raw("position saved");
+  platform::log_printf("position saved: %.3f %.3f %.3f facing %.3f,%.3f in %s", slot_.x, slot_.y, slot_.z,
+                       slot_.fx, slot_.fz, slot_.map.c_str());
   render::post_notice("position saved");
 }
 
