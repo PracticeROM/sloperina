@@ -90,7 +90,7 @@ uptr resolve_camera(uptr* actor_out) noexcept {
   const char* why = "not known for this build";
   uptr camera_c = 0, holder = 0, holder_actor = 0, chosen_actor = 0, link = 0;
   if (env.build->player_camera_holder) {
-    const uptr slot_p = ptr(env.main_base + *env.build->player_camera_holder);
+    const uptr slot_p = ptr(env.main_base + env.build->player_camera_holder);
     holder = slot_p && mapped(slot_p, 8) ? ptr(slot_p) : 0;
     holder_actor = holder ? memfile_handle_actor(mem(), holder + 0x38u) : 0;
     camera_c = camera_component(holder_actor, why);
@@ -359,7 +359,7 @@ bool memfile_camera_arrive() noexcept {
   const uptr followed = ptr(camera_c + 0x38);
   if (!followed || (followed & 7u) || !mapped(followed, 0xC8))
     return false;
-  game::call_game<void(uptr)>(env.main_base, *env.build->player_camera_arrive, camera_c);
+  game::call_game<void(uptr)>(env.main_base, env.build->player_camera_arrive, camera_c);
   return true;
 }
 

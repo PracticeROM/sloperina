@@ -537,8 +537,8 @@ void init_env() {
   set_req(g_build.vt_int_field, off_of(gd_mgr_mem));
   set_req(g_build.gd_setint, off_of(reinterpret_cast<const void*>(&fake_gd_setint)));
   g_build.gd_getint = std::nullopt;
-  g_build.player_camera_holder = off_of(&g_slots.cam_holder_ptr);
-  g_build.player_camera_arrive = off_of(reinterpret_cast<const void*>(&fake_camera_arrive));
+  set_req(g_build.player_camera_holder, off_of(&g_slots.cam_holder_ptr));
+  set_req(g_build.player_camera_arrive, off_of(reinterpret_cast<const void*>(&fake_camera_arrive)));
   g_build.link_paths = {};
   g_build.link_paths[0] = {off_of(&g_slots.link_holder_ptr), 0};
 

@@ -1034,7 +1034,7 @@ int cucco_trigger_drown_interrupt(uptr actor, uptr bsa, const MemfileCucco& c, i
         if (g_hooks && g_hooks->ai_ctrl_update)
           g_hooks->ai_ctrl_update(intseq, dt0, dt1);
         else
-          game::call_game<void(uptr, f32, f32)>(main_base(), *build().ai_controller_update, intseq, dt0, dt1);
+          game::call_game<void(uptr, f32, f32)>(main_base(), build().ai_controller_update, intseq, dt0, dt1);
 
         if (vflag_p)
           wr<u8>(vflag_p, orig_vflag);
@@ -1330,7 +1330,7 @@ uptr camera_actor() noexcept {
     return vt >= env.main_base && vt - env.main_base < kMainVtableMax;
   };
   if (env.build->player_camera_holder) {
-    const uptr slot_p = ptr(env.main_base + *env.build->player_camera_holder);
+    const uptr slot_p = ptr(env.main_base + env.build->player_camera_holder);
     const uptr holder = slot_p && mapped(slot_p, 8) ? ptr(slot_p) : 0;
     const uptr holder_actor = holder ? memfile_handle_actor(mem(), holder + 0x38u) : 0;
     if (camera_ok(holder_actor))
@@ -2121,7 +2121,7 @@ void drop_link_held_actor() noexcept {
     if (g_hooks && g_hooks->lifter_drop)
       (void)g_hooks->lifter_drop(lifter, 0, 1.0f, 0.0f);
     else
-      (void)game::call_game<bool(uptr, int, f32, f32)>(env.main_base, *env.build->lifter_drop, lifter, 0, 1.0f, 0.0f);
+      (void)game::call_game<bool(uptr, int, f32, f32)>(env.main_base, env.build->lifter_drop, lifter, 0, 1.0f, 0.0f);
   }
 }
 
