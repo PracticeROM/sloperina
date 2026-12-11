@@ -197,10 +197,8 @@ void emit_splash_and_logs_gpu(const SplashState& splash, const LogFrame& logs,
                         static_cast<f32>(e.max_frames - solid),
                     0.0f, 1.0f);
     cur_bottom -= row_h;
-    // As gz's grid sets it: right-aligned by its cells (8 font pixels a character, a cell of the
-    // panel's margin after it), the game's narrower type starting at its first cell.
-    const f32 cells = static_cast<f32>(t.size() + 1) * 8.0f * fp_px;
-    push_text(static_cast<f32>(tex_w) - margin - cells, cur_bottom, t, FontFace::Regular, px_h,
+    const f32 tw = measure_text(t, FontFace::Regular, px_h);
+    push_text(static_cast<f32>(tex_w) - margin - tw, cur_bottom, t, FontFace::Regular, px_h,
               rgb_to_gpu(e.rgb ? e.rgb : kLogRgb, fade));
   }
 
