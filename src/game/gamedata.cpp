@@ -231,6 +231,12 @@ bool GameData::game_paused(bool* is_pause, i32* pause_requests) const noexcept {
   return pause || reqs > 0;
 }
 
+bool GameData::game_pausing() const noexcept {
+  constexpr u32 kSeqIsPrePause = "Sequence_IsPreGamePause"_mmh3;
+  constexpr u32 kSeqPrePauseReq = "Sequence_PreGamePauseRequestCount"_mmh3;
+  return get_bool(kSeqIsPrePause).value_or(false) || get_int(kSeqPrePauseReq).value_or(0) > 0;
+}
+
 std::string_view GameData::menu_screen_name() const noexcept {
   constexpr u32 kMenuScreen = 0x578D41E1u;
   static constexpr auto kNames = make_named_hashes(std::to_array<std::string_view>({

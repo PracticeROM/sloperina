@@ -169,6 +169,8 @@ class GameData {
 
   // Game pause & menu screen state queries.
   bool game_paused(bool* is_pause = nullptr, i32* pause_requests = nullptr) const noexcept;
+  // The pause screen opening (Sequence_IsPreGamePause, or Sequence_PreGamePauseRequestCount > 0).
+  bool game_pausing() const noexcept;
   bool game_menu_screen() const noexcept;
   std::string_view menu_screen_name() const noexcept;
 
