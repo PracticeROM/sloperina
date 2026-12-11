@@ -202,7 +202,7 @@ void test_old_file() {
   for (const auto key : {"hitboxes", "guard_vision", "interaction_ranges", "airwalls_xray",
                          "enemy_health_xray", "lank", "no_void_outs", "hs_force", "memfile_session"})
     assert(!value_of(out, key));
-  assert(out.find("fa_buffer_input=1\n") > out.find("bind_freecam="));
+  assert(!value_of(out, "fa_buffer_input"));
 
   // A change with the menu open waits for it to close; a changed bind doesn't.
   features::warp_feature().arrival_cutscenes = false;

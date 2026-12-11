@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <span>
 
 #include "app/runtime.hpp"
@@ -14,11 +15,23 @@
 #include "app/ui/menu.hpp"
 #include "app/ui/osk.hpp"
 #include "build_info.hpp"
+#include "features/debug/actors_menu.hpp"
+#include "features/debug/flaglog.hpp"
+#include "features/debug/freecam.hpp"
+#include "features/debug/placer.hpp"
+#include "features/link/hsstore.hpp"
+#include "features/link/levitate.hpp"
+#include "features/link/ragdoll.hpp"
+#include "features/link/title.hpp"
+#include "features/saves/savebackup.hpp"
+#include "features/views/markers.hpp"
+#include "features/views/watches.hpp"
 #include "game/builds.hpp"
 #include "game/camera.hpp"
 #include "game/env.hpp"
 #include "game/game_patch.hpp"
 #include "game/gamedata.hpp"
+#include "game/link.hpp"
 #include "game/nav_state.hpp"
 #include "game/pause_mgr.hpp"
 #include "game/patch_abi.hpp"
@@ -87,7 +100,7 @@ const char* verify_patch(uptr main_base, const game::BuildOffsets& build) noexce
   const uptr stub_addr = main_base + build.cave_start + game::kStubOffset;
   auto site_insn = mem.read<u32>(site_addr);
   if (!site_insn.has_value() || *site_insn != encode_branch(site_addr, stub_addr))
-    return "frame site not patched";
+    return "frame site not patched (another mod on the same site, e.g. ootmenu?)";
 
   const uptr slot = main_base + build.hook_slot;
   auto slot_val = mem.read<uptr>(slot);
@@ -167,15 +180,56 @@ void register_root_categories(MenuBuilder& root) noexcept {
   constexpr auto noop = [](MenuBuilder&) noexcept {};
   for (const RootCategory& c : kRootCategories) {
     root.submenu(c.name, [&c, noop](MenuBuilder& cat) noexcept {
-      for (const std::string_view page : c.pages)
+      for (const std::string_view page : c.pages) {
+        // beta: only where the game's file hooks went in (lank.cpp's on_menu adds it then)
+        if (page == "lank / lonk mode (beta)" && !game::game_patch_available())
+          continue;
         cat.submenu(page, noop);
+      }
     });
+  }
+}
+
+// The languages the menu offers: English and those whose file was found, and each one's index in
+// kLangCodes.
+constinit std::array<std::string_view, kLangCodes.size()> g_lang_menu_names{};
+constinit std::array<i32, kLangCodes.size()> g_lang_menu_codes{};
+constinit usize g_lang_menu_count = 0;
+
+void find_menu_languages() noexcept {
+  const auto names = lang_names();
+  g_lang_menu_count = 0;
+  for (usize i = 0; i < kLangCodes.size() && i < names.size(); ++i) {
+    if (!lang_found(i))
+      continue;
+    g_lang_menu_names[g_lang_menu_count] = names[i];
+    g_lang_menu_codes[g_lang_menu_count] = static_cast<i32>(i);
+    ++g_lang_menu_count;
   }
 }
 
 void build_menu_settings(MenuBuilder& ms_sub) noexcept {
   auto& cs = core_settings();
-  ms_sub.setting_choice("language", cs.lang_index, kLangCodes, reload_language)
+  find_menu_languages();
+  ms_sub
+      .choice(
+          "language",
+          []() noexcept -> i32 {
+            for (usize i = 0; i < g_lang_menu_count; ++i) {
+              if (g_lang_menu_codes[i] == core_settings().lang_index)
+                return static_cast<i32>(i);
+            }
+            return 0;
+          },
+          [](i32 i) noexcept {
+            core_settings().lang_index =
+                (i >= 0 && static_cast<usize>(i) < g_lang_menu_count) ? g_lang_menu_codes[static_cast<usize>(i)] : 0;
+          },
+          std::span<const std::string_view>(g_lang_menu_names.data(), g_lang_menu_count),
+          []() noexcept {
+            core_settings().dirty = true;
+            reload_language();
+          })
       .hint("files in sd:/sloperinaGZ/lang (see lang/template.json)")
       .choice(
           "size",
@@ -212,11 +266,9 @@ void build_frame_advance_settings(MenuBuilder& fa) noexcept {
   auto& cs = core_settings();
   fa.heading("frame advance options")
       .setting_toggle("enabled", cs.frame_advance)
-      .hint("in game, tap {bind_advance}: pause; tap: a frame; hold: frames; {bind_run}: run (settings > rebind commands)")
+      .hint("in game, tap {advance}: pause; tap: a frame; hold: frames; {run}: run (settings > rebind commands)")
       .setting_toggle("in pause screen", cs.frame_advance_in_pause)
-      .hint("lets {bind_advance} start frame advance in the game's pause screen (off: the game gets it)")
-      .setting_toggle("buffer input", cs.fa_buffer_input)
-      .hint("buttons pressed while paused reach the game on the next frame")
+      .hint("lets {advance} start frame advance in the game's pause screen (off: the game gets it)")
       .setting_toggle("pause icon", cs.pause_display)
       .hint("gz's pause display at the top left while paused")
       .end_group();
@@ -270,49 +322,113 @@ void build_menu_tree() noexcept {
   ms.finalize_pages();
 }
 
-void first_frame() noexcept {
-  platform::log_printf("running C++23 MVP (%s) on game %.*s (patch v%u, main 0x%llx)",
-                       kBuildVersion, static_cast<int>(g_runtime.build->version.size()),
-                       g_runtime.build->version.data(), game::kPatchVersion,
-                       static_cast<unsigned long long>(g_runtime.main_base));
+// gz's start-up splash (bottom right): shown for 8 s from the settings' load, in the notices' place.
+constexpr i32 kSplashFrames = 8 * 60;
+constexpr i32 kSplashFadeFrames = 30;
+constinit i32 g_splash_frames = 0;  // left to show
+constinit FixedString<64> g_splash_date{};
+constinit FixedString<96> g_splash_prompt{};
 
-  (void)load_settings(platform::sd_fs());
-  reload_language();
-  (void)render::ui_shader_load();
-  (void)render::game_font_load();
-  for_each_feature([](Feature& f) { f.on_init(); });
-  build_menu_tree();
+void start_splash() noexcept {
+  std::array<char, 96> buf{};
+  std::snprintf(buf.data(), buf.size(), lang_table().translate_fmt("Build Date: %s").data(), kBuildWhen);
+  g_splash_date.assign(buf.data());
+  const auto bind = format_bind(binds().bind(Command::MenuOpen));  // the settings are loaded by now
+  std::snprintf(buf.data(), buf.size(), lang_table().translate_fmt("%s: open the menu").data(), bind.c_str());
+  g_splash_prompt.assign(buf.data());
+  g_splash_frames = kSplashFrames;
 }
 
-// Menu-group binds work only while the menu (or the on-screen keyboard) has the input, all others
-// only while it doesn't; frame advance additionally needs its setting.
-void sync_bind_enables(BindManager& bm, bool menu_open) noexcept {
-  for (const CommandMeta& meta : kCommandMeta) {
-    const bool is_menu_cmd = meta.group == CommandGroup::Menu;
-    bm.set_enabled(meta.id, is_menu_cmd ? menu_open : !menu_open);
-  }
-  bm.set_enabled(Command::MenuOpen, true);
-  const bool fa = core_settings().frame_advance && !menu_open;
-  bm.set_enabled(Command::FrameAdvance, fa);
-  bm.set_enabled(Command::FrameRun, fa);
+void first_frame() noexcept {
+  (void)load_settings(platform::sd_fs());
+  reload_language();
+  (void)render::game_font_load();
+  (void)render::ui_shader_load();
+  platform::log_printf("running on game %.*s (patch v%d, main %#lx)",
+                       static_cast<int>(g_runtime.build->version.size()), g_runtime.build->version.data(),
+                       static_cast<int>(game::kPatchVersion), static_cast<unsigned long>(g_runtime.main_base));
+  for_each_feature([](Feature& f) { f.on_init(); });
+  build_menu_tree();
+  start_splash();
 }
 
 bool menu_has_input(MenuSystem& ms) noexcept { return ms.is_open() || ui::osk().active(); }
 
+bool placer_on() noexcept { return features::placer_feature().mode != features::PlacerMode::Off; }
+bool freecam_on() noexcept { return features::freecam_feature().enabled; }
+
+// Which commands apply, before the controller is read: the menu's own while it's open, the rest
+// while it's closed; frame advance's while it's on (run also with the menu open: it's how a paused
+// game goes on); levitate's toggle while levitate is. Showing the menu always. While the actor placer
+// or browser has the controller, or the free camera, none of the others: their buttons are their own
+// until B leaves them (the free camera's bind still turns it off).
+void command_context(BindManager& bm, bool open) noexcept {
+  const auto& cs = core_settings();
+  const bool placing = (placer_on() || freecam_on()) && !open;
+  for (const CommandMeta& meta : kCommandMeta)
+    bm.set_enabled(meta.id, meta.group == CommandGroup::Menu ? open : !open && !placing);
+  bm.set_enabled(Command::MenuOpen, true);
+  bm.set_enabled(Command::FrameAdvance, cs.frame_advance && !open && !placer_on());  // (the free camera's too)
+  bm.set_enabled(Command::FrameRun, cs.frame_advance && !placing);
+  bm.set_enabled(Command::Levitate, features::levitate_feature().enabled && !open && !placing);
+  bm.set_enabled(Command::Freecam, !open);  // its own bind turns it off again
+}
+
+// Opens, closes and drives the menu (or the on-screen keyboard).
+void menu_controls(BindManager& bm, MenuSystem& ms, const platform::NpadInput& inp) noexcept {
+  bool toggled = false;
+  if (!bm.is_recording() && bm.triggered(Command::MenuOpen)) {
+    ms.toggle_open();  // the open command toggles it
+    toggled = true;
+  }
+  if (ui::osk().active())
+    (void)ui::osk().update_binds(bm);
+  else if (ms.is_open() && !toggled)
+    ms.handle_binds(bm, inp.held(), inp.pressed());
+}
+
+void close_menu(MenuSystem& ms) noexcept {
+  ui::osk().close();
+  ms.set_open(false);
+}
+
 // --- Frame advance ---------------------------------------------------------------------------
 //
-// A tap of FrameAdvance (menu closed) holds the game thread in this hook; each further tap lets
-// exactly one frame through, FrameRun lets the game run again. While held, the menu, remote
-// scripts and on_pause_tick() keep running. Unless "in pause screen" is set, the game's own pause
-// screen keeps the button and FA can't start. With "buffer input", buttons pressed and stick
-// directions held while paused are forced into the frame let through. A camera
-// tool (Feature::wants_world_freeze) needs frames drawn, so while one is active the game runs with
-// its world stopped by the PauseMgr instead of being held.
+// With it on (settings > frame advance), a tap of its command (L unless rebound; menu closed)
+// pauses the game: this hook holds the game's thread, as a debugger's breakpoint would. While held,
+// a tap lets one frame through, holding it lets frames through one after another, and run again
+// (L + L3) lets it run; the menu still works, and the game's last picture is presented with the
+// menu and overlays drawn on it afresh. A bind of one button is never seen by the game while it's
+// on. A press that another button cancels (a shortcut starting with the same button) isn't a tap.
+// While the game's own pause is on, the button is the game's and can't start frame advance, unless
+// "in pause screen" is ticked; once held, stepping into the pause screen still works. What's
+// pressed while held reaches the game on the frame let through. A camera tool (the free camera,
+// the placer) needs frames drawn: while one is on, the game runs with its world stopped by the
+// PauseMgr instead of being held.
+
+// Held (not as a shortcut) this long, the button advances a frame every kFaRepeatMs until let go.
+constexpr u64 kFaHoldMs = 400;
+constexpr u64 kFaRepeatMs = 66;
+// While the menu is open, on the frame it closes, until the button is let go and for this long
+// after, the button isn't frame advance's (the menu uses it too).
+constexpr u64 kFaAfterMenuMs = 250;
+// While held, how long to sleep between polls of the controller (about one 60 Hz frame).
+constexpr i64 kFaPollNs = 16 * 1000 * 1000;
 
 struct FrameAdvanceState {
   bool paused = false;
-  bool by_remote = false;  // held by a script's pause or step, frame advance's setting aside
-  bool tool_frozen = false;
+  bool by_remote = false;     // held by a script's pause or step, frame advance's setting aside
+  bool button_down = false;   // the button went down and hasn't been let go yet
+  bool not_a_tap = false;     // something else was pressed while it was down
+  bool repeating = false;     // held long enough that it's stepping frames on its own
+  bool menu_was_open = false;  // the menu was open at the start of this frame
+  bool blocked_after_menu = false;
+  bool tools_frozen = false;   // a camera tool: the world stopped instead of the game held
+  bool tools_ending = false;   // the tool was left: one more frame, so the picture held is the game's
+  bool tools_stepped = false;  // the button, with the free camera: this frame plays, the world going
+  u64 button_down_at = 0;
+  u64 last_repeat_at = 0;
+  u64 menu_closed_at = 0;
   u32 buffered_buttons = 0;
   platform::StickOverride buffered_sticks{};
 };
@@ -322,15 +438,76 @@ constinit FrameAdvanceState g_fa{};
 constexpr i32 kFaStickDeadzone = 6000;
 constexpr u32 kFaButtonBits = 0xFFFFu;  // the buttons, not the stick-direction bits above them
 
-bool camera_tool_active() noexcept {
-  return any_feature([](const Feature& f) { return f.wants_world_freeze(); });
+enum class FaEvent : u8 {
+  Nothing,
+  Tap,     // pressed and let go on its own
+  Run,     // run again
+  Repeat,  // held while paused: another frame
+};
+
+FaEvent fa_read_button(const BindManager& bm, u32 held, bool menu_open) noexcept {
+  const u32 button = bm.mask(Command::FrameAdvance);
+  const u64 ticks_per_ms = platform::svc::tick_freq() / 1000;
+  const u64 now = platform::svc::tick();
+
+  // the menu's, the placer's (its L and R are its own); the free camera's only with frame advance off
+  if (menu_open || g_fa.menu_was_open || placer_on() || (freecam_on() && !core_settings().frame_advance)) {
+    g_fa.button_down = false;
+    g_fa.blocked_after_menu = true;
+    g_fa.menu_closed_at = now;
+    return FaEvent::Nothing;
+  }
+  if (g_fa.blocked_after_menu) {
+    if ((held & button) != 0 || now - g_fa.menu_closed_at < kFaAfterMenuMs * ticks_per_ms)
+      return FaEvent::Nothing;
+    g_fa.blocked_after_menu = false;
+  }
+
+  if (bm.triggered(Command::FrameRun)) {
+    g_fa.not_a_tap = true;
+    return FaEvent::Run;
+  }
+  if (bm.triggered(Command::FrameAdvance)) {
+    g_fa.button_down = true;
+    g_fa.not_a_tap = false;
+    g_fa.button_down_at = platform::svc::tick();
+    g_fa.repeating = false;
+  }
+  if (!g_fa.button_down)
+    return FaEvent::Nothing;
+  if (bm.cancelled(Command::FrameAdvance))  // another button: a shortcut, or the run command
+    g_fa.not_a_tap = true;
+
+  if (!bm.active(Command::FrameAdvance)) {
+    if (g_fa.not_a_tap && (held & button) != 0)
+      return FaEvent::Nothing;  // after a shortcut: over once its buttons are let go
+    const bool tap = !g_fa.not_a_tap && !g_fa.repeating;  // a hold already advanced: no extra frame
+    g_fa.button_down = false;
+    g_fa.repeating = false;
+    return tap ? FaEvent::Tap : FaEvent::Nothing;
+  }
+
+  // Held: after kFaHoldMs, a frame every kFaRepeatMs (only while paused).
+  const bool held_long_enough = now - g_fa.button_down_at >= kFaHoldMs * ticks_per_ms;
+  const bool repeat_due = !g_fa.repeating || now - g_fa.last_repeat_at >= kFaRepeatMs * ticks_per_ms;
+  if (g_fa.paused && !g_fa.not_a_tap && held_long_enough && repeat_due) {
+    g_fa.repeating = true;
+    g_fa.last_repeat_at = now;
+    return FaEvent::Repeat;
+  }
+  return FaEvent::Nothing;
 }
 
-void fa_buffer_input(const platform::NpadInput& inp, const BindManager& bm) noexcept {
+// What's pressed while held goes to the game on the frame let through: every button pressed (not
+// frame advance's, nor run's while they're all held), and each stick's last direction away from
+// the middle.
+void fa_buffer_input(const platform::NpadInput& inp, const BindManager& bm, bool menu_open) noexcept {
+  if (menu_open)  // what's pressed for the menu isn't for the game
+    return;
   const u32 held = inp.held();
   u32 for_game = held & ~bm.mask(Command::FrameAdvance) & kFaButtonBits;
   if (bm.held(Command::FrameRun, held))
-    for_game &= ~bm.mask(Command::FrameRun);
+    for_game &= ~bm.mask(Command::FrameRun);  // "run", not something for the game
   g_fa.buffered_buttons |= for_game;
 
   auto deflected = [](i32 x, i32 y) noexcept {
@@ -351,6 +528,7 @@ void fa_buffer_input(const platform::NpadInput& inp, const BindManager& bm) noex
   }
 }
 
+// Hands the buffered input to the game for the one frame let through.
 void fa_release_buffered_input(platform::InputArbitrator& arb) noexcept {
   arb.force_buttons = g_fa.buffered_buttons;
   arb.force_sticks = g_fa.buffered_sticks;
@@ -363,118 +541,231 @@ bool game_paused() noexcept {
   return gd.has_value() && gd->game_paused();
 }
 
-// Decides whether frame advance pauses / runs this frame, and stops or restarts the world for a
-// camera tool. Returns true if the game thread should be held.
-bool fa_update(const BindManager& bm, bool menu_open) noexcept {
-  const auto& cs = core_settings();
-  auto& remote = remote_controller();
-  // A script's run lets the world go when a camera tool has it stopped.
-  if (g_fa.paused && remote.take_run())
-    g_fa.paused = false;
-  // A script's pause: this frame goes through, the game is held from the next.
-  if (remote.take_pause() && !g_fa.paused) {
-    g_fa.paused = true;
-    g_fa.by_remote = true;
-    return false;
-  }
-  if (!g_fa.paused)
-    g_fa.by_remote = false;
-  if (!cs.frame_advance && !g_fa.by_remote) {
-    g_fa.paused = false;
-  } else if (!menu_open && cs.frame_advance) {
-    if (bm.triggered(Command::FrameRun))
-      g_fa.paused = false;
-    else if (bm.triggered(Command::FrameAdvance) && (g_fa.paused || cs.frame_advance_in_pause ||
-                                                     !game_paused()))
-      g_fa.paused = true;
-  }
-
-  const bool tool_wanted = g_fa.paused && camera_tool_active();
-  if (tool_wanted && !g_fa.tool_frozen && game::pause_freeze(true)) {
-    g_fa.tool_frozen = true;
-    platform::log_raw("frame advance: camera tool, world stopped");
-  } else if (!tool_wanted && g_fa.tool_frozen) {
-    (void)game::pause_freeze(false);
-    g_fa.tool_frozen = false;
-  }
-  if (g_fa.tool_frozen)
-    remote.paused_by_tool();
-  render::nvn_freeze(g_fa.paused);  // paused: the picture of each frame let through is kept
-  return g_fa.paused && !g_fa.tool_frozen;
+// The pause icon as frame advance sets it, on the picture published last (the game presents after
+// this hook returns).
+void show_pause_icon(bool on) noexcept {
+  auto& buf = render::cpu_ui_channel().write_buf_carry();
+  buf.pause_icon.visible = on && core_settings().pause_display;
+  buf.pause_icon.stepping = false;
+  render::cpu_ui_channel().publish();
 }
 
+void fa_unpause() noexcept {
+  g_fa.paused = false;
+  show_pause_icon(false);
+}
+
+bool fa_tool_wanted() noexcept { return placer_on() || freecam_on(); }
+
+// fa_frame's first step: true while this frame goes through with the world stopped for a tool.
+bool fa_tools_frame(BindManager& bm, platform::NpadInput& inp, bool menu_open) noexcept {
+  if (!g_fa.tools_frozen)
+    return false;
+  const auto& cs = core_settings();
+  if (g_fa.tools_stepped) {  // the frame let through has played: stopped again (at once: the next is)
+    (void)game::pause_freeze(true);
+    g_fa.tools_stepped = false;
+  }
+  // a script's run lets frame advance go (run again's bind waits: its L3 is the free camera's)
+  if (g_fa.paused && (cs.frame_advance || g_fa.by_remote) && remote_controller().take_run())
+    fa_unpause();
+  if (g_fa.paused && (cs.frame_advance || g_fa.by_remote) && fa_tool_wanted()) {
+    g_fa.tools_ending = false;
+    // With the free camera (not the placer, whose L and R are its own), the button works as while
+    // held: a tap lets one frame play, held they play one after another; the world goes for that
+    // one frame (the freeze lowered now and raised again at the next frame's hook).
+    if (cs.frame_advance && freecam_on() && !placer_on()) {
+      if (bind_length(bm.bind(Command::FrameAdvance)) == 1)
+        inp.arbitrator().hide_from_game |= bm.mask(Command::FrameAdvance);
+      const FaEvent event = fa_read_button(bm, inp.held(), menu_open);
+      if ((event == FaEvent::Tap || event == FaEvent::Repeat) && game::pause_freeze(false))
+        g_fa.tools_stepped = true;
+    }
+    return true;
+  }
+  if (g_fa.paused && !g_fa.tools_ending) {
+    g_fa.tools_ending = true;
+    return true;
+  }
+  (void)game::pause_freeze(false);
+  g_fa.tools_frozen = g_fa.tools_ending = false;
+  platform::log_raw("frame advance: the camera tool is done: held again");
+  return false;
+}
+
+void publish_ui_frame(MenuSystem& ms, const BindManager& bm) noexcept;
+
+// Holds the game's thread here while paused, running the menu and the panels, until a frame is let
+// through or the game is set running again.
 void fa_hold_game(platform::NpadInput& inp, BindManager& bm, MenuSystem& ms) noexcept {
   auto& arb = inp.arbitrator();
-  // The frame let through has played: its buffered input is done with.
-  arb.clear_force();
-  g_fa.buffered_buttons = 0;
-  g_fa.buffered_sticks = {};
   auto& remote = remote_controller();
+  auto& fs = platform::sd_fs();
+  const u32 presents_at_start = render::nvn_presents();
+  const u32 held_at_start = render::nvn_held_presents();
+  const u64 paused_at = platform::svc::tick();
+  bool logged = false;
+  bool shown = false;  // our own presents are getting the menu and panels onto the screen
+  // The frame let through has been played: its buffered input is done with.
+  arb.force_active = false;
+  g_fa.buffered_buttons = 0;
+  g_fa.buffered_sticks.left = false;
+  g_fa.buffered_sticks.right = false;
+  // The game presents nothing while it's held here, so the last frame let through is presented by
+  // us (nvn_present_held), with the menu and panels drawn afresh on it each time.
+  show_pause_icon(true);
   if (remote.take_step())  // a script's step of several frames: the next goes straight through
     return;
-
-  while (g_fa.paused && (core_settings().frame_advance || g_fa.by_remote)) {
-    platform::svc::sleep_ns(8'000'000);
+  for (;;) {
+    platform::svc::sleep_ns(kFaPollNs);
     platform::safe_mem().begin_frame();
+    command_context(bm, menu_has_input(ms));
     inp.update();
-    sync_bind_enables(bm, ms.is_open());
     bm.update(inp.held());
     // A script's lines run while the game is held too: its step lets a frame through, with its own
     // input; its run, or remote control turned off while it holds the game, lets the game go on.
-    remote.tick(platform::sd_fs(), arb, true);
+    remote.tick(fs, arb, true);
     if (remote.take_run() ||
         (g_fa.by_remote && !core_settings().frame_advance && !core_settings().remote_control)) {
-      g_fa.paused = false;
+      fa_unpause();
       break;
     }
     if (remote.take_step())
       break;
-    if (!bm.is_recording() && bm.triggered(Command::MenuOpen))
-      ms.toggle_open();
-    inp.set_block_game(true);
-    if (ms.is_open()) {
-      ms.handle_binds(bm, inp.held(), inp.pressed());
-    } else {
-      if (bm.triggered(Command::FrameRun)) {
-        g_fa.paused = false;
-        break;
-      }
-      if (bm.triggered(Command::FrameAdvance)) {
-        if (core_settings().fa_buffer_input)
-          fa_release_buffered_input(arb);
-        break;
-      }
-      if (core_settings().fa_buffer_input)
-        fa_buffer_input(inp, bm);
-    }
-    // A camera tool switched on from the menu: let the game draw with its world stopped.
-    if (camera_tool_active() && game::pause_freeze(true)) {
-      g_fa.tool_frozen = true;
+    // Run again always runs, even with the menu open (it may share a button with it), checked before
+    // the menu gets it. Without our presents a menu opened here can't be seen: it's closed.
+    if (bm.triggered(Command::FrameRun)) {
+      if (menu_has_input(ms) && !shown)
+        close_menu(ms);
+      g_fa.button_down = false;
+      g_fa.repeating = false;
+      g_fa.blocked_after_menu = true;  // letting go of the button isn't a tap
+      g_fa.menu_closed_at = platform::svc::tick();
+      fa_unpause();
+      render::post_notice("frame advance: running");
       break;
     }
-    for_each_feature([](Feature& f) { f.on_pause_tick(); });
-    auto& ui_buf = render::cpu_ui_channel().write_buf_carry();
-    ui_buf.pause_icon.visible = core_settings().pause_display;
-    ui_buf.pause_icon.stepping = false;
-    ms.render(ui_buf.menu, core_settings().menu_scale);
-    render::tick_notices(ui_buf.log_notices);
-    render::cpu_ui_channel().publish();
-    (void)render::nvn_present_held();  // the game presents nothing while held
+    menu_controls(bm, ms, inp);
+    const bool open = menu_has_input(ms);
+    features::actors_menu_feature().on_frame(open);
+    // A camera tool (from the menu, or the free camera's bind): the game goes on with its world stopped.
+    if (!open && bm.triggered(Command::Freecam))
+      (void)features::freecam_feature().set_enabled(true);
+    if (fa_tool_wanted() && game::pause_freeze(true)) {
+      g_fa.tools_frozen = true;
+      g_fa.tools_ending = false;
+      platform::log_raw("frame advance: a camera tool: the world stopped, the game drawing it");
+      break;
+    }
+    // Return to title screen, chosen in the menu, by its bind or by a script: the game is let go to
+    // leave play.
+    if (bm.triggered(Command::Title))
+      (void)features::title_feature().start();
+    if (features::title_feature().active()) {
+      if (menu_has_input(ms) && !shown)
+        close_menu(ms);
+      fa_unpause();
+      break;
+    }
+    const FaEvent event = fa_read_button(bm, inp.held(), menu_has_input(ms));
+    if (event == FaEvent::Run) {
+      fa_unpause();
+      render::post_notice("frame advance: running");
+      break;
+    }
+    if (event == FaEvent::Tap || event == FaEvent::Repeat) {  // one frame, with what was pressed meanwhile
+      fa_release_buffered_input(arb);
+      break;
+    }
+    fa_buffer_input(inp, bm, menu_has_input(ms));
+    features::watches_feature().on_frame(menu_has_input(ms));
+    publish_ui_frame(ms, bm);
+    if (render::nvn_present_held())
+      shown = true;
+    settings_frame(fs, menu_has_input(ms));
+    features::markers_feature().on_frame(menu_has_input(ms));
+    settings_log_frame(fs);
+    // is the picture still presented, by the game or by us?
+    if (!logged && platform::svc::tick() - paused_at > platform::svc::tick_freq()) {
+      logged = true;
+      platform::log_printf("frame advance: %u presents by the game, %u of ours in the first second paused",
+                           static_cast<unsigned>(render::nvn_presents() - presents_at_start),
+                           static_cast<unsigned>(render::nvn_held_presents() - held_at_start));
+    }
   }
-  render::nvn_freeze(g_fa.paused);
+}
+
+// Last in the frame: whether frame advance pauses, holds or lets the game go.
+void fa_frame(platform::NpadInput& inp, BindManager& bm, MenuSystem& ms) noexcept {
+  const auto& cs = core_settings();
+  auto& remote = remote_controller();
+  auto& arb = inp.arbitrator();
+  const bool open = menu_has_input(ms);
+  if (fa_tools_frame(bm, inp, open)) {
+    remote.paused_by_tool();
+    return;
+  }
+  if (remote.take_pause() && !g_fa.paused) {  // a script's pause: as a tap of the button, below
+    g_fa.paused = true;
+    g_fa.by_remote = true;
+    show_pause_icon(true);
+    render::nvn_freeze(true);
+    return;
+  }
+  if (!g_fa.paused)
+    g_fa.by_remote = false;
+  if (!cs.frame_advance && !g_fa.by_remote) {
+    if (g_fa.paused)
+      show_pause_icon(false);
+    g_fa.paused = false;
+    g_fa.button_down = false;
+    arb.force_active = false;
+    render::nvn_freeze(false);
+    return;
+  }
+  if (!g_fa.paused && !cs.frame_advance_in_pause && game_paused()) {
+    // The game's pause screen has the button (as when the menu is open): it isn't frame advance's
+    // until the pause screen has closed and the button has been let go.
+    g_fa.button_down = false;
+    g_fa.blocked_after_menu = true;
+    g_fa.menu_closed_at = platform::svc::tick();
+    return;
+  }
+  if (cs.frame_advance && bind_length(bm.bind(Command::FrameAdvance)) == 1)  // a combo's stay the game's
+    arb.hide_from_game |= bm.mask(Command::FrameAdvance);
+  if (!g_fa.paused)
+    arb.force_active = false;
+  if (!g_fa.paused && cs.frame_advance && fa_read_button(bm, inp.held(), open) == FaEvent::Tap &&
+      !features::title_feature().active()) {
+    g_fa.paused = true;
+    const auto advance = format_bind(bm.bind(Command::FrameAdvance));
+    const auto run = format_bind(bm.bind(Command::FrameRun));
+    render::post_noticef("frame advance: %s a frame, %s to run", advance.c_str(), run.c_str());
+    // The game shows nothing new while it's held, so this frame is let through first, with the
+    // pause icon on it: the screen shows the game is paused (and hasn't crashed). Held from the next.
+    show_pause_icon(true);
+    render::nvn_freeze(true);  // this frame's picture is kept as it's presented: drawn on while held
+    return;
+  }
+  if (g_fa.paused) {
+    fa_hold_game(inp, bm, ms);
+    if (!g_fa.paused)
+      render::nvn_freeze(false);  // running again: the picture's memory goes back
+  }
+}
+
+// settings > menu settings > hide in game menus: the game's own menus are open, or opening.
+// hide over item wheel: the item wheel, which pauses the same way but shows no menu screen.
+bool hud_hidden() noexcept {
+  const auto gd = game::active_gamedata();
+  if (!gd.has_value() || (!gd->game_pausing() && !gd->game_paused()))
+    return false;
+  return gd->game_menu_screen() ? core_settings().hide_in_game_menus : core_settings().hide_over_item_wheel;
 }
 
 void publish_ui_frame(MenuSystem& ms, const BindManager& bm) noexcept {
   const auto& cs = core_settings();
-  const bool wheel_open = game::wheel_phase() > 0;
-  const bool game_menu_up = [&]() noexcept {
-    if (auto gd = game::active_gamedata(); gd.has_value())
-      return gd->game_menu_screen();
-    return false;
-  }();
-  const bool hide_hud = (cs.hide_in_game_menus && game_menu_up) ||
-                        (cs.hide_over_item_wheel && wheel_open);
-
+  const bool open = menu_has_input(ms);
   auto& ui_buf = render::cpu_ui_channel().write_buf();
   ui_buf.opacity = static_cast<f32>(cs.menu_opacity) / 100.0f;
   ui_buf.scale_units = cs.menu_scale;
@@ -486,37 +777,50 @@ void publish_ui_frame(MenuSystem& ms, const BindManager& bm) noexcept {
   ui_buf.input_display.visible = false;
   ui_buf.guide.visible = false;
   ui_buf.splash.visible = false;
+  ui_buf.log_notices.count = 0;
   if (ui::osk().active())
     ui::osk().render(ui_buf.menu);
   else
     ms.render(ui_buf.menu, cs.menu_scale);
   ui_buf.notice.clear();
-  if (!hide_hud)
-    for_each_feature([&](Feature& f) { f.on_ui_frame(ui_buf); });
-  // Camera tools (free camera, placer) hide HUD panels unless asked otherwise; the menu always
-  // shows them so they can be moved.
-  if (!ms.is_open() && camera_tool_active()) {
-    if (!cs.watches_while_exploring)
-      ui_buf.watches.visible = false;
-    if (!cs.input_display_while_exploring)
-      ui_buf.input_display.visible = false;
-  }
-  render::tick_notices(ui_buf.log_notices);
-  // Master startup splash: bottom-right, no background, 8s duration with 30-frame fade-out.
-  constexpr u64 kSplashFrames = 8u * 60u;
-  constexpr u64 kSplashFade = 30u;
-  if (!ms.is_open() && !render::has_active_notices() && g_runtime.frames_run <= kSplashFrames) {
+  for_each_feature([&](Feature& f) { f.on_ui_frame(ui_buf); });
+
+  // The splash in the notices' place while it's shown (they wait behind it, not ageing), even with
+  // the menu open; then the notices.
+  if (g_splash_frames > 0) {
+    --g_splash_frames;
     ui_buf.splash.visible = true;
-    const u64 rem = kSplashFrames - g_runtime.frames_run;
-    ui_buf.splash.alpha =
-        (rem < kSplashFade) ? (static_cast<f32>(rem) / static_cast<f32>(kSplashFade)) : 1.0f;
-    FixedString<96> prompt(format_bind(bm.bind(Command::MenuOpen)).view());
-    prompt.cat(": open the menu");
+    ui_buf.splash.alpha = g_splash_frames >= kSplashFadeFrames
+                              ? 1.0f
+                              : static_cast<f32>(g_splash_frames) / static_cast<f32>(kSplashFadeFrames);
     copy_to_array(ui_buf.splash.title, g_about_heading.view());
-    copy_to_array(ui_buf.splash.date, g_about_date.view());
+    copy_to_array(ui_buf.splash.date, g_splash_date.view());
     copy_to_array(ui_buf.splash.url, "practicerom.com/oothd");
-    copy_to_array(ui_buf.splash.prompt, prompt.view());
+    copy_to_array(ui_buf.splash.prompt, g_splash_prompt.view());
+  } else {
+    render::tick_notices(ui_buf.log_notices);
   }
+  (void)bm;
+
+  // The game's HUD hidden (its menus, the item wheel): the watches, the input display and the
+  // notices too, but not with the menu open (they can be moved then); built all the same, so the
+  // notices age meanwhile.
+  if (hud_hidden() && !open) {
+    ui_buf.watches.visible = false;
+    ui_buf.input_display.visible = false;
+    ui_buf.splash.visible = false;
+    ui_buf.log_notices.count = 0;
+  }
+  // settings > menu settings > watches / input display while exploring: left out while a camera
+  // tool has the controller, unless kept; watches > show in free camera keeps the watches in the
+  // free camera alone (the placer steers the free camera too: not that).
+  const bool tool = (placer_on() || freecam_on()) && !open;
+  const bool freecam_alone = freecam_on() && !placer_on();
+  if (tool && !cs.watches_while_exploring &&
+      !(freecam_alone && features::watches_feature().freecam_show_watches))
+    ui_buf.watches.visible = false;
+  if (tool && !cs.input_display_while_exploring)
+    ui_buf.input_display.visible = false;
   render::cpu_ui_channel().publish();
 }
 
@@ -555,12 +859,12 @@ void publish_overlay3d() noexcept {
       constexpr u32 kMenuScreen = 0x578D41E1u;
       const auto screen = gd->get_enum(kMenuScreen);
       platform::log_printf(
-          "overlays: game paused (IsPause %d, GamePauseRequestCount %d, menu screen %s%#x): %s",
+          "air walls: game paused (IsPause %d, GamePauseRequestCount %d, menu screen %s%#x): %s",
           is_pause ? 1 : 0, pause_requests, screen.has_value() ? "" : "unread ",
           static_cast<unsigned>(screen.value_or(0)), world_overlays_hidden() ? "hidden" : "still shown");
     }
     else
-      platform::log_raw("overlays: game unpaused");
+      platform::log_raw("air walls: game unpaused");
     g_ov_was_paused = paused;
   }
 
@@ -603,6 +907,22 @@ void publish_overlay3d() noexcept {
   ch.publish();
 }
 
+// The features' frame in registry order, but for the flag log (its first pass is run before the
+// controller is read) and the hookshot storage, which runs before ragdoll.
+template <typename Fn>
+void for_each_frame_feature(Fn&& fn) noexcept {
+  Feature* const flaglog = &features::flaglog_feature();
+  Feature* const hsstore = &features::hsstore_feature();
+  Feature* const ragdoll = &features::ragdoll_feature();
+  for (Feature* f : feature_registry()) {
+    if (!f || f == flaglog || f == hsstore)
+      continue;
+    if (f == ragdoll)
+      fn(*hsstore);
+    fn(*f);
+  }
+}
+
 void on_frame() noexcept {
   if (!g_runtime.started) {
     g_runtime.started = true;
@@ -611,45 +931,34 @@ void on_frame() noexcept {
   ++g_runtime.frames_run;
 
   platform::safe_mem().begin_frame();
-  auto& inp = platform::npad_input();
-  inp.update();
-  auto& arb = inp.arbitrator();
-  if (!g_fa.paused)
-    arb.clear_force();
-
+  // What the game changed since the last frame, before this module changes anything.
+  features::flaglog_feature().on_frame(false);
   auto& ms = menu_system();
   auto& bm = binds();
-  sync_bind_enables(bm, menu_has_input(ms));
+  auto& inp = platform::npad_input();
+  auto& arb = inp.arbitrator();
+  command_context(bm, menu_has_input(ms));
+  inp.update();
   bm.update(inp.held());
+  if (!g_fa.paused)
+    arb.clear_force();
   // A script's lines, as if pressed or chosen now: before the menu and the features see the frame.
   remote_controller().tick(platform::sd_fs(), arb);
 
-  bool menu_toggled_this_frame = false;
-  if (!bm.is_recording() && bm.triggered(Command::MenuOpen)) {
-    ms.toggle_open();
-    menu_toggled_this_frame = true;
-  }
+  g_fa.menu_was_open = menu_has_input(ms);  // a press that closes the menu isn't frame advance's
+  menu_controls(bm, ms, inp);
+  const bool open = menu_has_input(ms);
 
-  arb.block_game = menu_has_input(ms);
+  arb.block_game = open;
   arb.hide_from_game = 0;
-  // A one-button frame advance bind is never seen by the game while frame advance is on.
-  if (core_settings().frame_advance && bind_length(bm.bind(Command::FrameAdvance)) == 1)
-    arb.hide_from_game |= bm.mask(Command::FrameAdvance);
   for_each_feature([&](Feature& f) { f.on_input(arb); });
-
-  if (ui::osk().active()) {
-    (void)ui::osk().update_binds(bm);
-  } else if (ms.is_open() && !menu_toggled_this_frame) {
-    ms.handle_binds(bm, inp.held(), inp.pressed());
-  } else if (!ms.is_open() && core_settings().dirty) {
-    (void)save_settings(platform::sd_fs());
-  }
+  settings_frame(platform::sd_fs(), open);
 
   game::game_patch_frame();
   render::game_image_frame();
   settings_log_frame(platform::sd_fs());
 
-  for_each_feature([&](Feature& f) { f.on_frame(ms.is_open()); });
+  for_each_frame_feature([&](Feature& f) { f.on_frame(ms.is_open()); });
   job_queue().tick();
 
   publish_ui_frame(ms, bm);
@@ -657,10 +966,10 @@ void on_frame() noexcept {
   for_each_feature([](Feature& f) { f.on_frame_end(); });
 
   // Last: the frame's work is done before the game is held.
-  if (fa_update(bm, ms.is_open())) {
-    fa_hold_game(inp, bm, ms);
+  const bool was_paused = g_fa.paused;
+  fa_frame(inp, bm, ms);
+  if (was_paused)
     arb.block_game = menu_has_input(ms);  // the frame let through gets the controller
-  }
 }
 
 }  // namespace
@@ -698,23 +1007,29 @@ __attribute__((used)) void ootgz_module_init() {
   gz::app::g_runtime.build = build;
   gz::app::g_runtime.main_base = main_base;
   gz::game::set_active_env({&gz::platform::safe_mem(), main_base, build});
-  gz::platform::log_set_frame_counter(
-      []() noexcept -> gz::u32 { return gz::app::runtime_state().frames_run; });
+  // the game's frame counter, in each log line's stamp
+  gz::platform::log_set_frame_counter([]() noexcept -> gz::u32 { return gz::game::frame_counter(); });
 
   *reinterpret_cast<volatile gz::uptr*>(main_base + build->hook_slot) =
       reinterpret_cast<gz::uptr>(&ootgz_frame_entry);
   gz::platform::log_raw(build->version);
-  gz::platform::log_raw("frame hook installed (C++23)");
+  gz::platform::log_raw("frame hook installed");
 
+  // main's imports: NVN for drawing, nn::hid to hide input while the menu is open
   gz::app::log_hook(gz::render::nvn_hook_game(main_base), "NVN hook");
-  gz::app::log_hook(gz::platform::npad_input().hook_game(main_base), "input hook");
-
-  gz::app::for_each_feature([main_base](gz::app::Feature& f) {
+  // Game file patches are registered by features (lank) before main's nn::fs imports are wrapped.
+  auto& savebackup = gz::features::savebackup_feature();
+  gz::app::for_each_feature([main_base, &savebackup](gz::app::Feature& f) {
+    if (&f == &savebackup)
+      return;
     if (const char* ferr = f.on_module_init(main_base))
       gz::platform::log_raw(ferr);
   });
-  // Game file patches are registered by features above, before main's nn::fs imports are wrapped.
-  gz::app::log_hook(gz::game::game_patch_hook_game(main_base), "game file hook");
+  if (const char* err = gz::game::game_patch_hook_game(main_base))
+    gz::platform::log_raw(err);
+  gz::app::log_hook(gz::platform::npad_input().hook_game(main_base), "input hook");
+  // nn::fs::CommitSaveData and nn::fs::Commit, for settings > back up saves
+  gz::app::log_hook(savebackup.on_module_init(main_base), "save hook");
 }
 
 }  // extern "C"
