@@ -477,6 +477,8 @@ class MemfileFeature final : public app::Feature {
     return phase_ >= Phase::CancelEvent && !(phase_ == Phase::Camera && camera_guard_);
   }
   std::string_view status_text() const noexcept { return status_.view(); }
+  // The load or save phase (host tests).
+  u8 phase_index() const noexcept { return static_cast<u8>(phase_); }
 
   bool save_slot(usize idx) noexcept;
   bool load_slot(usize idx) noexcept;
