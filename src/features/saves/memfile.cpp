@@ -1511,8 +1511,6 @@ void MemfileFeature::step_full_load(const MemfileSlot& st, uptr mgr, uptr desc0,
   switch (phase_) {
     case Phase::WaitLoading:
       if (!warp_requested()) {
-        if (warp_pending())
-          warp_feature().cancel();
         fail("memfile load: the map didn't reload");
         return;
       }
@@ -1962,6 +1960,10 @@ bool MemfileFeature::remote_memfile(std::string_view args, StringSink& out) noex
     return true;
   }
   if (sub == "clear") {
+    if (phase_ != Phase::Idle) {  // a load or save reads the slot's buffers every frame
+      out.cat("err: memfile clear: a memfile is being saved or loaded");
+      return false;
+    }
     clear_slot(parse_slot(next_tok(args)));
     out.cat("ok");
     return true;
