@@ -342,10 +342,7 @@ bool RemoteController::verb_fire(std::string_view args, StringSink& out) noexcep
   const std::string_view frames = take_word(rest);
   const CommandMeta* cmd = nullptr;
   for (const CommandMeta& meta : kCommandMeta) {
-    std::string_view name = meta.key;
-    if (name.starts_with("bind_"))
-      name.remove_prefix(5);
-    if (iequals(name, key)) {
+    if (iequals(meta.bare_key(), key)) {
       cmd = &meta;
       break;
     }
@@ -365,7 +362,7 @@ bool RemoteController::verb_fire(std::string_view args, StringSink& out) noexcep
     fire_pending_[i] = static_cast<u16>(1 + (hold > kFireHoldMax ? kFireHoldMax : hold));
   else
     binds().fire(cmd->id, static_cast<u32>(hold));
-  out.cat("fire ", sv_slice(cmd->key, 5), '\n');
+  out.cat("fire ", cmd->bare_key(), '\n');
   return true;
 }
 
@@ -380,10 +377,6 @@ void RemoteController::wait_for(const RemoteWait& w) noexcept {
 }
 
 namespace {
-
-bool verb_block_outside_script(std::string_view /*args*/, StringSink& out) noexcept {
-  return reply_err(out, "repeat/end only inside a script");
-}
 
 bool verb_echo(std::string_view args, StringSink& out) noexcept {
   out.cat("ok: ", args, '\n');
@@ -600,9 +593,7 @@ bool verb_actors(std::string_view args, StringSink& out) noexcept {
   return reply_printf(out, true, "%d actors within %d m", static_cast<int>(n), radius);
 }
 
-constexpr std::array<RemoteVerb, 9> kVerbs{{
-    {"repeat", verb_block_outside_script},
-    {"end", verb_block_outside_script},
+constexpr std::array<RemoteVerb, 7> kVerbs{{
     {"echo", verb_echo},
     {"pausetype", verb_pausetype},
     {"texdump", verb_texdump},

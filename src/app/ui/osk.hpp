@@ -35,12 +35,14 @@ class OskState {
   // The keyboard as a menu page: the row the cursor is on (0 the text line ... 6 return) and that
   // row's line.
   constexpr i32 row() const noexcept { return nav_row_; }
+  constexpr bool on_return() const noexcept { return nav_row_ == kReturnRow; }
   void row_line(StringSink& out) const noexcept;
   constexpr usize cursor() const noexcept { return cursor_; }
 
  private:
   static constexpr i32 kKeyRows = 4;
   static constexpr i32 kTotalRows = 7;  // 0=text, 1..4=keys, 5=cmds, 6=return
+  static constexpr i32 kReturnRow = 6;
   static constexpr i32 kCmdCount = 5;   // shift, space, back, del, ok
 
   void replace_range(usize pos, usize len, std::string_view repl) noexcept;

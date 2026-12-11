@@ -615,8 +615,8 @@ void menu_line(StringSink& out) noexcept {
     if (const MenuPage* p = ms.page(stack[i]))
       out.cat(p->title);
   }
-  if (const auto& k = ui::osk(); k.active()) {  // gz's keyboard: a page over the one it came from
-    out.cat(stack.size() > 1 ? "/" : "", k.title(), "] cursor=@", k.row(), " kind=", k.row() == 6 ? "back" : "action",
+  if (const auto& k = ui::osk(); k.active()) {  // the keyboard: a page over the one it came from
+    out.cat(stack.size() > 1 ? "/" : "", k.title(), "] cursor=@", k.row(), " kind=", k.on_return() ? "back" : "action",
             " editing=0 line=[");
     k.row_line(out);
     out.cat("]\n");

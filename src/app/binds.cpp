@@ -291,9 +291,7 @@ constexpr bool word_char(char c) noexcept {
 // or the whole key; any case.
 int command_of_key(std::string_view key) noexcept {
   for (usize c = 0; c < kCommandCount; ++c) {
-    const std::string_view full = kCommandMeta[c].key;
-    const std::string_view bare = sv_slice(full, 5, full.size() - 5);  // "bind_"
-    if (iequals(key, bare) || iequals(key, full))
+    if (iequals(key, kCommandMeta[c].bare_key()) || iequals(key, kCommandMeta[c].key))
       return static_cast<int>(c);
   }
   return -1;

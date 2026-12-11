@@ -92,6 +92,11 @@ struct CommandMeta {
   bool required;
   bool any_order;
   u32 default_bind;
+
+  // The key without its "bind_" (what the remote control's fire takes).
+  constexpr std::string_view bare_key() const noexcept {
+    return key.starts_with("bind_") ? sv_slice(key, 5) : key;
+  }
 };
 
 inline constexpr std::array<CommandMeta, kCommandCount> kCommandMeta = {{

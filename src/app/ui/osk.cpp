@@ -166,7 +166,7 @@ OskResult OskState::update_binds(BindManager& bm) noexcept {
         case 4:
           return confirm();
       }
-    } else if (nav_row_ == 6) {
+    } else if (nav_row_ == kReturnRow) {
       active_ = false;
       return OskResult::Cancelled;
     }
@@ -279,8 +279,8 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   grid_row(7, cmd_line.view(), nav_row_ == 5, cmd_start, cmd_len);
 
   // Row 8: return.
-  panel.put_text(2, 8, tr("return"), nav_row_ == 6 ? 0xFFFFFFu : 0xECE8DEu);
-  panel.set_row_meta(8, render::RowKind::Back, 0, nav_row_ == 6, tr("return"));
+  panel.put_text(2, 8, tr("return"), nav_row_ == kReturnRow ? 0xFFFFFFu : 0xECE8DEu);
+  panel.set_row_meta(8, render::RowKind::Back, 0, nav_row_ == kReturnRow, tr("return"));
 
   panel.cols = lay.cols;  // the page's width (the lines put above widen it as they go)
   panel.has_any_hint = true;

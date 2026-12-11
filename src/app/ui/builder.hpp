@@ -92,9 +92,8 @@ class MenuBuilder {
   }
 
   // A toggle backed by a setting in settings.ini.
-  MenuBuilder& setting_toggle(std::string_view text, bool& bound,
-                              SmallAction<16> on_change = {}) noexcept {
-    return toggle(text, bound, [on_change]() noexcept { on_change(); });
+  MenuBuilder& setting_toggle(std::string_view text, bool& bound, SmallAction<> on_change = {}) noexcept {
+    return toggle(text, bound, on_change);
   }
 
   MenuBuilder& check(std::string_view text, SmallFn<bool(), 16> get,
@@ -148,8 +147,8 @@ class MenuBuilder {
     requires(std::same_as<T, i32> || std::is_enum_v<T>)
   MenuBuilder& setting_choice(std::string_view text, T& bound,
                               std::span<const std::string_view> options,
-                              SmallAction<16> on_change = {}) noexcept {
-    return choice(text, bound, options, [on_change]() noexcept { on_change(); });
+                              SmallAction<> on_change = {}) noexcept {
+    return choice(text, bound, options, on_change);
   }
 
   MenuBuilder& action(std::string_view text, SmallAction<> fn) noexcept {
