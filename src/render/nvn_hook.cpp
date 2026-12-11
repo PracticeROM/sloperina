@@ -385,7 +385,7 @@ bool accept_format(int format) noexcept {
   if (format == g_swapchain_format)
     return true;
   const int previous = g_swapchain_format;
-  if (nvn_format_bpp(format) == 0 || nvn_format_bpp(format) != nvn_format_bpp(previous)) {
+  if (!nvn_format_change_ok(previous, format)) {
     if (!g_warned_format)
       platform::log_printf("unsupported swapchain format change from %d to %d; skipping overlay",
                            previous, format);
@@ -412,7 +412,7 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
   const bool has_ui = frame.menu.visible || frame.notice.visible || frame.watches.visible ||
                       frame.input_display.visible || frame.guide.visible ||
                       frame.log_notices.count > 0 || frame.splash.visible ||
-                      frame.pause_icon.visible;
+                      frame.pause_icon.visible || gpu_ui_fading();
 
   if ((!has_ui && !has_3d) || g_failed)
     return;
@@ -500,6 +500,7 @@ void draw_overlay(NvnQueue* queue, const NvnWindow* window, int tex_index) noexc
     g_cur_slot = (g_cur_slot + 1u) % kSlots;
     if (!g_on_screen) {
       g_on_screen = true;
+      set_drawn_on_screen();
       platform::log_printf("drawing on screen: %dx%d of %dx%d", area.w, area.h, tw, th);
     }
   }
@@ -555,7 +556,7 @@ void lock_present() noexcept {
 void unlock_present() noexcept { g_present_lock.store(false, std::memory_order_release); }
 
 bool clean_target_matches(int width, int height, int format) noexcept {
-  return width == g_clean_w && height == g_clean_h && format == g_swapchain_format;
+  return nvn_same_target(width, height, format, g_clean_w, g_clean_h, g_swapchain_format);
 }
 
 void held_fail(const char* why) noexcept {

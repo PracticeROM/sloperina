@@ -6,13 +6,28 @@
 #include "app/ui/builder.hpp"
 #include "core/state_machine.hpp"
 #include "core/string.hpp"
+#include "platform/log.hpp"
 
 namespace gz::app {
 
 namespace {
 
 constexpr usize kMinVisibleRows = 6;
-constexpr usize kMaxVisibleRows = 22;
+constexpr usize kMaxVisibleRows = 26;  // gz's grid
+// gz's grid in cells: items (and the hint) start at kItemCol; hints wrap at the panel's width,
+// but at least kHintMinW wide, in at most kHintMaxRows rows; the breadcrumb takes at most
+// kTitleMaxRows rows.
+constexpr usize kGfxCols = 64;
+constexpr usize kItemCol = 2;
+constexpr usize kMenuIndent = 2;
+constexpr usize kHintMinW = 36;
+constexpr usize kHintMaxRows = 4;
+constexpr usize kTitleMaxRows = 3;
+constexpr usize kMinScrollRows = 3;  // the scrolling part of the list always gets this many rows
+constexpr usize kMaxPartHints = 8;
+constexpr usize kWrapMinW = 8;
+constexpr usize kPictureCells = 3;  // the game's picture of the item and a space
+constexpr i32 kNumberBigStep = 10;  // d-left/right with L held
 constexpr u32 kColorTitle = 0xF5D685u;
 constexpr u32 kColorNormal = 0xECE8DEu;
 constexpr u32 kColorSelected = 0xFFFFFFu;
@@ -30,10 +45,27 @@ struct ItemPool {
 };
 constinit ItemPool g_items{};
 
+// What the selected item's controls do (in English): its part's hint, its own hint ("" none), or
+// one for its kind.
 std::string_view default_hint_for(const MenuItem& it) noexcept {
-  if (!it.hint.empty())
+  if (const auto* b = std::get_if<ButtonsData>(&it.data);
+      b && b->n_parts > 1 && b->part < b->n_parts && b->part < b->part_hints.size() &&
+      !b->part_hints[b->part].empty())
+    return b->part_hints[b->part];
+  if (it.hint.data() != nullptr)
     return it.hint;
   return std::visit(Overloaded{
+                        [](const IntRangeData& ir) -> std::string_view {
+                          return ir.on_fill ? "d-left/right: change (L held: by 10)   L: fill"
+                                            : "d-left/right: change (L held: by 10)";
+                        },
+                        [](const NumberData& nd) -> std::string_view {
+                          return nd.fill ? "d-left/right: change (L held: by 10)   L: fill"
+                                         : "d-left/right: change (L held: by 10)";
+                        },
+                        [](const ChoiceData&) -> std::string_view {
+                          return "d-left/right or L: change";
+                        },
                         [](const BindData& bd) -> std::string_view {
                           if (bd.cmd < Command::Count &&
                               kCommandMeta[static_cast<usize>(bd.cmd)].required) {
@@ -80,6 +112,198 @@ usize list_end_of(const MenuPage& p) noexcept {
   return p.items.size() > p.footer ? p.items.size() - p.footer : 0;
 }
 
+bool is_heading(const MenuItem& it) noexcept { return std::holds_alternative<HeadingData>(it.data); }
+
+bool is_number(const MenuItem& it) noexcept {
+  return std::holds_alternative<IntRangeData>(it.data) || std::holds_alternative<NumberData>(it.data);
+}
+
+// A number moved by `step`. Single steps wrap round like gz's (when there's a maximum); big steps
+// (L held) stop at the ends, and wrap only when already at one.
+i32 stepped_number(i32 value, i32 step, i32 min, i32 max, bool has_max) noexcept {
+  if (step < -1) {
+    if (value == min && has_max)
+      return max;
+    return value + step < min ? min : value + step;
+  }
+  if (step > 1) {
+    if (has_max && value == max)
+      return min;
+    return has_max && value + step > max ? max : value + step;
+  }
+  value += step;
+  if (value < min)
+    return has_max ? max : min;
+  if (has_max && value > max)
+    return min;
+  return value;
+}
+
+// Word-wraps `text` (split at '\n' too) to `width` cells; a wrapped line keeps its line's indent.
+// Returns the lines (at least 1); `longest` gets the longest. With `out`, the lines go there.
+usize wrap_text(std::string_view text, usize width, usize max_lines, usize* longest,
+                std::span<FixedString<kGfxCols + 1>> out = {}) noexcept {
+  usize n_lines = 0;
+  if (longest)
+    *longest = 0;
+  usize at = 0;
+  while (n_lines < max_lines) {
+    usize line_end = at;
+    while (line_end < text.size() && text[line_end] != '\n')
+      ++line_end;
+    usize indent = 0;
+    while (at + indent < line_end && text[at + indent] == ' ')
+      ++indent;
+    usize p = at;
+    bool first_piece = true;
+    do {
+      const usize pad = first_piece ? 0 : indent;
+      if (!first_piece)
+        while (p < line_end && text[p] == ' ')
+          ++p;
+      const usize room = width < pad + kWrapMinW ? kWrapMinW : width - pad;
+      usize piece_end = line_end - p > room ? p + room : line_end;
+      if (piece_end < line_end) {  // back to the last space, if there's one (not in the indent)
+        const usize earliest = p + (first_piece ? indent : 0);
+        usize space = piece_end;
+        while (space > earliest && text[space] != ' ')
+          --space;
+        if (space > earliest)
+          piece_end = space;
+      }
+      const usize piece_len = piece_end - p;
+      if (n_lines < out.size()) {
+        out[n_lines].clear();
+        for (usize k = 0; k < pad; ++k)
+          out[n_lines].push_back(' ');
+        out[n_lines].append(sv_slice(text, p, piece_len));
+      }
+      if (longest && pad + piece_len > *longest)
+        *longest = pad + piece_len;
+      ++n_lines;
+      p = piece_end;
+      first_piece = false;
+    } while (p < line_end && n_lines < max_lines);
+    if (line_end >= text.size())
+      break;
+    at = line_end + 1;
+  }
+  return n_lines ? n_lines : 1;
+}
+
+void measure_hint(std::string_view hint, usize wrap_w, usize& rows, usize& width) noexcept {
+  if (hint.empty())
+    return;
+  usize longest = 0;
+  const usize n = wrap_text(hint, wrap_w, kHintMaxRows, &longest);
+  rows = n > rows ? n : rows;
+  width = longest > width ? longest : width;
+}
+
+// The breadcrumb of `path` (root first) in up to kTitleMaxRows lines of at most `width` cells:
+// menus joined by " > ", a line broken after a " >" with the next indented 2. Too many lines: the
+// start is dropped for "...". Returns the number of lines.
+usize crumb_lines(std::span<const std::string_view> path, usize width,
+                  std::span<FixedString<kGfxCols + 1>> out) noexcept {
+  const usize depth = path.size();
+  for (usize first = 0; first < depth; ++first) {
+    usize row = 0;
+    bool fits = true;
+    out[0].clear();
+    if (first != 0)
+      out[0].append("...");
+    for (usize i = first; i < depth; ++i) {
+      const std::string_view title = path[i];
+      usize title_len = title.size();
+      bool line_start = i == first && first == 0;  // the very first name: nothing before it
+      if (!line_start && out[row].size() + 3 + title_len > width) {
+        // " > name" doesn't fit: end this line with " >" and go on on the next
+        if (out[row].size() + 2 > width || row + 1 >= kTitleMaxRows) {
+          fits = false;
+          break;
+        }
+        out[row].append(" >");
+        ++row;
+        out[row].assign("  ");
+        line_start = true;
+      }
+      const usize sep_w = line_start ? 0 : 3;
+      if (out[row].size() + sep_w + title_len > width) {  // one name wider than the line: cut it
+        if (width < out[row].size() + sep_w + 1) {
+          fits = false;
+          break;
+        }
+        title_len = width - out[row].size() - sep_w;
+      }
+      if (!line_start)
+        out[row].append(" > ");
+      out[row].append(sv_slice(title, 0, title_len));
+    }
+    if (fits)
+      return row + 1;
+  }
+  out[0].assign(sv_slice(depth ? path[depth - 1] : std::string_view{}, 0, width));
+  return 1;
+}
+
+
+// Until the first on-screen drawing, the menu is written to the log as text, "> " before the
+// selected row: at once when the selection or title changes, otherwise at most every 2 s.
+constexpr int kMenuLogInterval = 120;
+constinit u32 g_logged_menu_hash = 0;
+constinit u32 g_logged_selection = 0;
+constinit int g_frames_since_logged = 0;
+
+u32 fnv(u32 h, std::string_view s) noexcept {
+  for (const char c : s)
+    h = (h ^ static_cast<u8>(c)) * 16777619u;
+  return h;
+}
+
+void log_menu(const render::TextPanel* menu) noexcept {
+  if (render::drawn_on_screen())
+    return;
+  if (!menu) {
+    if (g_logged_menu_hash)
+      platform::log_raw("---- menu closed ----");
+    g_logged_menu_hash = 0;
+    g_logged_selection = 0;
+    return;
+  }
+  auto row_text = [&](usize r) noexcept {
+    usize len = 0;
+    for (usize c = 0; c < menu->cols && c < render::kPanelCols; ++c)
+      if (menu->cells[r * render::kPanelCols + c].ch > ' ')
+        len = c + 1;
+    FixedString<render::kPanelCols + 1> line;
+    for (usize c = 0; c < len; ++c) {
+      const u8 ch = menu->cells[r * render::kPanelCols + c].ch;
+      line.push_back(ch ? static_cast<char>(ch) : ' ');
+    }
+    return line;
+  };
+  u32 hash = 2166136261u;
+  u32 selection = 2166136261u;
+  for (usize r = 0; r < menu->rows && r < render::kPanelRows; ++r) {
+    const auto line = row_text(r);
+    hash = fnv(hash, line.view());
+    if (r == 0 || menu->row_meta[r].selected)
+      selection = fnv(selection, line.view());
+  }
+  hash = fnv(hash, std::string_view(menu->hint.data()));
+  ++g_frames_since_logged;
+  if (hash == g_logged_menu_hash ||
+      (selection == g_logged_selection && g_frames_since_logged < kMenuLogInterval))
+    return;
+  g_logged_menu_hash = hash;
+  g_logged_selection = selection;
+  g_frames_since_logged = 0;
+  platform::log_raw("---- menu ----");
+  for (usize r = 0; r < menu->rows && r < render::kPanelRows; ++r)
+    platform::log_printf("%s", row_text(r).c_str());
+  if (menu->hint[0])
+    platform::log_printf("  %s", menu->hint.data());
+}
 
 }  // namespace
 
@@ -100,8 +324,15 @@ const MenuItem& MenuItems::operator[](usize i) const noexcept {
 }
 
 bool MenuItems::push_back(const MenuItem& it) noexcept {
-  if (full())
+  if (full()) {
+    static constinit bool warned = false;
+    if (!warned)
+      platform::log_printf(count_ >= kMaxItemsPerPage ? "menu: more than %u items in a menu"
+                                                      : "menu pool full (%u items in this menu)",
+                           static_cast<unsigned>(count_));
+    warned = true;
     return false;
+  }
   if (count_ % kMenuChunkItems == 0) {
     const u16 chunk = g_items.n_given_back > 0 ? g_items.given_back[--g_items.n_given_back]
                                                : static_cast<u16>(g_items.n_used++);
@@ -159,6 +390,166 @@ MenuPage* MenuSystem::page(u16 id) noexcept {
   return id < pages_.size() ? &pages_[id] : nullptr;
 }
 
+usize MenuSystem::effective_visible_rows() const noexcept {
+  if (visible_rows_ != 0)
+    return visible_rows_;
+  const usize fit = static_cast<usize>(render::menu_rows_fit());
+  return fit < kMinVisibleRows ? kMinVisibleRows : fit > kMaxVisibleRows ? kMaxVisibleRows : fit;
+}
+
+void MenuSystem::item_line(const MenuItem& it, StringSink& out) noexcept {
+  const auto label = expand_tr<128>(it.label);
+  if (it.gfx_icon != 0)
+    out.append("# ");
+  if (it.icon != render::GamePic::None)
+    out.append("## ");
+  std::visit(Overloaded{
+                 [&](const SubmenuData&) noexcept { out.cat(label.view(), " >"); },
+                 [&](const ToggleData& t) noexcept {
+                   out.append(t.has_binding() && t.read() ? "[x]" : "[ ]");
+                   if (t.text) {
+                     FixedString<64> v;
+                     auto vs = v.sink();
+                     t.text(vs);
+                     out.cat(label.view());
+                     for (usize k = label.size(); k < 13; ++k)
+                       out.push_back(' ');
+                     out.cat(' ', v.view());
+                   } else {
+                     out.append(label.view());
+                   }
+                 },
+                 [&](const ChoiceData& ch) noexcept {
+                   const i32 idx = ch.has_binding() ? ch.read_index() : -1;
+                   const std::string_view v = idx >= 0 && static_cast<usize>(idx) < ch.options.size()
+                                                  ? tr(ch.options[static_cast<usize>(idx)])
+                                                  : std::string_view("-");
+                   out.cat(label.view(), "  < ", v, " >");
+                 },
+                 [&](const IntRangeData& ir) noexcept {
+                   if (!ir.ptr) {
+                     out.append(label.view());
+                     return;
+                   }
+                   out.cat(label.view(), "  < ");
+                   format_int_value(ir, *ir.ptr, out);
+                   out.append(" >");
+                   if (!ir.format)
+                     out.cat(" / ", ir.max_val);
+                 },
+                 [&](const NumberData& nd) noexcept {
+                   const i32 v = nd.get ? nd.get() : kNumUnknown;
+                   out.cat(label.view(), "  < ");
+                   if (v == kNumUnknown)
+                     out.append("-");
+                   else if (nd.format)
+                     nd.format(v, out);
+                   else
+                     out.cat(v);
+                   out.append(" >");
+                   const i32 max = nd.max ? nd.max() : kNumUnknown;
+                   if (nd.max && max != kNumUnknown && v != kNumUnknown && !nd.format)
+                     out.cat(" / ", max);
+                 },
+                 [&](const DynamicValueData& dv) noexcept {
+                   FixedString<64> v;
+                   if (dv.format) {
+                     auto vs = v.sink();
+                     dv.format(vs);
+                   }
+                   if (label.empty())
+                     out.append(v.view());
+                   else if (v.empty())
+                     out.append(label.view());
+                   else
+                     out.cat(label.view(), "  ", v.view());
+                 },
+                 [&](const ActionData& a) noexcept {
+                   if (!a.text) {
+                     out.append(label.view());
+                     return;
+                   }
+                   FixedString<64> v;
+                   auto vs = v.sink();
+                   a.text(vs);
+                   out.cat(label.view(), "  ", v.view());
+                 },
+                 [&](const ButtonsData& b) noexcept {
+                   if (b.text)
+                     b.text(out);
+                   else
+                     out.append(label.view());
+                 },
+                 [&](const BindData& bd) noexcept {
+                   out.append(label.view());
+                   if (bd.cmd < Command::Count)
+                     out.cat("  < ", format_bind(binds().bind(bd.cmd)).view(), " >");
+                 },
+                 [&](const auto&) noexcept { out.append(label.view()); },
+             },
+             it.data);
+}
+
+MenuSystem::Measured MenuSystem::measure(const MenuPage& p) const noexcept {
+  Measured me{};
+  me.title_rows = 1;
+  me.hint_rows = 1;
+  // The widest item line (from column 0), and a list inside's longest line.
+  for (const MenuItem& it : p.items) {
+    FixedString<kGfxCols * 2> line;
+    auto sink = line.sink();
+    item_line(it, sink);
+    usize w = kItemCol + static_cast<usize>(it.indent) * kMenuIndent + line.size();
+    if (const auto* ch = std::get_if<ChoiceData>(&it.data)) {  // room for its longest choice
+      usize longest = 0;
+      for (const auto opt : ch->options)
+        longest = tr(opt).size() > longest ? tr(opt).size() : longest;
+      const i32 idx = ch->has_binding() ? ch->read_index() : -1;
+      const usize now = idx >= 0 && static_cast<usize>(idx) < ch->options.size()
+                            ? tr(ch->options[static_cast<usize>(idx)]).size()
+                            : 1;
+      w += longest > now ? longest - now : 0;
+    }
+    me.items_w = w > me.items_w ? w : me.items_w;
+  }
+  if (!p.inner_widest.empty()) {
+    const usize w = kItemCol + static_cast<usize>(p.inner_indent) * kMenuIndent + p.inner_widest.size();
+    me.items_w = w > me.items_w ? w : me.items_w;
+  }
+  usize wrap_w = me.items_w < kItemCol + kHintMinW ? kHintMinW : me.items_w - kItemCol;
+  me.wrap_w = wrap_w > kGfxCols - kItemCol ? kGfxCols - kItemCol : wrap_w;
+  // The rows of the biggest hint any item of the page can show, so the panel keeps one size.
+  usize hint_w = 0;
+  for (const MenuItem& it : p.items) {
+    measure_hint(expand_tr<256>(default_hint_for(it)).view(), me.wrap_w, me.hint_rows, hint_w);
+    measure_hint(expand_tr<256>(it.edit_hint).view(), me.wrap_w, me.hint_rows, hint_w);
+    if (const auto* b = std::get_if<ButtonsData>(&it.data))
+      for (usize k = 0; k < b->n_parts && k < b->part_hints.size() && k < kMaxPartHints; ++k)
+        measure_hint(expand_tr<256>(b->part_hints[k]).view(), me.wrap_w, me.hint_rows, hint_w);
+  }
+  if (edit_fn_ && !edit_hint_.empty())
+    measure_hint(expand_tr<256>(edit_hint_).view(), me.wrap_w, me.hint_rows, hint_w);
+  if (p.scroll_text)
+    measure_hint(expand_tr<256>("d-up/down: scroll   L: return").view(), me.wrap_w, me.hint_rows,
+                 hint_w);
+  me.hint_w = hint_w;
+  // The breadcrumb, wrapped to the panel's width.
+  usize title_w = me.items_w > kItemCol + hint_w ? me.items_w : kItemCol + hint_w;
+  if (title_w < kItemCol + kHintMinW)
+    title_w = kItemCol + kHintMinW;
+  else if (title_w > kGfxCols)
+    title_w = kGfxCols;
+  std::array<std::string_view, kMaxMenuDepth> path{};
+  usize depth = 0;
+  for (const u16 id : stack_)
+    if (id < pages_.size() && depth < path.size())
+      path[depth++] = tr(pages_[id].title);
+  if (depth == 0)
+    path[depth++] = tr(p.title);
+  me.title_rows = crumb_lines({path.data(), depth}, title_w, me.crumb);
+  return me;
+}
+
 void MenuSystem::set_visible_rows(usize rows) noexcept {
   if (rows < kMinVisibleRows)
     rows = kMinVisibleRows;
@@ -197,46 +588,81 @@ void MenuSystem::ensure_valid_cursor(MenuPage& p) noexcept {
   update_scroll(p);
 }
 
+const MenuSystem::Measured& MenuSystem::measured(const MenuPage& p) const noexcept {
+  const bool same = measured_n_ != 0 && measured_for_ == &p && measured_n_ == p.items.size() + 1;
+  if (same && !input_held_ && ++measured_age_ < 30)
+    return measured_;
+  measured_ = measure(p);
+  measured_for_ = &p;
+  measured_n_ = p.items.size() + 1;
+  measured_age_ = 0;
+  return measured_;
+}
+
 MenuSystem::ScrollLayout MenuSystem::compute_scroll_layout(const MenuPage& p) const noexcept {
+  // The rows that fit on screen less the title and a blank above the items, and a blank and the
+  // hint below them (always room for the hint, so the list doesn't jump); the lines under the list
+  // (footer), a blank above them, take theirs too.
+  const Measured& me = measured(p);
   ScrollLayout l;
-  l.list_end = list_end_of(p);
-  const usize pin_top = p.pinned < l.list_end ? p.pinned : l.list_end;
-  const usize pin_bot = (p.pinned_end <= l.list_end - pin_top) ? p.pinned_end : 0;
-  l.scroll_start = pin_top;
-  l.scroll_end = l.list_end - pin_bot;
-  l.scroll_count = l.scroll_end > l.scroll_start ? l.scroll_end - l.scroll_start : 0;
+  const usize n = p.items.size();
+  const usize footer = p.footer > 0 && p.footer < n ? p.footer : 0;
+  l.list_end = n - footer;
   const usize rows = effective_visible_rows();
-  const usize overhead = pin_top + pin_bot + (p.footer > 0 ? p.footer + 1 : 0);
-  l.avail = rows > overhead + 1 ? rows - overhead : 1;
+  const usize taken = me.title_rows + 1 + 1 + me.hint_rows + (footer ? footer + 1 : 0);
+  usize visible = rows > taken ? rows - taken : 0;
+  if (visible < kMinScrollRows)
+    visible = kMinScrollRows;
+  // The first `pinned` items stay at the top, the last `pinned_end` of the list under the rows
+  // that scroll, if a few rows are left to scroll.
+  usize pinned = 0;
+  if (p.pinned > 0 && p.pinned < l.list_end && visible >= p.pinned + kMinScrollRows)
+    pinned = p.pinned;
+  visible -= pinned;
+  usize pinned_end = 0;
+  if (p.pinned_end > 0 && p.pinned_end < l.list_end - pinned && visible >= p.pinned_end + kMinScrollRows)
+    pinned_end = p.pinned_end;
+  visible -= pinned_end;
+  l.scroll_start = pinned;
+  l.scroll_end = l.list_end - pinned_end;
+  l.scroll_count = l.scroll_end > l.scroll_start ? l.scroll_end - l.scroll_start : 0;
+  l.avail = visible;
   return l;
 }
 
+// Keeps the selection in view in the scrolling rows. p.scroll counts from the first of them.
 void MenuSystem::update_scroll(MenuPage& p) noexcept {
-  const auto [list_end, scroll_start, scroll_end, scroll_count, avail] = compute_scroll_layout(p);
-  (void)list_end;
-  if (scroll_count <= avail) {
-    p.scroll = 0;
+  const auto [list_end, pinned, end, scroll_count, visible] = compute_scroll_layout(p);
+  (void)scroll_count;
+  usize scroll = pinned + p.scroll;
+  if (p.cursor >= end) {  // on an item pinned at the end: only kept in range
+    if (scroll + visible > end)
+      scroll = end > visible + pinned ? end - visible : pinned;
+    if (scroll < pinned)
+      scroll = pinned;
+    p.scroll = scroll - pinned;
     return;
   }
-  if (p.cursor >= scroll_start && p.cursor < scroll_end) {
-    const usize rel = p.cursor - scroll_start;
-    // Pull immediately preceding unselectable heading/label into view.
-    usize want_top = rel;
-    while (want_top > 0 && !is_selectable(p.items[scroll_start + want_top - 1]))
-      --want_top;
-    if (want_top < p.scroll)
-      p.scroll = want_top;
-    if (rel >= p.scroll + avail)
-      p.scroll = rel - avail + 1;
+  // Headings and text just above the cursor come into view with it, and the read-only lines
+  // under it (under a menu's return).
+  usize top = p.cursor;
+  while (top > pinned && !is_selectable(p.items[top - 1]) && p.cursor - (top - 1) < visible)
+    --top;
+  usize bottom = p.cursor;
+  while (bottom + 1 < list_end && !is_selectable(p.items[bottom + 1]) && bottom + 1 - top < visible)
+    ++bottom;
+  if (p.scroll_text) {
+    // scrolled by the d-pad: only kept in range
+  } else if (top < scroll) {
+    scroll = top;
+  } else if (bottom >= scroll + visible) {
+    scroll = bottom - visible + 1;
   }
-  if (p.scroll + avail > scroll_count)
-    p.scroll = scroll_count - avail;
-  // Never let a Heading end the visible window.
-  if (avail > 1 && p.scroll + avail <= scroll_count) {
-    const usize last_vis = scroll_start + p.scroll + avail - 1;
-    if (std::holds_alternative<HeadingData>(p.items[last_vis].data) && p.scroll > 0)
-      --p.scroll;
-  }
+  if (scroll + visible > list_end)
+    scroll = list_end > visible ? list_end - visible : 0;
+  if (scroll < pinned)
+    scroll = pinned;
+  p.scroll = scroll - pinned;
 }
 
 void MenuSystem::finalize_pages() noexcept {
@@ -309,6 +735,18 @@ void MenuSystem::stop_edit() noexcept {
   edit_alone_ = false;
 }
 
+void MenuSystem::start_edit(MenuEditFn fn) noexcept {
+  const MenuPage* p = page(current_page());
+  if (p && p->cursor < p->items.size()) {
+    const MenuItem& it = p->items[p->cursor];
+    start_edit(fn, it.edit_hint, it.edit_alone);
+  } else {
+    start_edit(fn, {}, false);
+  }
+}
+
+// Moves the cursor by one to the next item that can be chosen, wrapping round. On rows of buttons
+// the cursor stays in its column, as gz's does.
 void MenuSystem::move_cursor(int delta) noexcept {
   MenuPage* p = page(current_page());
   if (!p || p->items.empty())
@@ -318,10 +756,25 @@ void MenuSystem::move_cursor(int delta) noexcept {
     return;
   const isize n = static_cast<isize>(list_end);
   isize idx = static_cast<isize>(p->cursor);
+  u8 column = 0;
+  bool from_button_row = false;
+  if (p->cursor < list_end)
+    if (const auto* b = std::get_if<ButtonsData>(&p->items[p->cursor].data)) {
+      column = b->part;
+      from_button_row = b->n_parts > 1;
+    }
   for (isize step = 0; step < n; ++step) {
     idx = (idx + delta + n) % n;
-    if (is_selectable(p->items[static_cast<usize>(idx)]))
-      break;
+    MenuItem& it = p->items[static_cast<usize>(idx)];
+    if (!is_selectable(it))
+      continue;
+    if (auto* b = std::get_if<ButtonsData>(&it.data); b && b->n_parts > 1) {
+      if (!from_button_row || b->first_part)
+        b->part = 0;
+      else
+        b->part = column < b->n_parts ? column : static_cast<u8>(b->n_parts - 1);
+    }
+    break;
   }
   p->cursor = static_cast<usize>(idx);
   update_scroll(*p);
@@ -344,55 +797,49 @@ void MenuSystem::adjust_item(int delta, bool big) noexcept {
                  [delta, big](IntRangeData& ir) noexcept {
                    if (!ir.ptr)
                      return;
-                   const i32 lo = ir.min_val;
-                   const i32 hi = ir.max_val;
                    const i32 step = ir.step > 0 ? ir.step : 1;
-                   const i32 mult = big ? (ir.big_step > 1 ? ir.big_step : 10) : 1;
+                   const i32 mult = big ? (ir.big_step > 1 ? ir.big_step : kNumberBigStep) : 1;
                    const i32 cur = *ir.ptr;
-                   i32 v = cur + delta * step * mult;
-                   if (big) {
-                     // Big step stops at min/max unless already at the end, then wraps.
-                     if (delta > 0) {
-                       if (cur >= hi)
-                         v = ir.wrap ? lo : hi;
-                       else if (v > hi)
-                         v = hi;
-                     } else {
-                       if (cur <= lo)
-                         v = ir.wrap ? hi : lo;
-                       else if (v < lo)
-                         v = lo;
-                     }
-                   } else if (ir.wrap && hi >= lo) {
-                     if (v > hi)
-                       v = lo;
-                     else if (v < lo)
-                       v = hi;
-                   } else {
-                     if (v < lo)
-                       v = lo;
-                     if (v > hi)
-                       v = hi;
-                   }
+                   const i32 lo = ir.min_val;
+                   const i32 hi = ir.max_val >= lo ? ir.max_val : lo;
+                   i32 v = stepped_number(cur, delta * step * mult, lo, hi, true);
+                   if (!ir.wrap && !big)
+                     v = cur + delta * step < lo ? lo : (cur + delta * step > hi ? hi : cur + delta * step);
                    if (v != cur) {
                      *ir.ptr = v;
                      ir.on_change();
                    }
+                 },
+                 [delta, big](NumberData& nd) noexcept {
+                   if (!nd.get || !nd.set)
+                     return;
+                   const i32 cur = nd.get();
+                   if (cur == kNumUnknown)
+                     return;
+                   const i32 max = nd.max ? nd.max() : kNumUnknown;
+                   const bool has_max = nd.max && max != kNumUnknown;
+                   nd.set(stepped_number(cur, big ? delta * kNumberBigStep : delta, nd.min_val,
+                                         has_max ? max : INT32_MAX, has_max));
                  },
                  [delta](ChoiceData& ch) noexcept {
                    if (!ch.has_binding() || ch.options.empty())
                      return;
                    const i32 cur = ch.read_index();
                    const i32 n = static_cast<i32>(ch.options.size());
-                   const i32 next = ((cur + delta) % n + n) % n;
+                   // unknown: start at the first
+                   const i32 next = cur < 0 ? 0 : ((cur + delta) % n + n) % n;
                    if (next != cur) {
                      ch.write_index(next);
                      ch.on_change();
                    }
                  },
+                 [delta](ActionData& a) noexcept {
+                   if (a.on_change)
+                     a.on_change(delta);
+                 },
                  [delta, big](DynamicValueData& dv) noexcept {
                    if (dv.on_change)
-                     dv.on_change(big ? delta * 10 : delta);
+                     dv.on_change(big ? delta * kNumberBigStep : delta);
                  },
                  [](auto&) noexcept {},
              },
@@ -419,9 +866,17 @@ void MenuSystem::activate_item() noexcept {
                    if (ir.on_fill)
                      ir.on_fill();
                  },
+                 [](NumberData& nd) noexcept {
+                   if (nd.fill)
+                     nd.fill();
+                 },
                  [this](const ChoiceData&) noexcept { adjust_item(1, false); },
                  [](const DynamicValueData& dv) noexcept { dv.on_activate(); },
                  [](const ActionData& act) noexcept { act.fn(); },
+                 [](const ButtonsData& b) noexcept {
+                   if (b.press)
+                     b.press(b.part < b.n_parts ? b.part : 0);
+                 },
                  [this](const BackData&) noexcept { go_back(); },
                  [](const BindData& bd) noexcept {
                    if (bd.cmd < Command::Count)
@@ -430,6 +885,63 @@ void MenuSystem::activate_item() noexcept {
                  [](const auto&) noexcept {},
              },
              it.data);
+}
+
+namespace {
+
+// gz's log: what a switch or checkbox is now, or the action taken (unless it posted a notice
+// itself). `it` is a copy taken before the change (the page may be rebuilt by it).
+void log_item(const MenuItem& it, u32 notices_before) noexcept {
+  const bool logged_itself = render::notice_count() != notices_before;
+  const bool not_logged = it.log_label.data() != nullptr && it.log_label.empty();
+  if (logged_itself || it.label.empty() || not_logged)
+    return;
+  const auto name = expand_tr<128>(it.log_label.data() != nullptr ? it.log_label : it.label);
+  std::visit(Overloaded{
+                 [&](const ToggleData& t) noexcept {
+                   if (!t.has_binding())
+                     return;
+                   const FixedString<32> value(tr(t.read() ? "on" : "off"));
+                   render::post_noticef("%s %s", name.c_str(), value.c_str());
+                 },
+                 [&](const ChoiceData& ch) noexcept {
+                   const i32 idx = ch.has_binding() ? ch.read_index() : -1;
+                   if (idx < 0 || static_cast<usize>(idx) >= ch.options.size())
+                     return;
+                   const FixedString<64> value(tr(ch.options[static_cast<usize>(idx)]));
+                   render::post_noticef("%s: %s", name.c_str(), value.c_str());
+                 },
+                 [&](const ActionData& a) noexcept {
+                   if (a.fn)
+                     render::post_noticef("%s", name.c_str());
+                 },
+                 [](const auto&) noexcept {},
+             },
+             it.data);
+}
+
+}  // namespace
+
+// Numbers aren't logged (scrolling would fill the log); the rest is, as gz logs its commands.
+void MenuSystem::change(int delta, bool big) noexcept {
+  MenuPage* p = page(current_page());
+  if (!p || p->cursor >= p->items.size())
+    return;
+  const MenuItem before = p->items[p->cursor];
+  const u32 notices = render::notice_count();
+  adjust_item(delta, big);
+  if (!is_number(before))
+    log_item(before, notices);
+}
+
+void MenuSystem::activate() noexcept {
+  MenuPage* p = page(current_page());
+  if (!p || p->cursor >= p->items.size())
+    return;
+  const MenuItem before = p->items[p->cursor];
+  const u32 notices = render::notice_count();
+  activate_item();
+  log_item(before, notices);
 }
 
 void MenuSystem::go_back() noexcept {
@@ -479,21 +991,36 @@ void MenuSystem::handle_input(u32 fired, bool select_pressed, bool back_pressed)
     go_back();
     return;
   }
-  if (fired & btn::DUp)
-    move_cursor(-1);
-  if (fired & btn::DDown)
-    move_cursor(1);
-  if (fired & btn::DLeft)
-    adjust_item(-1, false);
-  if (fired & btn::DRight)
-    adjust_item(1, false);
-  if (select_pressed)
-    activate_item();
+  MenuPage* p = page(current_page());
+  if (!p || p->items.empty())
+    return;
+  MenuItem* it = p->cursor < p->items.size() ? &p->items[p->cursor] : nullptr;
+  auto* parts = it ? std::get_if<ButtonsData>(&it->data) : nullptr;
+  const bool has_parts = parts && parts->n_parts > 1;
+  if (fired & btn::DUp) {
+    if (!it || !it->on_move || !it->on_move(-1))
+      move_cursor(-1);
+  } else if (fired & btn::DDown) {
+    if (!it || !it->on_move || !it->on_move(1))
+      move_cursor(1);
+  } else if (has_parts && (fired & btn::DLeft)) {
+    parts->part = parts->part > 0 ? static_cast<u8>(parts->part - 1) : u8{0};
+  } else if (has_parts && (fired & btn::DRight)) {
+    parts->part = parts->part + 1 < parts->n_parts ? static_cast<u8>(parts->part + 1)
+                                                   : static_cast<u8>(parts->n_parts - 1);
+  } else if (fired & btn::DLeft) {
+    change(-1, false);
+  } else if (fired & btn::DRight) {
+    change(1, false);
+  } else if (select_pressed) {
+    activate();
+  }
 }
 
 void MenuSystem::handle_binds(BindManager& bm, u32 held, u32 pressed) noexcept {
   if (!open_)
     return;
+  input_held_ = held != 0;
   if (bm.is_recording()) {
     (void)bm.record_frame(held, pressed);
     return;
@@ -510,51 +1037,87 @@ void MenuSystem::handle_binds(BindManager& bm, u32 held, u32 pressed) noexcept {
     return;
   }
 
-  // On number rows (IntRangeData, and DynamicValueData with on_change), L + d-left/right steps
-  // by 10x, and releasing L without having stepped activates the row.
   MenuPage* p = page(current_page());
-  bool on_number = false;
-  if (p && p->cursor < p->items.size()) {
-    const auto& data = p->items[p->cursor].data;
-    const auto* dv = std::get_if<DynamicValueData>(&data);
-    on_number = std::holds_alternative<IntRangeData>(data) ||
-                (dv && dv->on_change && !dv->activate_on_press);
-  }
-  const bool sel_down = bm.held(Command::MenuSelect, held);
+  if (!p || p->items.empty())
+    return;
+  if (p->cursor >= p->items.size())
+    p->cursor = p->items.size() - 1;
+  MenuItem* it = &p->items[p->cursor];
 
-  if (bm.repeated(Command::MenuUp))
-    move_cursor(-1);
-  if (bm.repeated(Command::MenuDown))
-    move_cursor(1);
-
-  using Step = std::pair<Command, int>;
-  for (const auto& [cmd, dir] : {Step{Command::MenuLeft, -1}, Step{Command::MenuRight, 1}}) {
-    if (!bm.repeated(cmd))
-      continue;
-    const bool big = on_number && sel_down;
-    select_used_as_mod_ |= big;
-    adjust_item(dir, big);
+  // A page of text: the page moves, the cursor stays on return.
+  if (p->scroll_text) {
+    if (bm.repeated(Command::MenuUp)) {
+      p->scroll = p->scroll > 0 ? p->scroll - 1 : 0;
+      update_scroll(*p);
+    } else if (bm.repeated(Command::MenuDown)) {
+      ++p->scroll;
+      update_scroll(*p);
+    } else if (bm.triggered(Command::MenuSelect)) {
+      activate();
+    }
+    return;
   }
 
+  // Numbers (and value rows with on_change): select held makes left/right go by 10, so their own
+  // select (fill) happens when it's let go, and only if left/right weren't used meanwhile.
+  const auto* dv = std::get_if<DynamicValueData>(&it->data);
+  const bool on_number = is_number(*it) || (dv && dv->on_change && !dv->activate_on_press);
   if (on_number) {
+    const bool sel_down = bm.held(Command::MenuSelect, held);
     if (bm.triggered(Command::MenuSelect)) {
       select_held_ = true;
       select_used_as_mod_ = false;
-    } else if (select_held_ && !sel_down) {
+    }
+    if (sel_down && (bm.repeated(Command::MenuLeft) || bm.repeated(Command::MenuRight))) {
+      select_used_as_mod_ = true;
+      change(bm.repeated(Command::MenuLeft) ? -1 : 1, true);
+      return;
+    }
+    if (!sel_down && select_held_) {
       select_held_ = false;
       if (!select_used_as_mod_)
-        activate_item();
-      select_used_as_mod_ = false;
+        activate();
+      return;
     }
+    if (bm.triggered(Command::MenuSelect))
+      return;  // just pressed: wait for it to be let go
   } else {
     select_held_ = false;
     select_used_as_mod_ = false;
-    if (bm.triggered(Command::MenuSelect))
-      activate_item();
+  }
+
+  auto* parts = std::get_if<ButtonsData>(&it->data);
+  const bool has_parts = parts && parts->n_parts > 1;
+  if (bm.repeated(Command::MenuUp)) {
+    if (!it->on_move || !it->on_move(-1))
+      move_cursor(-1);
+  } else if (bm.repeated(Command::MenuDown)) {
+    if (!it->on_move || !it->on_move(1))
+      move_cursor(1);
+  } else if (has_parts && bm.repeated(Command::MenuLeft)) {
+    parts->part = parts->part > 0 ? static_cast<u8>(parts->part - 1) : u8{0};
+  } else if (has_parts && bm.repeated(Command::MenuRight)) {
+    parts->part = parts->part + 1 < parts->n_parts ? static_cast<u8>(parts->part + 1)
+                                                   : static_cast<u8>(parts->n_parts - 1);
+  } else if (bm.repeated(Command::MenuLeft)) {
+    change(-1, false);
+  } else if (bm.repeated(Command::MenuRight)) {
+    change(1, false);
+  } else if (parts && parts->press &&
+             (bm.triggered(Command::MenuSelect) ||
+              (parts->press_repeat && bm.repeated(Command::MenuSelect)))) {
+    parts->press(parts->part < parts->n_parts ? parts->part : 0);
+  } else if (bm.triggered(Command::MenuSelect)) {
+    activate();
   }
 }
 
 void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
+  render_rows(out, scale);
+  log_menu(out.visible ? &out : nullptr);
+}
+
+void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
   out.clear();
   if (!open_ || pages_.empty())
     return;
@@ -583,32 +1146,55 @@ void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
   out.bind_return = bm.bind(Command::MenuReturn);
   out.bind_menu = bm.bind(Command::MenuOpen);
 
-  // Build breadcrumb: "sloperinaGZ > link > position"
-  FixedString<192> crumb;
-  for (usize i = 0; i < stack_.size(); ++i) {
-    const u16 id = stack_[i];
-    if (id >= pages_.size())
-      continue;
-    if (i > 0)
-      crumb.cat(" > ");
-    crumb.cat(tr(pages_[id].title));
-  }
-  if (crumb.empty())
-    crumb.cat(tr(p.title));
-  out.set_crumb(crumb.view());
+  // The hint: the bind recorder's, the edit's, a page of text's, or the selected item's.
+  std::string_view hint;
+  if (bm.is_recording())
+    hint = bm.record_hint();
+  else if (edit_fn_ && !edit_hint_.empty())
+    hint = edit_hint_;
+  else if (p.scroll_text)
+    hint = "d-up/down: scroll   L: return";
+  else if (p.cursor < p.items.size())
+    hint = default_hint_for(p.items[p.cursor]);
+  const auto hint_text = expand_tr<256>(hint);
 
-  out.put_text(0, 0, crumb.view(), kColorTitle);
+  // While editing alone, out of the way of what's being moved: the menu's own title and the hint.
+  if (edit_alone_) {
+    const auto title = tr(p.title);
+    out.set_crumb(title);
+    out.title_rows = 1;
+    out.put_text(0, 0, title, kColorTitle);
+    out.set_row_meta(0, render::RowKind::Title, 0, false, title);
+    out.set_row_meta(1, render::RowKind::Gap, 0, false, {});
+    out.put_text(kItemCol, 2, hint_text.view(), kColorMuted);
+    out.has_any_hint = true;
+    out.hint_rows = 1;
+    out.set_hint(hint_text.view());
+    return;
+  }
+
+  const Measured& me = measured(p);
+  const auto [list_end, pinned, end, scroll_count, visible] = compute_scroll_layout(p);
+
+  // Breadcrumb: root > ... > this menu, wrapped after a " >" to the panel's width.
+  FixedString<192> crumb;
+  for (usize k = 0; k < me.title_rows && k < me.crumb.size(); ++k) {
+    if (k > 0)
+      crumb.push_back('\n');
+    crumb.append(me.crumb[k].view());
+  }
+  out.set_crumb(crumb.view());
+  out.title_rows = static_cast<u8>(me.title_rows);
+  out.put_text(0, 0, me.crumb[0].view(), kColorTitle);
   out.set_row_meta(0, render::RowKind::Title, 0, false, crumb.view());
-  out.put_text(0, 1, "--------------------------------", kColorMuted);
+  out.put_text(0, 1, "", kColorMuted);
   out.set_row_meta(1, render::RowKind::Gap, 0, false, {});
 
   // Pre-scan ALL items on the page so panel width/height stay stable while scrolling.
   FixedString<64> widest_lbl;
   FixedString<40> widest_val;
   FixedString<256> widest_hint;
-  bool any_hint = !edit_hint_.empty();
   bool any_check = false;
-
   for (usize i = 0; i < p.items.size(); ++i) {
     const MenuItem& it = p.items[i];
     const auto lbl = expand_tr<128>(it.label);
@@ -618,7 +1204,6 @@ void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
       any_check = true;
     const auto hraw = default_hint_for(it);
     if (!hraw.empty()) {
-      any_hint = true;
       const auto hexp = expand_tr<256>(hraw);
       if (hexp.size() > widest_hint.size())
         widest_hint.assign(hexp.view());
@@ -635,6 +1220,13 @@ void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
       format_int_value(*ir, ir->max_val, s);
       if (tmp.size() > widest_val.size())
         widest_val.assign(tmp.view());
+    } else if (const auto* nd = std::get_if<NumberData>(&it.data); nd && nd->max && !nd->format) {
+      FixedString<32> tmp;
+      const i32 max = nd->max();
+      if (max != kNumUnknown)
+        tmp.cat(max);
+      if (tmp.size() > widest_val.size())
+        widest_val.assign(tmp.view());
     } else if (const auto* bd = std::get_if<BindData>(&it.data)) {
       if (bd->cmd < Command::Count) {
         const auto btxt = format_bind(bm.bind(bd->cmd));
@@ -643,20 +1235,13 @@ void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
       }
     }
   }
-  out.has_any_hint = any_hint;
+  if (!p.inner_widest.empty() && p.inner_widest.size() > widest_lbl.size())
+    widest_lbl.assign(p.inner_widest);
+  // The hint rows are kept only in a menu where some item has a hint.
+  out.has_any_hint = me.hint_w > 0 || !hint_text.empty();
+  out.hint_rows = static_cast<u8>(out.has_any_hint ? me.hint_rows : 0);
   out.has_any_check = any_check;
   out.set_widest(widest_lbl.view(), widest_val.view(), widest_hint.view());
-
-  if (edit_alone_) {
-    out.set_hint(expand_tr<256>(edit_hint_).view());
-    return;
-  }
-
-  // Emit visible rows: pinned top, scrolled middle, pinned bottom, optional gap + footer.
-  const auto [list_end, scroll_start, scroll_end, scroll_count, avail] = compute_scroll_layout(p);
-
-  const usize vis_end =
-      (p.scroll + avail < scroll_count) ? (scroll_start + p.scroll + avail) : scroll_end;
 
   usize row = 2;
   auto emit_item = [&](usize i) {
@@ -667,10 +1252,10 @@ void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
     const u32 fg = !is_selectable(it) ? kColorMuted : (sel ? kColorSelected : kColorNormal);
     const auto lbl = expand_tr<128>(it.label);
     const usize col_off = 2u + static_cast<usize>(it.indent) * 2u;
-    const bool is_heading = std::holds_alternative<HeadingData>(it.data);
+    const bool heading = is_heading(it);
 
     out.put_text(0, row, sel ? "> " : "  ", fg);
-    out.put_text(col_off, row, lbl.view(), is_heading ? kColorTitle : fg);
+    out.put_text(col_off, row, lbl.view(), heading ? kColorTitle : fg);
 
     auto& rm = out.row_meta[row];
     rm.item_id = static_cast<i32>(i);
@@ -702,9 +1287,14 @@ void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
                 return;
               }
               const bool on = t.read();
+              FixedString<40> val;
+              if (t.text) {
+                auto vs = val.sink();
+                t.text(vs);
+              }
               out.put_text(30, row, on ? "[on]" : "[off]", on ? kColorOn : kColorOff);
               out.set_row_meta(row, on ? render::RowKind::ToggleOn : render::RowKind::ToggleOff,
-                               it.indent, sel, lbl.view(), on ? "[on]" : "[off]");
+                               it.indent, sel, lbl.view(), val.view());
             },
             [&](const IntRangeData& ir) noexcept {
               if (!ir.ptr) {
@@ -714,6 +1304,21 @@ void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
               FixedString<32> num;
               auto sink = num.sink();
               format_int_value(ir, *ir.ptr, sink);
+              out.put_text(30, row, num.view(), fg);
+              out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), num.view());
+              out.row_meta[row].is_choice = true;
+            },
+            [&](const NumberData& nd) noexcept {
+              FixedString<32> num;
+              const i32 v = nd.get ? nd.get() : kNumUnknown;
+              if (v == kNumUnknown) {
+                num.append("-");
+              } else if (nd.format) {
+                auto sink = num.sink();
+                nd.format(v, sink);
+              } else {
+                num.cat(v);
+              }
               out.put_text(30, row, num.view(), fg);
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), num.view());
               out.row_meta[row].is_choice = true;
@@ -729,7 +1334,7 @@ void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), btxt.view());
             },
             [&](const ChoiceData& ch) noexcept {
-              std::string_view val = "?";
+              std::string_view val = "-";  // unknown
               if (ch.has_binding() && !ch.options.empty()) {
                 const i32 idx = ch.read_index();
                 if (idx >= 0 && static_cast<usize>(idx) < ch.options.size())
@@ -758,58 +1363,95 @@ void MenuSystem::render(render::TextPanel& out, i32 scale) const noexcept {
               out.set_row_meta(row, kind, it.indent, sel, lbl.view(), val.view());
               out.row_meta[row].plain = dv.plain;
             },
+            [&](const ButtonsData& b) noexcept {
+              FixedString<64> line;
+              if (b.text) {
+                auto sink = line.sink();
+                b.text(sink);
+              } else {
+                line.assign(lbl.view());
+              }
+              out.put_text(col_off, row, line.view(), fg);
+              out.set_row_meta(row, render::RowKind::Item, it.indent, sel, line.view());
+            },
             [&](const BackData&) noexcept {
               out.set_row_meta(row, render::RowKind::Back, it.indent, sel, lbl.view());
             },
-            [&](const ActionData&) noexcept {
-              out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view());
+            [&](const ActionData& a) noexcept {
+              FixedString<40> val;
+              if (a.text) {
+                auto sink = val.sink();
+                a.text(sink);
+                out.put_text(28, row, val.view(), fg);
+              }
+              out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), val.view());
             },
         },
         it.data);
-    if (const auto* dv = std::get_if<DynamicValueData>(&it.data); sel && dv && dv->cursor) {
-      i16 start = 0;
-      i16 len = 0;
-      if (dv->cursor(start, len)) {
-        rm.cursor_start = start;
-        rm.cursor_len = len;
-      }
+    // Only part of the line shows the cursor while selected.
+    const auto* dv = std::get_if<DynamicValueData>(&it.data);
+    i16 start = 0;
+    i16 len = 0;
+    if (sel && ((it.cursor && it.cursor(it, start, len)) || (dv && dv->cursor && dv->cursor(start, len)))) {
+      rm.cursor_start = start;
+      rm.cursor_len = len;
     }
     ++row;
   };
 
-  for (usize i = 0; i < scroll_start; ++i)
+  // The pinned rows, then the ones that scroll: a heading never ends them (with nothing of its
+  // group under it, its row stays empty).
+  for (usize i = 0; i < pinned && i < end; ++i)
     emit_item(i);
-
   out.scroll_first = static_cast<i32>(row);
-  for (usize i = scroll_start + p.scroll; i < vis_end; ++i)
+  usize shown = 0;
+  for (usize k = 0; k < visible; ++k) {
+    const usize i = pinned + p.scroll + k;
+    if (i >= end)
+      break;
+    if (k + 1 == visible && i + 1 < end && is_heading(p.items[i])) {
+      out.set_row_meta(row++, render::RowKind::Line, 0, false, {});
+      ++shown;
+      break;
+    }
     emit_item(i);
-  out.scroll_visible = static_cast<i32>(vis_end - (scroll_start + p.scroll));
+    ++shown;
+  }
+  out.scroll_visible = static_cast<i32>(scroll_count < visible ? scroll_count : visible);
   out.scroll_total = static_cast<i32>(scroll_count);
   out.scroll_top = static_cast<i32>(p.scroll);
 
-  for (usize i = scroll_end; i < list_end; ++i)
+  // The list inside: its bar over the part of its rows on screen.
+  if (p.inner_rows > 0) {
+    i32 from = -1;
+    i32 to = -1;
+    for (usize k = 0; k < pinned + shown; ++k) {
+      const usize i = k < pinned ? k : pinned + p.scroll + (k - pinned);
+      if (static_cast<i32>(i) >= p.inner_first && static_cast<i32>(i) < p.inner_first + p.inner_rows) {
+        from = from < 0 ? static_cast<i32>(k) : from;
+        to = static_cast<i32>(k);
+      }
+    }
+    if (from >= 0) {
+      out.inner_first = 2 + from;
+      out.inner_visible = to - from + 1;
+      out.inner_total = p.inner_items;
+      out.inner_top = p.inner_top;
+    }
+  }
+
+  for (usize i = end; i < list_end; ++i)
     emit_item(i);
 
-  if (p.footer > 0 && row < render::kPanelRows) {
+  if (list_end < p.items.size() && row < render::kPanelRows) {
     out.set_row_meta(row++, render::RowKind::Gap, 0, false, {});
     for (usize i = list_end; i < p.items.size(); ++i)
       emit_item(i);
   }
 
   out.rows = row;
-
-  // Hint for active bind recorder, edit mode, or currently selected item.
-  std::string_view hint;
-  if (bm.is_recording())
-    hint = bm.record_hint();
-  else if (edit_fn_ && !edit_hint_.empty())
-    hint = edit_hint_;
-  else if (p.cursor < p.items.size())
-    hint = default_hint_for(p.items[p.cursor]);
-  if (!hint.empty() || bm.is_recording()) {
-    const auto hexp = expand_tr<256>(hint);
-    out.set_hint(hexp.view());
-  }
+  if (!hint_text.empty() || bm.is_recording())
+    out.set_hint(hint_text.view());
 }
 
 }  // namespace gz::app

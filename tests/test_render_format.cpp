@@ -4,6 +4,8 @@
 #include <cstring>
 #include <vector>
 
+#include "app/ui/builder.hpp"
+#include "app/ui/menu.hpp"
 #include "game/astc.hpp"
 #include "render/cpu_ui.hpp"
 #include "host/native_ui.hpp"
@@ -114,6 +116,83 @@ int main() {
   std::array<u8, 64> rgba{};
   assert(game::astc_decode_block_4x4(blk, rgba));
   assert(rgba[0] == 0xAA && rgba[1] == 0xBB && rgba[2] == 0xCC && rgba[3] == 0xFF);
+
+  // 6. Swapchain format changes: drawing goes on through one of the same pixel size; frame
+  // advance's kept picture is copied only into a texture of its own size and format.
+  constexpr std::array<usize, 5> kBpp = {4, 4, 4, 4, 8};
+  constexpr std::array<int, 5> kFormats = {kNvnFmtRgba8, kNvnFmtRgbx8Srgb, kNvnFmtRgba8Srgb,
+                                           kNvnFmtRgb10A2, kNvnFmtRgba16F};
+  for (usize a = 0; a < kFormats.size(); ++a)
+    for (usize b = 0; b < kFormats.size(); ++b)
+      assert(nvn_format_change_ok(kFormats[a], kFormats[b]) == (kBpp[a] == kBpp[b]));
+  for (int a : kFormats)
+    for (int bad : {0, -1, 38, 999})
+      assert(!nvn_format_change_ok(a, bad));
+  assert(nvn_same_target(2560, 1440, kNvnFmtRgba8, 2560, 1440, kNvnFmtRgba8));
+  assert(!nvn_same_target(2560, 1440, kNvnFmtRgb10A2, 2560, 1440, kNvnFmtRgba8));
+  assert(!nvn_same_target(1920, 1440, kNvnFmtRgba8, 2560, 1440, kNvnFmtRgba8));
+  assert(!nvn_same_target(2560, 1080, kNvnFmtRgba8, 2560, 1440, kNvnFmtRgba8));
+
+  // 7. The CPU panel at the largest menu size still fits its buffer (at a smaller scale).
+  {
+    TextPanel big{};
+    big.clear();
+    big.visible = true;
+    big.cols = 40;
+    big.rows = 20;
+    big.scale = 48;
+    std::vector<u8> buf(0x180000);
+    const RasterSize sz = rasterize_panel(big, kNvnFmtRgba8, buf.data(), buf.size());
+    assert(sz.w > 0 && sz.h > 0 && static_cast<usize>(sz.w) * static_cast<usize>(sz.h) * 4 <= buf.size());
+  }
+
+  // 8. The menu: default hints, notices for changes, numbers, the rows that fit on screen.
+  {
+    using namespace gz::app;
+    auto& ms = menu_system();
+    ms.reset();
+    static bool check = false;
+    static i32 choice = 0;
+    static i32 number = 5;
+    static constexpr std::array<std::string_view, 3> kChoices = {"one", "two", "three"};
+    MenuBuilder root(ms, ms.root_page());
+    root.submenu("test", [](MenuBuilder& m) {
+      m.toggle("air walls", check)
+          .choice("position", choice, kChoices)
+          .number("count", []() noexcept { return number; }, [](i32 v) noexcept { number = v; },
+                  1, []() noexcept { return 20; });
+      for (int i = 0; i < 40; ++i)
+        m.label("line");
+    });
+    ms.finalize_pages();
+    ms.set_open(true);
+    const u16 page = ms.page(ms.root_page())->items[0].data.index() == 2
+                         ? std::get<SubmenuData>(ms.page(ms.root_page())->items[0].data).target_page
+                         : u16{1};
+    ms.goto_page(page);
+    TextPanel out{};
+    ms.set_visible_rows(16);
+    ms.render(out, 0);
+    assert(out.visible && out.hint[0] == '\0');  // a checkbox has no default hint
+    const u32 before = notice_count();
+    ms.handle_input(btn::DRight, false, false);  // air walls on
+    assert(check && notice_count() == before + 1);
+    ms.handle_input(btn::DDown, false, false);
+    ms.render(out, 0);
+    assert(std::string_view(out.hint.data()) == "d-left/right or L: change");
+    ms.handle_input(btn::DRight, false, false);  // position: two
+    assert(choice == 1 && notice_count() == before + 2);
+    ms.handle_input(btn::DDown, false, false);
+    ms.render(out, 0);
+    assert(std::string_view(out.hint.data()) == "d-left/right: change (L held: by 10)");
+    ms.handle_input(btn::DLeft, false, false);  // numbers aren't in the notices
+    assert(number == 4 && notice_count() == before + 2);
+    number = 1;
+    ms.handle_input(btn::DLeft, false, false);  // a single step wraps round with a maximum
+    assert(number == 20);
+    // 16 rows less the title and a gap, a gap and the hint: 12 rows of the list on screen.
+    assert(out.scroll_visible == 12 && out.title_rows == 1);
+  }
 
   std::printf("test_render_format: all checks passed\n");
   return 0;

@@ -265,10 +265,15 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
 
   f32 inner_w = m.scroll_gutter + label_col_w + (val_col_w > 0.0f ? (14.0f * fp_px + val_col_w) : 14.0f * fp_px);
   const std::string_view crumb(panel.crumb.data());
-  if (!crumb.empty()) {
-    const f32 cw = measure_text(crumb, FontFace::Bold, m.title_px) + 12.0f * fp_px;
+  for (usize pos = 0; pos < crumb.size();) {
+    const usize nl = crumb.find('\n', pos);
+    const std::string_view line = sv_slice(crumb, pos, nl == std::string_view::npos ? crumb.size() - pos : nl - pos);
+    const f32 cw = measure_text(line, FontFace::Bold, m.title_px) + 12.0f * fp_px;
     if (cw > inner_w && cw <= static_cast<f32>(tex_w) * 0.55f)
       inner_w = cw;
+    if (nl == std::string_view::npos)
+      break;
+    pos = nl + 1;
   }
   if (panel.show_controls) {
     const f32 ctrl_w = draw_or_measure_controls(0.0f, 0.0f, m.line_px, panel, false) + 8.0f * fp_px;
@@ -293,11 +298,16 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
   const std::string_view whint(panel.widest_hint.data());
   int hint_lines = 0;
   if (panel.has_any_hint) {
-    const int wl = wrap_and_draw_hint(0.0f, 0.0f, inner_w, m.hint_row_h,
-                                      !whint.empty() ? whint : hint, m.line_px, 1.0f, false);
+    // The rows the menu keeps for its longest hint (so the panel keeps one size), or as many as
+    // the one shown needs here.
+    const int wl = panel.hint_rows > 0 ? static_cast<int>(panel.hint_rows)
+                                       : wrap_and_draw_hint(0.0f, 0.0f, inner_w, m.hint_row_h,
+                                                            !whint.empty() ? whint : hint,
+                                                            m.line_px, 1.0f, false);
     const int cl = wrap_and_draw_hint(0.0f, 0.0f, inner_w, m.hint_row_h, hint, m.line_px, 1.0f, false);
     hint_lines = wl > cl ? wl : cl;
     if (hint_lines < 1) hint_lines = 1;
+    if (hint_lines > 4) hint_lines = 4;
   }
   const f32 hint_h = hint_lines > 0 ? (m.gap_row_h + static_cast<f32>(hint_lines) * m.hint_row_h) : 0.0f;
   const f32 ctrl_h = panel.show_controls ? (m.gap_row_h + m.guide_row_h) : 0.0f;
@@ -308,7 +318,8 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
   lo.list_rows = list_rows;
   lo.hint_lines = hint_lines;
   lo.target_w = inner_w + m.box_pad_x * 2.0f + m.select_over;
-  lo.target_h = m.box_pad_y * 2.0f + m.title_row_h + m.title_gap_h + list_h + hint_h + ctrl_h;
+  const f32 title_h = m.title_row_h * static_cast<f32>(panel.title_rows > 1 ? panel.title_rows : 1);
+  lo.target_h = m.box_pad_y * 2.0f + title_h + m.title_gap_h + list_h + hint_h + ctrl_h;
   return lo;
 }
 
@@ -349,31 +360,54 @@ BoxDraw step_box_transition(const TextPanel& panel, f32 target_w, f32 target_h, 
   return d;
 }
 
-// Breadcrumb title with SDF > chevrons.
+// Breadcrumb title with SDF > chevrons: one row per line of the crumb (a line broken after " >"
+// ends in a chevron), the menu's own name last, in bold.
 void draw_breadcrumb(const TextPanel& panel, const MenuMetrics& m, f32 cx0, f32 cur_y,
                      f32 content_alpha) noexcept {
   const f32 fp_px = m.fp_px;
   const i32 title_px = m.title_px;
   const std::string_view crumb(panel.crumb.data());
-  const std::string_view title_str = !crumb.empty() ? crumb : std::string_view(panel.row_meta[0].label.data());
-  f32 tx = cx0;
-  const f32 ty = cur_y + (m.title_row_h - static_cast<f32>(title_px)) * 0.5f;
-  usize pos = 0;
-  while (pos < title_str.size()) {
-    const usize sep = title_str.find(" > ", pos);
-    const bool is_last = (sep == std::string_view::npos);
-    const std::string_view seg = is_last ? sv_slice(title_str, pos) : sv_slice(title_str, pos, sep - pos);
-    const FontFace ff = is_last ? FontFace::Bold : FontFace::Regular;
-    const u32 col = is_last ? kTitleRgb : kCrumbRgb;
-    push_text(tx, ty, seg, ff, title_px, rgb_to_gpu(col, content_alpha));
-    tx += measure_text(seg, ff, title_px);
-    if (is_last)
+  const std::string_view all = !crumb.empty() ? crumb : std::string_view(panel.row_meta[0].label.data());
+  usize line_at = 0;
+  f32 ty = cur_y + (m.title_row_h - static_cast<f32>(title_px)) * 0.5f;
+  while (line_at <= all.size()) {
+    const usize nl = all.find('\n', line_at);
+    const bool last_line = nl == std::string_view::npos;
+    std::string_view title_str = sv_slice(all, line_at, last_line ? all.size() - line_at : nl - line_at);
+    f32 tx = cx0;
+    while (!title_str.empty() && title_str.front() == ' ') {  // a continuation's indent
+      tx += measure_text(" ", FontFace::Regular, title_px);
+      title_str = sv_slice(title_str, 1);
+    }
+    bool ends_open = false;
+    if (title_str.size() >= 2 && sv_slice(title_str, title_str.size() - 2) == " >") {
+      ends_open = true;
+      title_str = sv_slice(title_str, 0, title_str.size() - 2);
+    }
+    usize pos = 0;
+    while (pos <= title_str.size()) {
+      const usize sep = title_str.find(" > ", pos);
+      const bool is_last = (sep == std::string_view::npos);
+      const std::string_view seg = is_last ? sv_slice(title_str, pos) : sv_slice(title_str, pos, sep - pos);
+      const bool own_name = is_last && last_line && !ends_open;
+      const FontFace ff = own_name ? FontFace::Bold : FontFace::Regular;
+      const u32 col = own_name ? kTitleRgb : kCrumbRgb;
+      push_text(tx, ty, seg, ff, title_px, rgb_to_gpu(col, content_alpha));
+      tx += measure_text(seg, ff, title_px);
+      if (is_last && !ends_open)
+        break;
+      tx += 4.0f * fp_px;
+      draw_chevron(tx, ty + static_cast<f32>(title_px) * 0.14f, static_cast<f32>(title_px) * 0.72f,
+                   true, rgb_to_gpu(kCrumbRgb, 0.85f * content_alpha));
+      tx += static_cast<f32>(title_px) * 0.48f + 4.0f * fp_px;
+      if (is_last)
+        break;
+      pos = sep + 3;
+    }
+    if (last_line)
       break;
-    tx += 4.0f * fp_px;
-    draw_chevron(tx, ty + static_cast<f32>(title_px) * 0.14f, static_cast<f32>(title_px) * 0.72f,
-                 true, rgb_to_gpu(kCrumbRgb, 0.85f * content_alpha));
-    tx += static_cast<f32>(title_px) * 0.48f + 4.0f * fp_px;
-    pos = sep + 3;
+    line_at = nl + 1;
+    ty += m.title_row_h;
   }
 }
 
@@ -600,12 +634,12 @@ void draw_row_value(const RowCtx& c, const RowMeta& rm, f32 ry, f32 text_y, Font
     draw_chevron(val_right - ch_h * 0.65f, ry + (m.item_row_h - ch_h) * 0.5f, ch_h, true,
                  rgb_to_gpu(rm.selected ? kSelectedRgb : kNormalRgb,
                             (rm.selected ? 1.0f : 0.55f) * content_alpha));
-  } else if (!is_toggle && rm.value[0] != '\0') {
+  } else if (rm.value[0] != '\0') {
     const std::string_view val(rm.value.data());
     const f32 vw = draw_or_measure_rich_text(0.0f, text_y, val, face, item_px,
                                              rgb_to_gpu(text_rgb, content_alpha),
                                              rgb_to_gpu(text_rgb, content_alpha), false);
-    if (rm.is_choice) {
+    if (rm.is_choice && !is_toggle) {
       const f32 ch_h = static_cast<f32>(item_px) * 0.72f;
       const f32 ch_w = ch_h * 0.65f;
       const f32 ch_gap = 3.5f * fp_px;
@@ -664,6 +698,20 @@ void draw_row_item(RowCtx& c, const RowMeta& rm, f32 ry) noexcept {
 
 }  // namespace
 
+// The menu's rows (gz's grid: the title, a gap, items, a gap and the hint, each counted as the
+// tallest row) that fit between its top, under the HUD's D-pad, and the margin at this scale.
+i32 menu_rows_for(i32 area_h, f32 fp_px) noexcept {
+  constexpr f32 kRowUnit = 13.0f, kGap = 7.0f, kTitle = 15.0f, kTitleGap = 11.0f;
+  constexpr f32 kMenuPad = 9.0f, kEdgeY = 12.0f - kMenuPad, kGuide = 12.0f;
+  const i32 menu_y = area_h * 345 / 1000;
+  const f32 space = static_cast<f32>(area_h - menu_y) - 8.0f * fp_px;  // less the margin
+  f32 fp = space / fp_px - 2.0f * kMenuPad - 2.0f * kEdgeY - kGap - kGuide;
+  fp -= kTitleGap - kGap;
+  fp += 2.0f * (kRowUnit - kGap) - (kTitle - kRowUnit);
+  const i32 fit = fp > 0.0f ? static_cast<i32>(fp / kRowUnit) : 0;
+  return fit < 6 ? 6 : fit > 26 ? 26 : fit;
+}
+
 void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept {
   if (!panel.visible || panel.cols == 0 || panel.rows == 0) {
     g_box_trans.last_page = 0xFFFFu;
@@ -703,7 +751,7 @@ void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept 
   const f32 content_right = px + m.box_pad_x + inner_w;
   f32 cur_y = py + m.box_pad_y;
   draw_breadcrumb(panel, m, cx0, cur_y, content_alpha);
-  cur_y += m.title_row_h;
+  cur_y += m.title_row_h * static_cast<f32>(panel.title_rows > 1 ? panel.title_rows : 1);
   draw_ornament_line(px + m.box_pad_x, content_right, cur_y + m.title_gap_h * 0.42f, fp_px, content_alpha);
   cur_y += m.title_gap_h;
 
@@ -734,6 +782,20 @@ void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept 
   }
   if (!rc.drew_cursor)
     g_cursor_now.on = false;
+  // The list inside (the watches): its own bar beside its rows on screen.
+  if (!panel.edit_alone && panel.inner_visible > 0 && panel.inner_first >= 2) {
+    f32 iy = list_top_y;
+    for (usize r = 2; r < static_cast<usize>(panel.inner_first) && r < kPanelRows; ++r)
+      iy += m.row_height_for(panel.row_meta[r].kind);
+    f32 ih = 0.0f;
+    for (usize r = static_cast<usize>(panel.inner_first);
+         r < static_cast<usize>(panel.inner_first + panel.inner_visible) && r < kPanelRows; ++r)
+      ih += m.row_height_for(panel.row_meta[r].kind);
+    const f32 ix = rc.list_x + static_cast<f32>(panel.row_meta[static_cast<usize>(panel.inner_first)].indent) *
+                                    m.indent_step - 6.0f * fp_px;
+    draw_scrollbar(ix, iy + 1.0f * fp_px, ih - 2.0f * fp_px, panel.inner_top, panel.inner_visible,
+                   panel.inner_total, fp_px, content_alpha);
+  }
 
   // 5. Wrapped hint area (reserved height from widest_hint so panel never jumps).
   if (lo.hint_lines > 0) {

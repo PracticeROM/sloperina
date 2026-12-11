@@ -81,6 +81,8 @@ struct TextPanel {
   bool edit_alone = false;
   bool has_any_hint = false;
   bool has_any_check = false;
+  u8 title_rows = 0;  // the breadcrumb's lines (crumb: one a '\n')
+  u8 hint_rows = 0;   // the rows kept for the hint: the most any item of the menu takes
   u16 page_id = 0;
   i8 nav_dir = 0;  // +1 enter submenu, -1 back, 0 same/open
   i32 selected_item_id = 0;
@@ -250,6 +252,17 @@ void post_notice(std::string_view msg, u32 rgb = 0xCDC8BEu) noexcept;
 void post_noticef(const char* fmt, ...) noexcept;
 void tick_notices(LogFrame& out) noexcept;
 bool has_active_notices() noexcept;
+// Notices posted so far (the menu's own notice for a change is left out when the change posted
+// one).
+u32 notice_count() noexcept;
+
+// The menu panel's rows (gz's grid) that fit under the HUD's D-pad at the menu's scale, found by
+// the render thread; 0 until it has drawn.
+i32 menu_rows_fit() noexcept;
+// Something has been drawn on screen (until then the menu goes to the log as text).
+bool drawn_on_screen() noexcept;
+void set_drawn_on_screen() noexcept;
+void set_menu_rows_fit(i32 rows) noexcept;
 
 // Rasterizes `panel` into `dst` (sized >= pixel_w * pixel_h * bpp) in the given NVN format.
 // Returns {pixel_w, pixel_h} or {0, 0} if unsupported/empty.

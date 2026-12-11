@@ -356,6 +356,8 @@ bool gpu_ui_init(NvnDevice* device, NvnGetProcFn get_proc) noexcept {
 
 bool gpu_ui_ready() noexcept { return g_ready; }
 
+bool gpu_ui_fading() noexcept { return g_ready && gpu::guide_fading(); }
+
 namespace {
 
 // The depth layer at w x h: an R8 render target, sampled as 1, 1, 1, R.
@@ -444,16 +446,21 @@ bool emit_ui_quads(const CpuUiFrame& frame, const Overlay3DList& ov, i32 tex_w,
   const bool has_ui = frame.menu.visible || frame.notice.visible || frame.watches.visible ||
                       frame.input_display.visible || frame.guide.visible ||
                       frame.log_notices.count > 0 || frame.splash.visible ||
-                      frame.pause_icon.visible;
+                      frame.pause_icon.visible || gpu::guide_fading();
+  const f32 fp_px = gpu::compute_fp_px(frame.scale_units, frame.menu.scale, tex_h);
+  set_menu_rows_fit(gpu::menu_rows_for(tex_h, fp_px));  // the menu's rows, for the game thread
   if (!has_ui && !has_3d)
     return false;
 
   g_n_quads = 0;
   begin_frame_depth(ov, tex_w, tex_h);
-  const f32 fp_px = gpu::compute_fp_px(frame.scale_units, frame.menu.scale, tex_h);
   const f32 band_op = std::clamp(frame.opacity, 0.0f, 1.0f);
 
-  gpu::emit_overlay3d_gpu(ov, tex_w, tex_h);
+  const bool panels = frame.menu.visible || frame.notice.visible || frame.watches.visible ||
+                      frame.input_display.visible || frame.log_notices.count > 0 ||
+                      frame.splash.visible || frame.guide.visible;
+  gpu::emit_overlay3d_gpu(ov, tex_w, tex_h, panels, frame.pause_icon.visible);
+  gpu::emit_pause_icon_gpu(frame.pause_icon, tex_w, tex_h);
   const f32 br_offset = gpu::emit_hud_widgets_gpu(frame, tex_w, tex_h, fp_px, band_op);
   gpu::emit_menu_panel_gpu(frame.menu, tex_w, tex_h);
   gpu::emit_hud_overlays_gpu(frame, br_offset, tex_w, tex_h, fp_px, band_op);
