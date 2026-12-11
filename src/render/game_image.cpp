@@ -61,6 +61,7 @@ constexpr std::string_view kArchive = "content:/UI/Layout2Archive/Common.Product
 constexpr std::string_view kIconDir = "content:/UI/Tex/Icon/";
 constexpr u64 kHeaderMax = 4u << 20;      // the most header kept
 constexpr u64 kImageMax = 4u << 20;       // a picture's most data
+constexpr i32 kImageSideMax = 8192;       // and its most width and height
 constexpr usize kImageAlign = 0x10000;    // each picture's place in the memory: NVN's strictest texture alignment
 constexpr usize kPage = 0x1000;
 constexpr usize kStepBytes = 64u << 10;      // decoded between looks at the clock
@@ -322,7 +323,8 @@ bool parse() noexcept {
       const i32 nvn = format == kBntxBc4Unorm ? kNvnFormatBc4
                       : format == kBntxAstc4x4Unorm || format == kBntxAstc4x4Srgb ? kNvnFormatAstc4x4
                                                                                    : 0;
-      if (!nvn || !in_head(levels, 8) || width <= 0 || height <= 0 || !size || size > kImageMax)
+      if (!nvn || !in_head(levels, 8) || width <= 0 || height <= 0 || width > kImageSideMax ||
+          height > kImageSideMax || !size || size > kImageMax)
         return false;
       g_want[k].at = rd(head + levels, 8);
       if (g_want[k].at < g_head_need || g_want[k].at > ~u64{0} - size)
@@ -878,7 +880,8 @@ bool cached_shared_ok() noexcept {
     if (!im.size)
       continue;
     if (im.offset % kImageAlign || im.size > kImageMax || im.size > h.size || im.offset > h.size - im.size ||
-        im.width <= 0 || im.height <= 0 || (im.format != kNvnFormatAstc4x4 && im.format != kNvnFormatBc4))
+        im.width <= 0 || im.height <= 0 || im.width > kImageSideMax || im.height > kImageSideMax ||
+        (im.format != kNvnFormatAstc4x4 && im.format != kNvnFormatBc4))
       return false;
   }
   return h.images[kPro].size && h.images[kGrip].size && h.images[kConsole].size;
