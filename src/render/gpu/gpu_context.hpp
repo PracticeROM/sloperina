@@ -154,6 +154,10 @@ const AtlasEntry* get_or_paint_shape_arg(
     const void* arg) noexcept;
 
 void push_ctrl_image(int dev, f32 x, f32 y, f32 w, f32 h, const f32 st[4], GpuColor col) noexcept;
+// One of the game's pictures (game_image.hpp's shared batch): whether it can be drawn, and drawn as a
+// w x h quad at (x, y), its part crop (s0, t0, s1, t1), times col.
+bool game_pic_ready(GamePic pic) noexcept;
+void push_game_pic(GamePic pic, f32 x, f32 y, f32 w, f32 h, const f32 crop[4], GpuColor col) noexcept;
 void push_atlas_entry(const AtlasEntry* ae, f32 x, f32 y, f32 w, f32 h, GpuColor c) noexcept;
 const AtlasEntry* get_atlas_glyph(const RasterGlyph& rg) noexcept;
 

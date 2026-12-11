@@ -69,17 +69,28 @@ void draw_cursor_frame(f32 x0, f32 y0, f32 x1, f32 y1, f32 fp_px, f32 thin, f32 
   }
 }
 
-// Master SystemLine_00 ornament: full-width tapered rule with curls at both ends.
+// The game's ornament line (SystemLine_00), as its info boxes have under their title, from x0 to
+// x1 with its line at y, 9 font pixels high: its picture's curl at each end facing out (the left
+// part of it, mirrored for the right) and its line stretched between. Without the picture, a thin
+// rule.
 void draw_ornament_line(f32 x0, f32 x1, f32 cy, f32 fp_px, f32 alpha) noexcept {
-  const f32 w = x1 - x0;
-  if (w <= 4.0f)
+  constexpr f32 kLineCap = 0.6f;  // the picture's part holding the curl and where the line tapers in
+  constexpr f32 kLineAt = 0.62f;  // the line, this far down it
+  const f32 h = 9.0f * fp_px;
+  const f32 cap = 240.0f * kLineCap * h / 43.0f;
+  const f32 top = cy - kLineAt * h;
+  const GpuColor colour = rgb_to_gpu(kDimRgb, alpha);
+  if (game_pic_ready(GamePic::Line) && 2.0f * cap <= x1 - x0) {
+    const f32 left[4] = {0.0f, 0.0f, kLineCap, 1.0f};
+    const f32 line[4] = {0.75f, 0.0f, 0.9f, 1.0f};
+    const f32 right[4] = {kLineCap, 0.0f, 0.0f, 1.0f};
+    push_game_pic(GamePic::Line, x0, top, cap, h, left, colour);
+    push_game_pic(GamePic::Line, x0 + cap, top, x1 - x0 - 2.0f * cap, h, line, colour);
+    push_game_pic(GamePic::Line, x1 - cap, top, cap, h, right, colour);
     return;
-  const f32 h = 1.25f * fp_px;
-  draw_faded_strip(x0, x1, cy - h * 0.5f, h, 0.06f, 0.06f, kDimRgb, 0.85f * alpha);
-  // Subtle curl tips at both ends.
-  const f32 curl = 2.6f * fp_px;
-  draw_disc(x0 + curl * 0.6f, cy, curl * 0.42f, rgb_to_gpu(kDimRgb, 0.72f * alpha));
-  draw_disc(x1 - curl * 0.6f, cy, curl * 0.42f, rgb_to_gpu(kDimRgb, 0.72f * alpha));
+  }
+  const f32 thick = fp_px * 0.5f < 1.0f ? 1.0f : static_cast<f32>(static_cast<i32>(fp_px * 0.5f + 0.5f));
+  push_rect(x0, cy - thick / 2.0f, x1 - x0, thick, rgb_to_gpu(kDimRgb, 0.6f * alpha));
 }
 
 // Master ScrollBarBase_00 + ScrollBar_00 (gold gradient thumb inside dark track).
