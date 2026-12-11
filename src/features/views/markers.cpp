@@ -258,12 +258,8 @@ bool MarkersFeature::mark(MarkSource source) noexcept {
         render::post_notice("no hookshot hook to mark: fire the hookshot first");
       break;
     case MarkSource::Freecam:
-      if (freecam_feature().enabled && placer_feature().mode == PlacerMode::Off) {
-        if (const auto pose = game::CameraSteer::read_pose()) {
-          pos = Vec3{static_cast<f32>(pose->eye[0]), static_cast<f32>(pose->eye[1]),
-                     static_cast<f32>(pose->eye[2])};
-        }
-      }
+      if (placer_feature().mode == PlacerMode::Off)
+        pos = freecam_feature().eye();
       if (!pos)
         render::post_notice("turn the free camera on first");
       break;
