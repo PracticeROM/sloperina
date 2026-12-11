@@ -83,6 +83,8 @@ void PositionFeature::set_saved(f64 x, f64 y, f64 z, f64 facing_degrees) noexcep
   slot_.map.assign(game::current_map().view());
   saved_ = true;
   active_ = slot_;
+  platform::log_printf("position set: %.3f %.3f %.3f facing %.1f in %s", x, y, z, facing_degrees,
+                       slot_.map.c_str());
 }
 
 bool PositionFeature::goto_pos(f64 x, f64 y, f64 z) noexcept {
@@ -102,6 +104,7 @@ bool PositionFeature::goto_pos(f64 x, f64 y, f64 z) noexcept {
   active_.fz = 0.0;
   active_.map.assign(game::current_map().view());
   pending_ = true;
+  platform::log_printf("go to: %.3f %.3f %.3f in %s", x, y, z, active_.map.c_str());
   return true;
 }
 
@@ -209,9 +212,10 @@ void PositionFeature::on_frame(bool menu_open) noexcept {
     pending_ = false;
     writes_ = 0;
     lock_feature().hold_set(true);
-    if (write_saved())
+    if (write_saved()) {
       settle_ = kSettleFrames;
-    else
+      platform::log_printf("position load: writing %.3f %.3f %.3f", active_.x, active_.y, active_.z);
+    } else
       lock_feature().hold_set(false);
   } else if (settle_ > 0) {
     settle_step();
