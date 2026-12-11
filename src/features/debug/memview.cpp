@@ -6,6 +6,7 @@
 #include <cstring>
 #include <span>
 
+#include "app/lang.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
 #include "features/views/watches.hpp"
@@ -153,10 +154,7 @@ bool MemViewFeature::editing(Edit e) const noexcept {
 
 void MemViewFeature::format_address(StringSink& out) const noexcept {
   const uptr addr = editing(Edit::Address) ? edit_addr_ : base_addr_;
-  std::array<char, 32> buf{};
-  append_buf(out, buf.data(),
-             std::snprintf(buf.data(), buf.size(), "address  %0*llx", kAddrDigits,
-                           static_cast<unsigned long long>(addr)));
+  app::trf(out, "address  %0*lx", kAddrDigits, static_cast<unsigned long>(addr));
 }
 
 // The scroll arrows, then the low digit of each cell's address.

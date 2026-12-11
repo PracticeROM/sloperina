@@ -6,6 +6,7 @@
 #include <span>
 #include <string_view>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/remote_args.hpp"
 #include "app/settings.hpp"
@@ -951,11 +952,11 @@ u8 HitViewFeature::parts_of(uptr actor) noexcept {
 
 void HitViewFeature::status_text(StringSink& out) const noexcept {
   if (!active()) {
-    out.cat("off");
+    out.cat(app::tr("off"));
     return;
   }
-  out.cat(g.counts[kAttack], " attacks, ", g.counts[kBump] + g.counts[kBumpLink], " bodies, ");
-  out.cat(g.counts[kInvincible], " invincible near");
+  app::trf(out, "%d attacks, %d bodies, %d invincible near", static_cast<int>(g.counts[kAttack]),
+           static_cast<int>(g.counts[kBump] + g.counts[kBumpLink]), static_cast<int>(g.counts[kInvincible]));
 }
 
 // Every module frame, the game paused or not: the bodies near, attacks first, then nearest first

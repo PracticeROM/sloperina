@@ -13,6 +13,7 @@
 #include <string_view>
 
 #include "app/binds.hpp"
+#include "app/lang.hpp"
 #include "app/runtime.hpp"
 #include "app/settings.hpp"
 #include "core/math.hpp"
@@ -1076,7 +1077,8 @@ void MemfileFeature::set_phase(Phase p) noexcept {
 
 void MemfileFeature::set_statusf(const char* fmt, usize idx) noexcept {
   std::array<char, 96> buf{};
-  std::snprintf(buf.data(), buf.size(), fmt, static_cast<int>(idx + 1));
+  std::snprintf(buf.data(), buf.size(), app::lang_table().translate_fmt(fmt).data(),
+                static_cast<int>(idx + 1));
   status_.assign(std::string_view(buf.data()));
 }
 
@@ -1089,15 +1091,14 @@ void MemfileFeature::clear_slot(usize idx) noexcept {
 void MemfileFeature::format_slot_text(usize idx, StringSink& out) const noexcept {
   if (idx >= kMemfileSlots)
     return;
-  out.cat(static_cast<i64>(idx + 1), ": ");
   const auto& s = store().slots[idx];
   if (!s.occupied) {
-    out.cat("empty");
+    app::trf(out, "%d: empty", static_cast<int>(idx + 1));
     return;
   }
-  out.cat(s.map.view());
+  out.cat(static_cast<i64>(idx + 1), ": ", s.map.view());
   if (s.is_child.has_value())
-    out.cat(*s.is_child ? " (child)" : " (adult)");
+    out.cat(app::tr(*s.is_child ? " (child)" : " (adult)"));
 }
 
 void MemfileFeature::retire_inflight_buf() noexcept {

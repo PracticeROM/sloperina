@@ -1,6 +1,7 @@
 #include "features/scene/timeofday.hpp"
 
 #include <array>
+#include <cstdio>
 #include <optional>
 
 #include "app/binds.hpp"
@@ -105,11 +106,14 @@ void TimeOfDayFeature::on_menu(app::MenuBuilder& root) noexcept {
                  return;
                }
                const i32 hh = *mins / 60;
-               out.cat("now ", Pad{static_cast<u64>(hh), 2, '0'}, ':');
-               out.cat(Pad{static_cast<u64>(*mins % 60), 2, '0'});
-               out.append((hh >= 6 && hh < 18) ? "  (day)" : "  (night)");
-               if (g_tod.frozen)
-                 out.cat("  frozen");
+               std::array<char, 48> buf{};
+               const int n = std::snprintf(buf.data(), buf.size(), "now %02u:%02u  (%s)%s",
+                                           static_cast<unsigned>(hh), static_cast<unsigned>(*mins % 60),
+                                           hh >= 6 && hh < 18 ? "day" : "night",
+                                           g_tod.frozen ? "  frozen" : "");
+               if (n > 0)
+                 out.append({buf.data(), static_cast<usize>(n) < buf.size() ? static_cast<usize>(n)
+                                                                           : buf.size() - 1});
              },
              false)
           .number("hour", get_part<false>, set_part<false>, 0, []() noexcept { return 23; })

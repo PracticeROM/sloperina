@@ -128,6 +128,16 @@ bool QuestsFeature::sync_on_load() noexcept {
   return true;
 }
 
+namespace {
+
+// Stage changes go through the game's challenge manager (taken at once), else only into the save.
+bool through_manager() noexcept {
+  const auto& env = game::active_env();
+  return env.valid() && env.build->challenge_mgr_ptr && env.build->challenge_set_step;
+}
+
+}  // namespace
+
 void QuestsFeature::on_menu(app::MenuBuilder& root) noexcept {
   root.submenu("debug", [](app::MenuBuilder& dbg) {
     dbg.submenu("story", [](app::MenuBuilder& sub) {
@@ -145,7 +155,8 @@ void QuestsFeature::on_menu(app::MenuBuilder& root) noexcept {
                    (void)g_quests.set_stage(quest, murmur3(std::string_view(stages[s])));
                },
                stage_names(q))
-            .hint("d-left/right or L: change stage (the game takes it at once)");
+            .hint(through_manager() ? "d-left/right or L: change stage (the game takes it at once)"
+                                    : "d-left/right or L: change stage (applies after a save load)");
       }
     });
   });

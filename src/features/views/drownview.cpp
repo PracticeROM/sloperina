@@ -693,8 +693,8 @@ void DrownViewFeature::text(DrownWatch which, StringSink& out) noexcept {
     } else if (n.st == kStDrowning && in->kind == kDrownCucco && n.index == kCuccoLook) {
       out.append(app::tr("looking for land"));
     } else if (n.st == kStDrowning && in->kind == kDrownCucco) {
-      out.cat("jump ", g.jumps < 1 ? 1 : g.jumps > kCuccoJumps ? kCuccoJumps : g.jumps, " of ");
-      out.cat(kCuccoJumps);
+      const int jump = g.jumps < 1 ? 1 : g.jumps > kCuccoJumps ? kCuccoJumps : g.jumps;
+      app::trf(out, "jump %d of %d", jump, static_cast<int>(kCuccoJumps));
     } else {
       static constexpr std::array<std::string_view, 7> kWords = {
           "idle", "drowning", "fading out", "hidden", "finding a safe spot", "respawned", "jumped out"};
@@ -750,8 +750,7 @@ void DrownViewFeature::text(DrownWatch which, StringSink& out) noexcept {
       if (n.st == kStFinding) {
         out.append(app::tr("finding a safe spot"));
       } else if (back < 0) {
-        put_frames(out, kCuccoSinkLen * n.scale);
-        out.cat(" after its jumps");
+        app::trf(out, "%.0f after its jumps", static_cast<double>(kCuccoSinkLen * n.scale));
       } else {
         put_frames(out, back);
       }

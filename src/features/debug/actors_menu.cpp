@@ -178,8 +178,10 @@ void full_match(usize g) noexcept {
       f.match[f.n++] = static_cast<u16>(i);
   }
   f.top = 0;
-  f.label.assign("name has: ");
-  f.label.cat(f.filter.empty() ? std::string_view{"anything"} : f.filter.view());
+  std::array<char, kFilterMax + 24> buf{};
+  const int n = std::snprintf(buf.data(), buf.size(), "name has: %s",
+                              f.filter.empty() ? "anything" : f.filter.c_str());
+  f.label.assign(std::string_view(buf.data(), n > 0 ? static_cast<usize>(n) : 0));
 }
 
 usize full_rows(usize g) noexcept { return g_full[g].n < kAllRows ? g_full[g].n : kAllRows; }

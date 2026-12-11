@@ -49,11 +49,14 @@ constexpr std::array<Vec2, 3> kBeamEdges = {
 
 // Row columns: the delete cross, the shown box, then name, x, y, z and map.
 constexpr i32 kColShow = 2;
-constexpr i32 kColName = 6;
+constexpr i32 kColName = 5;
 constexpr i32 kNameMax = 12;
 constexpr i32 kGapNum = 1;
 constexpr i32 kGapText = 2;
 constexpr i32 kLineMax = 60;
+constexpr u8 kCheckOff = 0x01;  // gz's checkbox, two cells
+constexpr u8 kCheckOn = 0x02;
+constexpr char kWideRest = '\x03';  // the second cell of a two-cell icon
 
 enum Part : i32 { kRemove, kShow, kName, kEdit, kParts };
 
@@ -449,10 +452,11 @@ void MarkersFeature::on_settings(app::SettingsVisitor& v) noexcept {
 // Each column as wide as its longest entry or its heading.
 MarkersFeature::Columns MarkersFeature::columns() const noexcept {
   Columns c{};
-  c.name = 4;  // "name"
+  c.name = static_cast<i32>(app::tr("name").size());
   c.coord = {1, 1, 1};
   for (usize i = 0; i < g_list.size(); ++i) {
-    const i32 n = armed_ == static_cast<i32>(i) ? 7 : static_cast<i32>(g_list[i].name.size());
+    const i32 n = static_cast<i32>(armed_ == static_cast<i32>(i) ? app::tr("delete?").size()
+                                                                 : g_list[i].name.size());
     c.name = std::clamp(n, c.name, kNameMax);
     for (usize k = 0; k < 3; ++k) {
       std::array<char, 24> v{};
@@ -478,6 +482,8 @@ void MarkersFeature::format_line(i32 i, StringSink& out) const noexcept {
     return;
   }
   const Columns c = columns();
+  // The whole line, its cells from the row's cross on; a marker's row is written after the cross and
+  // its space (the row's icon), the heading's has two spaces there to line up.
   std::array<char, 80> buf{};
   const i32 n = std::clamp(c.at[4] + c.map, 0, static_cast<i32>(buf.size()));
   std::span<char> line(buf.data(), static_cast<usize>(n));
@@ -487,15 +493,17 @@ void MarkersFeature::format_line(i32 i, StringSink& out) const noexcept {
   std::string_view name;
   std::string_view map;
   if (i < 0) {
-    name = "name";
-    map = "map";
+    name = app::tr("name");
+    map = app::tr("map");
     for (usize k = 0; k < 3; ++k)
       v[k][0] = "xyz"[k];
   } else {
     const Marker& m = g_list[static_cast<usize>(i)];
-    put_col(line, 0, 1, "x");
-    put_col(line, kColShow, 3, m.hidden ? "[ ]" : "[*]");
-    name = armed_ == i ? std::string_view{"delete?"} : m.name.view();
+    if (line.size() > static_cast<usize>(kColShow) + 1) {
+      line[static_cast<usize>(kColShow)] = static_cast<char>(m.hidden ? kCheckOff : kCheckOn);
+      line[static_cast<usize>(kColShow) + 1] = kWideRest;
+    }
+    name = armed_ == i ? app::tr("delete?") : m.name.view();
     map = map_text(m);
     for (usize k = 0; k < 3; ++k)
       (void)std::snprintf(v[k].data(), v[k].size(), "%.2f",
@@ -508,7 +516,9 @@ void MarkersFeature::format_line(i32 i, StringSink& out) const noexcept {
   usize len = line.size();
   while (len > 0 && line[len - 1] == ' ')
     --len;
-  out.append({buf.data(), len});
+  const usize from = i < 0 ? 0 : 2;
+  if (len > from)
+    out.append({buf.data() + from, len - from});
 }
 
 i32 MarkersFeature::selected_marker() const noexcept {
@@ -531,14 +541,14 @@ bool MarkersFeature::marker_cursor(i16& start, i16& len) const noexcept {
       return true;
     case kShow:
       start = kColShow;
-      len = 3;
+      len = 2;
       return true;
     case kEdit:
       start = static_cast<i16>(c.at[1]);
       len = static_cast<i16>(c.at[3] + c.coord[2] - c.at[1]);
       return true;
     default: {
-      const i32 n = armed_ == i ? 7 : static_cast<i32>(g_list[static_cast<usize>(i)].name.size());
+      const i32 n = static_cast<i32>(g_list[static_cast<usize>(i)].name.size());
       start = kColName;
       len = static_cast<i16>(std::clamp(n, 1, c.name));
       return true;
@@ -631,6 +641,7 @@ void MarkersFeature::rebuild_list_page() noexcept {
             return markers_feature().marker_cursor(start, len);
           })
           .grid(true, kColName)
+          .gfx_icon(render::gfx_icon::kRemove)
           .hint(kPartHints[static_cast<usize>(part_)]);
     }
     if (g_list.empty())

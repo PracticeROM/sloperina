@@ -1078,15 +1078,16 @@ void SaveBackupFeature::on_frame(bool /*menu_open*/) noexcept {
 
 void SaveBackupFeature::format_status(StringSink& out) const noexcept {
   if (hook_error_)
-    out.cat("unavailable: ", hook_error_);
+    app::trf(out, "unavailable: %s", hook_error_);  // hook_error_: not menu text
   else if (!platform::sd_fs().is_mounted())
-    out.cat("no SD card access");
+    out.cat(app::tr("no SD card access"));
   else if (!reported_)
-    out.cat("no backup yet this session");
+    out.cat(app::tr("no backup yet this session"));
   else if (!g_last_error.empty())
-    out.cat("last: ", g_last_stamp.view(), " failed (see the log)");
+    app::trf(out, "last: %s failed (see the log)", g_last_stamp.c_str());
   else
-    out.cat("last: ", g_last_stamp.view(), " (", kKindNames[std::to_underlying(last_kind_)], ")");
+    app::trf(out, "last: %s (%s)", g_last_stamp.c_str(),
+             FixedString<16>(app::tr(kKindNames[std::to_underlying(last_kind_)])).c_str());
 }
 
 // --- from the menu: archive now, the archives' folders, restore ----------------------------------
@@ -1422,18 +1423,22 @@ void SaveBackupFeature::folder_button(i32 part) noexcept {
     case kFolderDelete: {
       // A page of its own: the warning, then no / yes, no first (back: no).
       const usize archives = named_count_ - named_folders_;
-      g_delete_text[0].clear();
+      for (auto& line : g_delete_text)
+        line.clear();
       {
+        FixedString<kFolderLen + 16> where;
+        auto ws = where.sink();
+        folder_text(ws, g_browsing.view());
         auto s = g_delete_text[0].sink();
-        s.cat("delete ");
-        folder_text(s, g_browsing.view());
+        app::trf(s, "delete %s", where.c_str());
       }
-      g_delete_text[1].clear();
-      g_delete_text[1].cat("and everything in it: ", static_cast<i64>(archives),
-                           archives == 1 ? " archive, " : " archives, ",
-                           static_cast<i64>(named_folders_),
-                           named_folders_ == 1 ? " folder" : " folders", " (with what they hold)");
-      g_delete_text[2].assign("this can't be undone");
+      {
+        auto s = g_delete_text[1].sink();
+        app::trf(s, "and everything in it: %d archive%s, %d folder%s (with what they hold)",
+                 static_cast<int>(archives), archives == 1 ? "" : "s", static_cast<int>(named_folders_),
+                 named_folders_ == 1 ? "" : "s");
+      }
+      g_delete_text[2].assign(app::tr("this can't be undone"));
       auto& ms = app::menu_system();
       ms.rebuild_page(delete_page_, [this](app::MenuBuilder& d) noexcept {
         d.label(g_delete_text[0].view(), true)
@@ -1446,6 +1451,7 @@ void SaveBackupFeature::folder_button(i32 part) noexcept {
                       app::menu_system().go_back();
                     })
             .hint("L: back to the folder, nothing deleted")
+            .log_label("")
             .action("yes, delete it",
                     [this]() noexcept {
                       (void)delete_folder();  // then up a folder, or (failed) still on it
@@ -1454,7 +1460,8 @@ void SaveBackupFeature::folder_button(i32 part) noexcept {
                         pg->cursor = 0;
                       app::menu_system().go_back();
                     })
-            .hint("L: delete the folder and everything in it from the SD card");
+            .hint("L: delete the folder and everything in it from the SD card")
+            .log_label("");
       });
       if (auto* pg = ms.page(delete_page_))
         pg->cursor = kDeleteNoItem;

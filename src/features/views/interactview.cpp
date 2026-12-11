@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string_view>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/remote_args.hpp"
 #include "app/settings.hpp"
@@ -908,8 +909,8 @@ void InteractViewFeature::door_text(StringSink& out) const noexcept {
     return;
   }
   const int i = dr.nodes_door == dr.watched ? live_node() : -1;
-  if (i < 0) {
-    out.cat("closed");
+  if (i < 0) {  // none yet: a door that hasn't been opened has none
+    out.cat(app::tr("closed"));
     return;
   }
   // As printf's %.0f: the nearest whole number, ties to even, and "-0" for a negative under a half.
@@ -1198,11 +1199,11 @@ void InteractViewFeature::actions(uptr actor, StringSink& out) const noexcept {
 
 void InteractViewFeature::part_label(uptr actor, Part part, StringSink& out) const noexcept {
   if (part == kBreak && has_part(actor, kZTarget)) {
-    out.cat("target break line");
+    out.cat(app::tr("target break line"));
     return;
   }
   if (part == kDoor) {
-    out.cat("door open/close radius");
+    out.cat(app::tr("door open/close radius"));
     return;
   }
   FixedString<64> all{};
@@ -1212,21 +1213,24 @@ void InteractViewFeature::part_label(uptr actor, Part part, StringSink& out) con
   if (const usize comma = what.find(','); comma != std::string_view::npos)
     what = std::string_view(what.data(), comma);
   if (what.empty())
-    what = "interaction";
+    what = app::tr("interaction");
+  const FixedString<40> first(what);
   if (part == kBreak) {
-    out.cat(what == "open treasure box" ? std::string_view{"open"} : what, " prompt break line");
+    // none to Z-target: only where its A prompt goes, walking away ("open prompt break line")
+    const FixedString<40> word(what == "open treasure box" ? app::tr("open") : what);
+    app::trf(out, "%s prompt break line", word.c_str());
   } else if (part == kRadius && what == "open door") {
-    out.cat(what, " prompt radius");
+    app::trf(out, "%s prompt radius", first.c_str());  // its A prompt's reach, not the door's own
   } else if (part == kRadius) {
-    out.cat(what, " radius");
+    app::trf(out, "%s radius", first.c_str());
   } else {
-    out.cat("z-target ", what);
+    app::trf(out, "z-target %s", first.c_str());
   }
 }
 
 void InteractViewFeature::status_text(StringSink& out) const noexcept {
   if (!shown) {
-    out.cat("off");
+    out.cat(app::tr("off"));
     return;
   }
   const char* target = nullptr;
@@ -1237,16 +1241,14 @@ void InteractViewFeature::status_text(StringSink& out) const noexcept {
     if (g.shown[i].candidate)
       candidate = g.shown[i].row->actor;
   }
-  if (g.n_shown == 0) {
-    out.cat("nothing to talk to near");
-    return;
-  }
-  out.cat(g.n_shown, " near");
-  if (target) {
-    out.cat("   A: ", target);
-  } else if (candidate) {
-    out.cat("   ZL: ", candidate);
-  }
+  if (g.n_shown == 0)
+    out.cat(app::tr("nothing to talk to near"));
+  else if (target)
+    app::trf(out, "%d near   A: %s", static_cast<int>(g.n_shown), target);
+  else if (candidate)
+    app::trf(out, "%d near   ZL: %s", static_cast<int>(g.n_shown), candidate);
+  else
+    app::trf(out, "%d near", static_cast<int>(g.n_shown));
 }
 
 void InteractViewFeature::on_menu(app::MenuBuilder& root) noexcept {

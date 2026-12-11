@@ -8,6 +8,7 @@
 #include <optional>
 #include <utility>
 
+#include "app/lang.hpp"
 #include "app/remote.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
@@ -1276,22 +1277,23 @@ void VoidMapFeature::on_frame(bool) noexcept {
 void VoidMapFeature::status_text(StringSink& out) const noexcept {
   const auto env = game::active_env();
   if (!env.valid()) {
-    out.cat("not known for this game version");
+    out.cat(app::tr("not known for this game version"));
     return;
   }
   const auto s = map_manager(env) ? link_state() : std::nullopt;
   if (!s) {
-    out.cat("no ground map here");
+    out.cat(app::tr("no ground map here"));
   } else if (s->flags & kFlagDeadlyCell) {
-    out.cat(s->outside ? "VOID  outside the map's box" : "VOID  deadly cell");
+    out.cat(app::tr(s->outside ? "VOID  outside the map's box" : "VOID  deadly cell"));
   } else if (s->flags & kFlagFarFromGround) {
-    out.cat("VOID  far from the ground");
+    out.cat(app::tr("VOID  far from the ground"));
   } else if (s->on_map) {
-    out.cat("on the map");
+    out.cat(app::tr("on the map"));
   } else if (s->has_point) {
-    out.cat("off the map  ", Fixed{s->level, 1}, " of ", Fixed{kVoidDistance, 1});
+    app::trf(out, "off the map  %.1f of %.1f", static_cast<double>(s->level),
+             static_cast<double>(kVoidDistance));
   } else {
-    out.cat("off the map  no ground found");
+    out.cat(app::tr("off the map  no ground found"));
   }
 }
 
@@ -1330,8 +1332,10 @@ void VoidMapFeature::on_menu(app::MenuBuilder& root) noexcept {
         .indent(2)
         .back("return")
         .dynamic_value("", [this](StringSink& out) noexcept {
-          out.cat("link   ");
-          status_text(out);
+          FixedString<64> text;
+          auto ts = text.sink();
+          status_text(ts);
+          app::trf(out, "link   %s", text.c_str());
         })
         .footer_rows(1);
   });

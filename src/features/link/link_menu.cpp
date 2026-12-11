@@ -7,6 +7,7 @@
 #include <span>
 #include <utility>
 
+#include "app/lang.hpp"
 #include "app/job_queue.hpp"
 #include "app/remote_args.hpp"
 #include "app/ui/builder.hpp"
@@ -1347,45 +1348,45 @@ void text_axis(StringSink& out) noexcept {
 }
 
 void text_js_height(StringSink& out) noexcept {
-  out.cat("jump height: ");
   auto p = game::link_js_height_ptr();
   std::optional<f32> h;
   if (p.valid()) {
     if (const auto v = p.read(); v.has_value())
       h = *v;
   }
-  WatchesFeature::format_js_height(h, out);
+  FixedString<32> value;
+  auto vs = value.sink();
+  WatchesFeature::format_js_height(h, vs);
+  app::trf(out, "jump height: %s", value.c_str());
 }
 
 void text_age(StringSink& out) noexcept {
   const int a = age_feature().current();
-  out.cat("current age: ", a == kAgeAdult ? "adult" : (a == kAgeChild ? "child" : "-"));
+  const FixedString<16> age(app::tr(a == kAgeAdult ? "adult" : (a == kAgeChild ? "child" : "-")));
+  app::trf(out, "current age: %s", age.c_str());
 }
 
 // The map as the warps menu names it, with its age.
 void text_map(StringSink& out) noexcept {
-  out.cat("map: ");
   const auto map = game::current_map();
   if (map.empty()) {
-    out.cat("-");
+    out.cat(app::tr("map: -"));
     return;
   }
   for (const warp_map_t& wm : game::data::warp_maps()) {
     if (map.view() == std::string_view(wm.name)) {
-      out.cat(std::string_view(wm.label),
-              wm.category == WC_CHILD ? " (child)" : (wm.category == WC_ADULT ? " (adult)" : ""));
+      app::trf(out, "map: %s%s", FixedString<64>(app::tr(std::string_view(wm.label))).c_str(),
+               wm.category == WC_CHILD ? " (child)" : (wm.category == WC_ADULT ? " (adult)" : ""));
       return;
     }
   }
-  out.cat(map.view());
+  app::trf(out, "map: %s", map.c_str());
 }
 
 void text_hs_storage(StringSink& out) noexcept {
-  out.cat("hookshot storage: ");
-  if (auto hs = hsstore_feature().read_state(); hs.has_value())
-    out.cat(hs->stored ? "yes" : "no");
-  else
-    out.cat("-");
+  const auto hs = hsstore_feature().read_state();
+  const FixedString<16> have(app::tr(hs.has_value() ? (hs->stored ? "yes" : "no") : "-"));
+  app::trf(out, "hookshot storage: %s", have.c_str());
 }
 
 // The game's item names as the inventory menus call them.

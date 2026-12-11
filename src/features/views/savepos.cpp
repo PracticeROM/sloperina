@@ -4,6 +4,7 @@
 #include <cmath>
 #include <optional>
 
+#include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "game/env.hpp"
@@ -288,53 +289,47 @@ void note_ocarina(const game::GameEnv& env) noexcept {
 // --- menu text -------------------------------------------------------------------------------
 
 void slot_text(usize slot, StringSink& out) noexcept {
-  static constexpr std::array<std::string_view, kSlots> kNames = {"a", "b"};
-  out.cat(kNames[slot]);
+  static constexpr std::array<const char*, kSlots> kNames = {"a", "b"};
   const auto& env = game::active_env();
   std::array<SlotPos, kSlots> slots{};
   if (!env || !read_slots(env, slots)) {
-    out.cat("  not found");
+    app::trf(out, "%s  not found", kNames[slot]);
     return;
   }
   const SlotPos& s = slots[slot];
   if (!s.valid) {
-    out.cat("  not set");
+    app::trf(out, "%s  not set", kNames[slot]);
     return;
   }
-  for (f32 v : {s.pos.x, s.pos.y, s.pos.z}) {
-    out.cat("  ", Fixed{v, 2});
-  }
-  out.cat("  yaw ", Fixed{s.yaw * kRadToDeg, 0});
-  if (slot == kSlotA || !slots[kSlotA].valid)
-    out.cat("  *");
+  const bool taken = slot == kSlotA || !slots[kSlotA].valid;
+  app::trf(out, "%s  %.2f  %.2f  %.2f  yaw %.0f%s", kNames[slot], static_cast<double>(s.pos.x),
+           static_cast<double>(s.pos.y), static_cast<double>(s.pos.z),
+           static_cast<double>(s.yaw * kRadToDeg), taken ? "  *" : "");
 }
 
 void load_text(StringSink& out) noexcept {
   const Search& s = g.load;
   if (!g_savepos.shown || !g_savepos.load || !s.done) {
-    out.cat("load  not searched");
+    out.cat(app::tr("load  not searched"));
     return;
   }
+  const FixedString<24> approx(s.exact ? std::string_view{} : app::tr("  (approx.)"));
   if (!search_moves_link(s)) {
-    out.cat("load  stays");
+    app::trf(out, "load  stays%s", approx.c_str());
   } else {
-    out.cat("load");
-    for (f32 v : {s.to.x, s.to.y, s.to.z}) {
-      out.cat("  ", Fixed{v, 2});
-    }
-    out.cat("  moved ", Fixed{dist(s.from, s.to), 2});
+    app::trf(out, "load  %.2f  %.2f  %.2f  moved %.2f%s", static_cast<double>(s.to.x),
+             static_cast<double>(s.to.y), static_cast<double>(s.to.z),
+             static_cast<double>(dist(s.from, s.to)), approx.c_str());
   }
-  if (!s.exact)
-    out.cat("  (approx.)");
 }
 
 void here_text(StringSink& out) noexcept {
   if (!g.ocarina_shown)
-    out.cat("here  kept by the game");
+    out.cat(app::tr("here  kept by the game"));
   else if (g.ocarina_no_valid_ground)
-    out.cat("here  not kept: no valid ground near (ocarina keeps it)");
+    out.cat(app::tr("here  not kept: no valid ground near (ocarina keeps it)"));
   else
-    out.cat("here  not kept: ground marked not to keep (ocarina keeps it)");
+    out.cat(app::tr("here  not kept: ground marked not to keep (ocarina keeps it)"));
 }
 
 }  // namespace
