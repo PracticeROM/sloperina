@@ -253,6 +253,25 @@ void gz_log_panel(const LogFrame& log, i32 scale, TextPanel& out) noexcept {
   out.visible = true;
 }
 
+void gz_splash_panel(const SplashState& splash, i32 scale, TextPanel& out) noexcept {
+  out.clear(kGzBgRgb);
+  out.scale = scale;
+  out.yoff = 1;
+  if (!splash.visible)
+    return;
+  constexpr u32 kGzDimRgb = 0x909090u;  // gz's dim
+  const std::array<std::pair<std::string_view, u32>, 5> lines{{
+      {splash.title.data(), kGzDimRgb},
+      {splash.date.data(), kGzDimRgb},
+      {splash.url.data(), kGzLogRgb},
+      {{}, kGzLogRgb},
+      {splash.prompt.data(), kGzNormalRgb},
+  }};
+  for (usize i = 0; i < lines.size(); ++i)
+    out.put_text(0, i, lines[i].first, lines[i].second);
+  out.visible = true;
+}
+
 void gz_input_panel(const InputDisplayFrame& input, i32 scale, TextPanel& out) noexcept {
   out.clear(kGzBgRgb);
   out.scale = scale;

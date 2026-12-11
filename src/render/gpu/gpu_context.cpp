@@ -358,6 +358,11 @@ bool gpu_ui_init(NvnDevice* device, NvnGetProcFn get_proc) noexcept {
 
 bool gpu_ui_ready() noexcept { return g_ready; }
 
+bool gpu_ui_can_init() noexcept {
+  return !g_ready && !g_failed && ui_shader_program(UiProgram::Solid) && ui_shader_program(UiProgram::Texture) &&
+         game_font_ready();
+}
+
 bool gpu_ui_fading() noexcept { return g_ready && gpu::guide_fading(); }
 
 bool gpu_ui_atlas_resetting() noexcept { return g_ready && g_atlas_full; }

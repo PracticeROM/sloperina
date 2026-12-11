@@ -20,6 +20,8 @@ struct GpuColor {
 // Must be called on the NVN render thread once `ui_shader_load()` and `game_font_load()` succeed.
 bool gpu_ui_init(NvnDevice* device, NvnGetProcFn get_proc) noexcept;
 bool gpu_ui_ready() noexcept;
+// Not set up yet, and could be now (the shader and the fonts are loaded, nothing failed).
+bool gpu_ui_can_init() noexcept;
 // Something is still fading out (the controls bar): drawn though nothing new is published.
 bool gpu_ui_fading() noexcept;
 // The glyph atlas is full: it starts afresh in the next frame drawn, which must wait for the GPU to

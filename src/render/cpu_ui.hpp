@@ -308,6 +308,8 @@ inline constexpr i32 kGzCellH = 10;  // a row of gz's grid: the 8-pixel glyph an
 void gz_watches_panel(const WatchFrame& watches, i32 scale, TextPanel& out) noexcept;
 // The notices: newest at the bottom, each line right-aligned.
 void gz_log_panel(const LogFrame& log, i32 scale, TextPanel& out) noexcept;
+// gz's start-up splash, in the log's place while it shows: its lines left-aligned in their colours.
+void gz_splash_panel(const SplashState& splash, i32 scale, TextPanel& out) noexcept;
 // The input display as gz's row: the sticks (-100..100), then every button in a slot of its own,
 // shown while it's held.
 void gz_input_panel(const InputDisplayFrame& input, i32 scale, TextPanel& out) noexcept;
