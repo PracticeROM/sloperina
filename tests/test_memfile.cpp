@@ -340,6 +340,15 @@ int main() {
     out.clear();
     assert(mf.remote_memfile("clear 5", out));
     assert(!mf.slot(4).occupied);
+    // a slot that isn't 1 to 5 is refused, not taken as the active one
+    mf.set_active_slot(4);
+    for (const char* bad : {"clear 0", "clear 6", "clear x", "clear 12", "load 7", "save 0", "slot 9"}) {
+      out.clear();
+      assert(!mf.remote_memfile(bad, out) && out.view().starts_with("err: "));
+    }
+    assert(mf.active_slot() == 4);
+    out.clear();
+    assert(!mf.remote_memfile("nonsense", out) && out.view().starts_with("err: usage"));
 
     mf.clear_slot(0);
     dst.clear();

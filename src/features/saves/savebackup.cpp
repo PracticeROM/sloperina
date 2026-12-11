@@ -8,6 +8,7 @@
 
 #include "app/binds.hpp"
 #include "app/lang.hpp"
+#include "app/remote_args.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
@@ -1767,18 +1768,17 @@ void SaveBackupFeature::on_settings(app::SettingsVisitor& v) noexcept {
 
 bool SaveBackupFeature::remote_savebackup(std::string_view args, StringSink& out) noexcept {
   const bool mirror = iequals(args, "mirror");
-  if (!mirror && !iequals(args, "archive")) {
-    out.cat("err: savebackup <mirror|archive>\n");
-    return true;
-  }
+  if (!mirror && !iequals(args, "archive"))
+    return app::reply_err(out, "savebackup <mirror|archive>");
   auto& fs = platform::sd_fs();
-  if (const char* why = mirror ? unavailable(fs) : nullptr) {  // archive's own check says it
-    out.cat("err: savebackup mirror: ", why, "\n");
-    return true;
-  }
+  if (const char* why = mirror ? unavailable(fs) : nullptr)  // archive's own check says it
+    return app::reply_err(out, "savebackup mirror: ", why);
   const bool ok = mirror ? mirror_now(fs, g_save_mount.view(), "remote")
                          : archive_now(fs, "remote", g_save_mount.view());
-  out.cat(mirror ? "savebackup mirror " : "savebackup archive ", ok ? "ok\n" : "failed\n");
+  const std::string_view what = mirror ? "savebackup mirror " : "savebackup archive ";
+  if (!ok)
+    return app::reply_err(out, what, "failed");
+  out.cat(what, "ok\n");
   return true;
 }
 

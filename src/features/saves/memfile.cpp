@@ -14,6 +14,7 @@
 
 #include "app/binds.hpp"
 #include "app/lang.hpp"
+#include "app/remote_args.hpp"
 #include "app/runtime.hpp"
 #include "app/settings.hpp"
 #include "core/math.hpp"
@@ -1924,34 +1925,38 @@ bool MemfileFeature::import_slot(usize idx, platform::IFileSystem& fs, std::stri
   return true;
 }
 
-// --- Settings & Remote ---------------------------------------------------------------------------
-
+// --- remote control ------------------------------------------------------------------------------
 
 bool MemfileFeature::remote_memfile(std::string_view args, StringSink& out) noexcept {
   const auto next_tok = [](std::string_view& s) noexcept { return next_token(s); };
 
   auto sub = next_tok(args);
+  // a slot from 1 to 5, the active one when none is given; kMemfileSlots for anything else
   auto parse_slot = [&](std::string_view tok) noexcept -> usize {
     if (tok.empty())
       return active_slot_;
-    const int n = static_cast<int>(tok[0] - '1');
-    return (n >= 0 && n < static_cast<int>(kMemfileSlots)) ? static_cast<usize>(n) : active_slot_;
+    const int n = tok.size() == 1 ? static_cast<int>(tok[0] - '1') : -1;
+    return (n >= 0 && n < static_cast<int>(kMemfileSlots)) ? static_cast<usize>(n) : kMemfileSlots;
   };
+  constexpr std::string_view kSlotWanted = "a slot from 1 to 5";
 
-  if (sub == "save") {
+  if (sub == "save" || sub == "load") {
     const usize idx = parse_slot(next_tok(args));
-    out.cat(save_slot(idx) ? "ok" : "err");
-    return true;
-  }
-  if (sub == "load") {
-    const usize idx = parse_slot(next_tok(args));
-    out.cat(load_slot(idx) ? "ok" : "err");
+    if (idx >= kMemfileSlots)
+      return app::reply_err(out, "memfile ", sub, ": ", kSlotWanted);
+    if (!(sub == "save" ? save_slot(idx) : load_slot(idx)))
+      return app::reply_err(out, "memfile ", sub, " ", static_cast<i64>(idx + 1), " failed");
+    out.cat("ok");
     return true;
   }
   if (sub == "slot") {
     auto tok = next_tok(args);
-    if (!tok.empty())
-      active_slot_ = parse_slot(tok);
+    if (!tok.empty()) {
+      const usize idx = parse_slot(tok);
+      if (idx >= kMemfileSlots)
+        return app::reply_err(out, "memfile slot: ", kSlotWanted);
+      active_slot_ = idx;
+    }
     out.cat(static_cast<i64>(active_slot_ + 1));
     return true;
   }
@@ -1960,11 +1965,13 @@ bool MemfileFeature::remote_memfile(std::string_view args, StringSink& out) noex
     return true;
   }
   if (sub == "clear") {
-    if (phase_ != Phase::Idle) {  // a load or save reads the slot's buffers every frame
-      out.cat("err: memfile clear: a memfile is being saved or loaded");
-      return false;
-    }
-    clear_slot(parse_slot(next_tok(args)));
+    const usize idx = parse_slot(next_tok(args));
+    if (idx >= kMemfileSlots)
+      return app::reply_err(out, "memfile clear: ", kSlotWanted);
+    end_camera_guard();  // as a save or load does
+    if (phase_ != Phase::Idle)  // a load or save reads the slot's buffers every frame
+      return app::reply_err(out, "memfile clear: a memfile is being saved or loaded");
+    clear_slot(idx);
     out.cat("ok");
     return true;
   }
@@ -1979,8 +1986,7 @@ bool MemfileFeature::remote_memfile(std::string_view args, StringSink& out) noex
     out.cat(*flag ? "on" : "off");
     return true;
   }
-  out.cat("usage: memfile <save|load|slot|clear|status|fast|session|actors> [1-5]");
-  return true;
+  return app::reply_err(out, "usage: memfile <save|load|slot|clear|status|fast|session|actors> [1-5]");
 }
 
 std::span<const app::FeatureVerb> MemfileFeature::remote_verbs() const noexcept {
