@@ -20,19 +20,31 @@ struct CursorAnim {
   u64 since = 0;
 };
 
-struct BoxTransition {
-  bool active = false;
-  u16 last_page = 0xFFFFu;
-  f32 from_w = 0.0f, from_h = 0.0f;
-  f32 cur_w = 0.0f, cur_h = 0.0f;
-  i8 slide_dir = 0;
-  u64 since = 0;
+// The menu's motion (gz's): the box grows or shrinks to a new size from where it is, and on
+// another menu the old one fades out quickly as the new one fades in with a small slide from where
+// it came (from the right going deeper, from the left going back).
+constexpr f32 kSizeMs = 180.0f;
+constexpr f32 kInMs = 170.0f;
+constexpr f32 kOutMs = 90.0f;
+constexpr f32 kSlideFp = 8.0f;
+constexpr f32 kGoneMs = 100.0f;  // not drawn this long: the menu was closed, and opens where it is
+
+struct Motion {
+  u64 drawn = 0;  // when the menu was last drawn
+  f32 w = 0.0f, h = 0.0f;
+  f32 from_w = 0.0f, from_h = 0.0f, to_w = 0.0f, to_h = 0.0f;
+  u64 size_start = 0;
+  i8 dir = 0;  // the change: 1 deeper, -1 back, 0 sideways
+  u64 change_start = 0;
+  bool changing = false;
 };
 
 constinit CursorAnim g_cursor_now{};
 constinit CursorAnim g_cursor_was{};
 constinit u64 g_cursor_seen = 0;
-constinit BoxTransition g_box_trans{};
+constinit Motion g_motion{};
+constinit TextPanel g_last_panel{};  // the menu as last drawn
+constinit TextPanel g_old_panel{};   // the one fading out
 
 // Master PaOptionBtnL_00 cursor: crisp white outline + blue-white outer halo + breathing loop.
 void draw_cursor_frame(f32 x0, f32 y0, f32 x1, f32 y1, f32 fp_px, f32 thin, f32 glow_thin,
@@ -257,11 +269,6 @@ struct MenuLayout {
   f32 target_w, target_h;
 };
 
-// Animated box size / content fade for this frame.
-struct BoxDraw {
-  f32 draw_w, draw_h, content_alpha, slide_x;
-};
-
 // Shared per-frame state for drawing list rows.
 struct RowCtx {
   const MenuMetrics& m;
@@ -401,41 +408,69 @@ MenuLayout measure_menu(const TextPanel& panel, const MenuMetrics& m, i32 tex_w)
   return lo;
 }
 
-// Master box resize + slide transition (SIZE_MS=180, IN_MS=170, SLIDE_FP=8).
-BoxDraw step_box_transition(const TextPanel& panel, f32 target_w, f32 target_h, f32 fp_px,
-                            u64 now) noexcept {
-  if (g_box_trans.last_page == 0xFFFFu) {
-    g_box_trans = BoxTransition{false, panel.page_id, target_w, target_h, target_w, target_h, 0, now};
-  } else if (g_box_trans.last_page != panel.page_id) {
-    g_box_trans.from_w = g_box_trans.cur_w;
-    g_box_trans.from_h = g_box_trans.cur_h;
-    g_box_trans.last_page = panel.page_id;
-    g_box_trans.slide_dir = panel.nav_dir;
-    g_box_trans.since = now;
-    g_box_trans.active = true;
-    g_cursor_was.on = false;
+// The strong ease-out, cubic-bezier(0.23, 1, 0.32, 1), at t (0..1).
+f32 ease_out(f32 t) noexcept {
+  if (t <= 0.0f)
+    return 0.0f;
+  if (t >= 1.0f)
+    return 1.0f;
+  constexpr f32 x1 = 0.23f, y1 = 1.0f, x2 = 0.32f, y2 = 1.0f;
+  f32 u = t;  // the curve's parameter whose x is t: Newton's method, from t
+  for (int i = 0; i < 6; ++i) {
+    const f32 v = 1.0f - u;
+    const f32 x = 3.0f * v * v * u * x1 + 3.0f * v * u * u * x2 + u * u * u - t;
+    const f32 dx = 3.0f * v * v * x1 + 6.0f * v * u * (x2 - x1) + 3.0f * u * u * (1.0f - x2);
+    if (dx > -1e-5f && dx < 1e-5f)
+      break;
+    u = std::clamp(u - x / dx, 0.0f, 1.0f);
   }
+  const f32 v = 1.0f - u;
+  return 3.0f * v * v * u * y1 + 3.0f * v * u * u * y2 + u * u * u;
+}
 
-  BoxDraw d{target_w, target_h, 1.0f, 0.0f};
-  if (g_box_trans.active) {
-    const f32 dt_ms = ticks_to_ms(now - g_box_trans.since);
-    const f32 ts = ease_out_quint(dt_ms / 180.0f);
-    d.draw_w = g_box_trans.from_w + (target_w - g_box_trans.from_w) * ts;
-    d.draw_h = g_box_trans.from_h + (target_h - g_box_trans.from_h) * ts;
-    const f32 ti = ease_out_quint(dt_ms / 170.0f);
-    d.content_alpha = ti;
-    d.slide_x = static_cast<f32>(g_box_trans.slide_dir) * (8.0f * fp_px) * (1.0f - ti);
-    if (dt_ms >= 180.0f) {
-      g_box_trans.active = false;
-      d.draw_w = target_w;
-      d.draw_h = target_h;
-      d.content_alpha = 1.0f;
-      d.slide_x = 0.0f;
+// How deep the menu is: its breadcrumb's " >".
+int depth_of(const TextPanel& panel) noexcept {
+  const std::string_view crumb(panel.crumb.data());
+  int n = 0;
+  for (usize c = 1; c < crumb.size(); ++c)
+    n += crumb[c] == '>' && crumb[c - 1] == ' ';
+  return n;
+}
+
+bool same_menu(const TextPanel& a, const TextPanel& b) noexcept {
+  return a.page_id == b.page_id && std::string_view(a.crumb.data()) == std::string_view(b.crumb.data());
+}
+
+// The box's size this frame for a menu whose box is w x h: what it was, moving towards that; and
+// another menu than the last: the last one starts fading out.
+void menu_box_size(const TextPanel& panel, f32 w, f32 h, u64 now, f32& bw, f32& bh) noexcept {
+  const bool fresh = !g_motion.drawn || ticks_to_ms(now - g_motion.drawn) > kGoneMs;
+  if (fresh) {
+    g_motion.w = g_motion.from_w = g_motion.to_w = w;
+    g_motion.h = g_motion.from_h = g_motion.to_h = h;
+    g_motion.changing = false;
+  } else {
+    if (w != g_motion.to_w || h != g_motion.to_h) {  // a new size: from where the box is now
+      g_motion.from_w = g_motion.w;
+      g_motion.from_h = g_motion.h;
+      g_motion.to_w = w;
+      g_motion.to_h = h;
+      g_motion.size_start = now;
+    }
+    const f32 e = ease_out(ticks_to_ms(now - g_motion.size_start) / kSizeMs);
+    g_motion.w = g_motion.from_w + (g_motion.to_w - g_motion.from_w) * e;
+    g_motion.h = g_motion.from_h + (g_motion.to_h - g_motion.from_h) * e;
+    if (!same_menu(panel, g_last_panel)) {  // another menu: the last one fades out
+      g_cursor_was.on = false;
+      const int a = depth_of(panel), b = depth_of(g_last_panel);
+      g_motion.dir = static_cast<i8>(a > b ? 1 : a < b ? -1 : 0);
+      g_old_panel = g_last_panel;
+      g_motion.change_start = now;
+      g_motion.changing = true;
     }
   }
-  g_box_trans.cur_w = d.draw_w;
-  g_box_trans.cur_h = d.draw_h;
-  return d;
+  bw = g_motion.w;
+  bh = g_motion.h;
 }
 
 // Breadcrumb title with SDF > chevrons: one row per line of the crumb (a line broken after " >"
@@ -544,7 +579,7 @@ f32 draw_row_cursor(RowCtx& c, const RowMeta& rm, f32 ry, f32 ind_x, f32 lbl_x) 
   const bool seen = g_cursor_seen != 0 && ticks_to_ms(now - g_cursor_seen) < 400.0f;
   const bool moved = !g_cursor_now.on || g_cursor_now.item_id != rm.item_id;
   if (moved) {
-    if (seen && g_cursor_now.on && !g_box_trans.active) {
+    if (seen && g_cursor_now.on && !g_motion.changing) {
       g_cursor_was = g_cursor_now;
       g_cursor_was.since = now;
     } else {
@@ -735,57 +770,34 @@ i32 menu_rows_for(i32 area_h, f32 fp_px) noexcept {
   return fit < 6 ? 6 : fit > 26 ? 26 : fit;
 }
 
-void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept {
-  if (!panel.visible || panel.cols == 0 || panel.rows == 0) {
-    g_box_trans.last_page = 0xFFFFu;
-    return;
-  }
+namespace {
 
-  const f32 fp_px = compute_fp_px(panel.scale_units, panel.scale, tex_h);
-  const MenuMetrics m = make_menu_metrics(panel, fp_px);
-  const MenuLayout lo = measure_menu(panel, m, tex_w);
+// The menu's content (its breadcrumb, rows, hint and controls) in the box at (px, py), at `alpha`,
+// moved `slide_x` across; `still`: a menu going out, its cursor as it was.
+void draw_menu_content(const TextPanel& panel, const MenuMetrics& m, const MenuLayout& lo, f32 px, f32 py,
+                       f32 content_alpha, f32 slide_x, u64 now, bool still) noexcept {
+  const f32 fp_px = m.fp_px;
   const f32 inner_w = lo.inner_w;
   const std::string_view hint(panel.hint.data());
 
-  const u64 now = platform::monotonic_ticks();
-  const BoxDraw bd = step_box_transition(panel, lo.target_w, lo.target_h, fp_px, now);
-  const f32 draw_w = bd.draw_w;
-  const f32 draw_h = bd.draw_h;
-  const f32 content_alpha = bd.content_alpha;
-  const f32 slide_x = bd.slide_x;
-
-  // Master position: (tex_w * 35 / 1000, tex_h * 345 / 1000), clamped to visible screen.
-  f32 px = static_cast<f32>(tex_w * 35 / 1000);
-  f32 py = static_cast<f32>(tex_h * 345 / 1000);
-  if (py + draw_h > static_cast<f32>(tex_h) - 12.0f)
-    py = static_cast<f32>(tex_h) - draw_h - 12.0f;
-  if (py < 12.0f) py = 12.0f;
-  if (px + draw_w > static_cast<f32>(tex_w) - 12.0f)
-    px = static_cast<f32>(tex_w) - draw_w - 12.0f;
-  if (px < 12.0f) px = 12.0f;
-
-  // 1. Solid hard-edged near-black info box with nonlinear opacity curve 1 - (1 - o)^2.
-  const f32 op = std::clamp(static_cast<f32>(panel.menu_opacity) / 100.0f, 0.0f, 1.0f);
-  const f32 box_alpha = 1.0f - (1.0f - op) * (1.0f - op);
-  push_rect(px, py, draw_w, draw_h, rgb_to_gpu(kBandDarkRgb, box_alpha));
-
-  // 2. Breadcrumb title + full-width ornament line below.
+  // Breadcrumb title + full-width ornament line below.
   const f32 cx0 = px + m.box_pad_x + slide_x;
-  const f32 content_right = px + m.box_pad_x + inner_w;
+  const f32 content_right = px + m.box_pad_x + inner_w + slide_x;
   f32 cur_y = py + m.box_pad_y;
   draw_breadcrumb(panel, m, cx0, cur_y, content_alpha);
   cur_y += m.title_row_h * static_cast<f32>(panel.title_rows > 1 ? panel.title_rows : 1);
-  draw_ornament_line(px + m.box_pad_x, content_right, cur_y + m.title_gap_h * 0.42f, fp_px, content_alpha);
+  draw_ornament_line(px + m.box_pad_x + slide_x, content_right, cur_y + m.title_gap_h * 0.42f, fp_px,
+                     content_alpha);
   cur_y += m.title_gap_h;
 
-  // 3. Left scrollbar (drawn in every menu with list rows).
+  // Left scrollbar (drawn in every menu with list rows).
   const f32 list_top_y = cur_y;
   if (!panel.edit_alone && lo.list_rows > 0) {
-    draw_scrollbar(px + m.box_pad_x + 1.0f * fp_px, list_top_y + 1.0f * fp_px, lo.list_h - 2.0f * fp_px,
+    draw_scrollbar(cx0 + 1.0f * fp_px, list_top_y + 1.0f * fp_px, lo.list_h - 2.0f * fp_px,
                    panel.scroll_top, panel.scroll_visible, panel.scroll_total, fp_px, content_alpha);
   }
 
-  // 4. Item rows with PaOptionBtnL_00 cursor animations, left checkboxes, and SDF chevrons.
+  // Item rows with PaOptionBtnL_00 cursor animations, left checkboxes, and SDF chevrons.
   RowCtx rc{m, content_alpha, cx0 + m.scroll_gutter, content_right - 4.0f * fp_px, content_right, now,
             false};
   if (!panel.edit_alone) {
@@ -795,15 +807,23 @@ void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept 
       cur_y += m.row_height_for(rm.kind);
       if (rm.kind == RowKind::Gap)
         continue;
-      if (rm.kind == RowKind::Heading)
+      if (rm.kind == RowKind::Heading) {
         draw_row_heading(rc, rm, ry);
-      else if (rm.kind == RowKind::Line || rm.kind == RowKind::Normal)
+      } else if (rm.kind == RowKind::Line || rm.kind == RowKind::Normal) {
         draw_row_line(rc, rm, ry);
-      else
+      } else if (still && rm.selected) {  // going out: its cursor as it was, no motion
+        RowMeta plain = rm;
+        plain.selected = false;
+        const f32 ind_x = rc.list_x + static_cast<f32>(rm.indent) * m.indent_step;
+        draw_cursor_frame(ind_x - 3.0f * fp_px, ry + 0.5f * fp_px, content_right + 2.0f * fp_px,
+                          ry + m.item_row_h - 0.5f * fp_px, fp_px, 0.0f, 0.0f, content_alpha, 1.0f);
+        draw_row_item(rc, plain, ry);
+      } else {
         draw_row_item(rc, rm, ry);
+      }
     }
   }
-  if (!rc.drew_cursor)
+  if (!still && !rc.drew_cursor)
     g_cursor_now.on = false;
   // The list inside (the watches): its own bar beside its rows on screen.
   if (!panel.edit_alone && panel.inner_visible > 0 && panel.inner_first >= 2) {
@@ -820,19 +840,70 @@ void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept 
                    panel.inner_total, fp_px, content_alpha);
   }
 
-  // 5. Wrapped hint area (reserved height from widest_hint so panel never jumps).
+  // Wrapped hint area (reserved height from widest_hint so panel never jumps).
   if (lo.hint_lines > 0) {
     cur_y += m.gap_row_h;
     (void)wrap_and_draw_hint(cx0, cur_y, inner_w, m.hint_row_h, hint, m.line_px, content_alpha, true);
     cur_y += static_cast<f32>(lo.hint_lines) * m.hint_row_h;
   }
 
-  // 6. Controls bar at foot ("select [L]   return [R]+[d-left]   close [R]+[rs-down]").
+  // Controls bar at foot ("select [L]   return [R]+[d-left]   close [R]+[rs-down]").
   if (panel.show_controls) {
     cur_y += m.gap_row_h;
     (void)draw_or_measure_controls(cx0, cur_y + (m.guide_row_h - static_cast<f32>(m.line_px)) * 0.5f,
                                    m.line_px, panel, true);
   }
+}
+
+}  // namespace
+
+void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept {
+  if (!panel.visible || panel.cols == 0 || panel.rows == 0)
+    return;
+
+  const f32 fp_px = compute_fp_px(panel.scale_units, panel.scale, tex_h);
+  const MenuMetrics m = make_menu_metrics(panel, fp_px);
+  const MenuLayout lo = measure_menu(panel, m, tex_w);
+
+  const u64 now = platform::monotonic_ticks();
+  f32 draw_w = lo.target_w, draw_h = lo.target_h;
+  menu_box_size(panel, lo.target_w, lo.target_h, now, draw_w, draw_h);
+
+  // Master position: (tex_w * 35 / 1000, tex_h * 345 / 1000), clamped to visible screen.
+  f32 px = static_cast<f32>(tex_w * 35 / 1000);
+  f32 py = static_cast<f32>(tex_h * 345 / 1000);
+  if (py + draw_h > static_cast<f32>(tex_h) - 12.0f)
+    py = static_cast<f32>(tex_h) - draw_h - 12.0f;
+  if (py < 12.0f) py = 12.0f;
+  if (px + draw_w > static_cast<f32>(tex_w) - 12.0f)
+    px = static_cast<f32>(tex_w) - draw_w - 12.0f;
+  if (px < 12.0f) px = 12.0f;
+
+  // Solid hard-edged near-black info box with nonlinear opacity curve 1 - (1 - o)^2.
+  const f32 op = std::clamp(static_cast<f32>(panel.menu_opacity) / 100.0f, 0.0f, 1.0f);
+  const f32 box_alpha = 1.0f - (1.0f - op) * (1.0f - op);
+  push_rect(px, py, draw_w, draw_h, rgb_to_gpu(kBandDarkRgb, box_alpha));
+
+  // The content: the new menu fading and sliding in, the old one fading out.
+  f32 alpha = 1.0f, dx = 0.0f;
+  if (g_motion.changing) {
+    const f32 t = ticks_to_ms(now - g_motion.change_start);
+    if (t < kOutMs) {  // the old menu, going
+      const f32 out = 1.0f - ease_out(t / kOutMs);
+      const MenuMetrics om = make_menu_metrics(g_old_panel, fp_px);
+      const MenuLayout olo = measure_menu(g_old_panel, om, tex_w);
+      draw_menu_content(g_old_panel, om, olo, px, py, out,
+                        -static_cast<f32>(g_motion.dir) * kSlideFp * fp_px * (1.0f - out), now, true);
+    }
+    const f32 in = ease_out(t / kInMs);
+    alpha = in;
+    dx = static_cast<f32>(g_motion.dir) * kSlideFp * fp_px * (1.0f - in);
+    if (t >= kInMs)
+      g_motion.changing = false;
+  }
+  draw_menu_content(panel, m, lo, px, py, alpha, dx, now, false);
+  g_last_panel = panel;
+  g_motion.drawn = now ? now : 1;
 }
 
 }  // namespace gz::render::gpu

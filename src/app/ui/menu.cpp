@@ -270,6 +270,34 @@ u32 fnv(u32 h, std::string_view s) noexcept {
   return h;
 }
 
+// A menu character as plain text for the log (gz's icons as look-alikes).
+char plain_char(u8 ch) noexcept {
+  switch (ch) {
+    case 0x01: return 'o';  // the checkbox, off
+    case 0x02: return 'x';  // on
+    case render::gfx_icon::kRemove: return '-';
+    case render::gfx_icon::kFolder: return '+';
+    case render::gfx_icon::kFolderAdd: return '+';
+    case render::gfx_icon::kFolderRemove: return '-';
+    case render::gfx_icon::kFolderUp: return '^';
+    case render::gfx_icon::kSave:
+    case render::gfx_icon::kSaveHere:
+    case render::gfx_icon::kSaveAdd: return 'S';
+    case render::gfx_icon::kWrench: return '*';
+    case render::gfx_icon::kUp: return '^';
+    case render::gfx_icon::kDown: return 'v';
+    case render::gfx_icon::kAdd: return '+';
+    case render::gfx_icon::kLock: return 'L';
+    case render::gfx_icon::kUnlock: return 'U';
+    case render::gfx_icon::kLeft: return '<';
+    case render::gfx_icon::kRight: return '>';
+    case 0:
+    case 0x0E:  // the game's picture of an item
+    case 0x03: return ' ';  // a two-cell icon's second cell
+    default: return static_cast<char>(ch);
+  }
+}
+
 void log_menu(const render::TextPanel* menu) noexcept {
   if (render::drawn_on_screen())
     return;
@@ -288,7 +316,8 @@ void log_menu(const render::TextPanel* menu) noexcept {
     FixedString<render::kPanelCols + 1> line;
     for (usize c = 0; c < len; ++c) {
       const u8 ch = menu->cells[r * render::kPanelCols + c].ch;
-      line.push_back(ch ? static_cast<char>(ch) : ' ');
+      const bool picture_id = c > 0 && menu->cells[r * render::kPanelCols + c - 1].ch == 0x0E;
+      line.push_back(picture_id ? ' ' : plain_char(ch));
     }
     return line;
   };

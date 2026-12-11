@@ -34,7 +34,9 @@ void nvn_set_trace_hooks(const NvnTraceHooks* hooks) noexcept;
 // Remote "texdump <hex texture> [bytes a pixel]": that texture's rows (as many as frame advance's
 // kept picture holds) copied at the next present; nvn_texdump_write then writes them, after a
 // 16-byte header (width, height, format, rows), to sloperinaGZ/dump/texture.bin. 0: nothing.
-void nvn_request_texdump(uptr texture = 0, int bpp = 8) noexcept;
+void nvn_request_texdump(uptr texture, int bpp) noexcept;
+// No texture named: says so in the log.
+void nvn_request_texdump() noexcept;
 // Game thread, each frame: writes a finished texdump.
 void nvn_texdump_write() noexcept;
 

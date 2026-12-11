@@ -839,6 +839,8 @@ void nvn_request_texdump(uptr texture, int bpp) noexcept {
   g_texdump_want.store(texture, std::memory_order_release);
 }
 
+void nvn_request_texdump() noexcept { platform::log_raw("texdump: no texture named"); }
+
 void nvn_texdump_write() noexcept {
   if (!g_texdump_ready.load(std::memory_order_acquire))
     return;
