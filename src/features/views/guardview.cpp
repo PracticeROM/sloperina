@@ -128,22 +128,30 @@ struct State {
 
 constinit State g{};
 
+// What 0.0.18 reads here: a 4-aligned address, mapped for `size` bytes.
+bool readable(const game::GameEnv& env, uptr addr, usize size) noexcept {
+  return addr && (addr & 3u) == 0 && env.mem->is_mapped(addr, size, platform::MemPerm::Read);
+}
+uptr ptr_at(const game::GameEnv& env, uptr addr) noexcept {
+  return readable(env, addr, 8) ? env.read_or<uptr>(addr) : 0;
+}
+
 // Whether the actor has a SecurityGuardParam of its own (not the getter's shared default).
 bool is_guard(const game::GameEnv& env, uptr actor) noexcept {
-  const uptr components = env.read_ptr(actor + game::off::kActorComponents);
-  const uptr table = components ? env.read_ptr(components + kComponentsParamTable) : 0;
-  if (!table)
+  const uptr components = ptr_at(env, actor + game::off::kActorComponents);
+  const uptr table = ptr_at(env, components + kComponentsParamTable);
+  if (!readable(env, table + kTableEntries, 8))
     return false;
   const i32 count = env.read_or<i32>(table + kTableCount);
-  const uptr entries = env.read_ptr(table + kTableEntries);
-  if (count <= 0 || count > 4096 || !entries)
+  const uptr entries = env.read_or<uptr>(table + kTableEntries);
+  if (count <= 0 || count > 4096 || !readable(env, entries, static_cast<usize>(count) * 8u))
     return false;
   for (i32 i = 0; i < count; ++i) {
-    const uptr e = env.read_ptr(entries + static_cast<uptr>(i) * 8u);
-    if (!e || env.read_or<u32>(e) != kHashSecurityGuardParam)
+    const uptr e = env.read_or<uptr>(entries + static_cast<uptr>(i) * 8u);
+    if (!readable(env, e, kEntryHolder + 8) || env.read_or<u32>(e) != kHashSecurityGuardParam)
       continue;
-    const uptr holder = env.read_ptr(e + kEntryHolder);
-    return holder && env.read_ptr(holder + kHolderParam) != 0;
+    const uptr holder = env.read_or<uptr>(e + kEntryHolder);
+    return ptr_at(env, holder + kHolderParam) != 0;
   }
   return false;
 }
@@ -171,14 +179,16 @@ bool read_guard(const game::GameEnv& env, uptr actor, std::string_view name, Gua
   gd.feet = *pos;
   gd.on_duty = game::call_game<bool(uptr)>(env.main_base, env.build->guard_on_duty, actor);
   gd.dark = game::call_game<bool(uptr)>(env.main_base, env.build->guard_in_dark, actor);
-  gd.custom = alert_mode && env.read_or<u8>(alert_mode + kAlertUseCustomLos) != 0;
-  const uptr close = alert_mode ? env.read_ptr(alert_mode + kAlertClose) : 0;
-  gd.close = close ? env.read_or<f32>(close + (gd.dark ? kCloseDark : kCloseLight)) : 0.0f;
+  gd.custom = readable(env, alert_mode, kAlertUseCustomLos + 1) &&
+              env.read_or<u8>(alert_mode + kAlertUseCustomLos) != 0;
+  const uptr close = ptr_at(env, alert_mode + kAlertClose);
+  const uptr close_at = close + (gd.dark ? kCloseDark : kCloseLight);
+  gd.close = close && readable(env, close_at, 4) ? env.read_or<f32>(close_at) : 0.0f;
   if (!(gd.close >= 0.0f && gd.close < 50.0f))
     gd.close = 0.0f;
-  const uptr components = env.read_ptr(actor + game::off::kActorComponents);
-  const uptr bsa = components ? env.read_ptr(components + kComponentsBsa) : 0;
-  gd.verb = bsa ? env.read_or<u32>(bsa + kBsaBrainVerb) : 0;
+  const uptr components = ptr_at(env, actor + game::off::kActorComponents);
+  const uptr bsa = ptr_at(env, components + kComponentsBsa);
+  gd.verb = readable(env, bsa + kBsaBrainVerb, 4) ? env.read_or<u32>(bsa + kBsaBrainVerb) : 0;
 
   if (const auto m = game::actor_bone_matrix(actor, "Head")) {
     gd.head_known = true;
