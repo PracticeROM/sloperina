@@ -356,6 +356,8 @@ bool gpu_ui_init(NvnDevice* device, NvnGetProcFn get_proc) noexcept {
 
 bool gpu_ui_ready() noexcept { return g_ready; }
 
+bool gpu_ui_fading() noexcept { return g_ready && gpu::guide_fading(); }
+
 namespace {
 
 // The depth layer at w x h: an R8 render target, sampled as 1, 1, 1, R.
@@ -444,16 +446,21 @@ bool emit_ui_quads(const CpuUiFrame& frame, const Overlay3DList& ov, i32 tex_w,
   const bool has_ui = frame.menu.visible || frame.notice.visible || frame.watches.visible ||
                       frame.input_display.visible || frame.guide.visible ||
                       frame.log_notices.count > 0 || frame.splash.visible ||
-                      frame.pause_icon.visible;
+                      frame.pause_icon.visible || gpu::guide_fading();
+  const f32 fp_px = gpu::compute_fp_px(frame.scale_units, frame.menu.scale, tex_h);
+  set_menu_rows_fit(gpu::menu_rows_for(tex_h, fp_px));  // the menu's rows, for the game thread
   if (!has_ui && !has_3d)
     return false;
 
   g_n_quads = 0;
   begin_frame_depth(ov, tex_w, tex_h);
-  const f32 fp_px = gpu::compute_fp_px(frame.scale_units, frame.menu.scale, tex_h);
   const f32 band_op = std::clamp(frame.opacity, 0.0f, 1.0f);
 
-  gpu::emit_overlay3d_gpu(ov, tex_w, tex_h);
+  const bool panels = frame.menu.visible || frame.notice.visible || frame.watches.visible ||
+                      frame.input_display.visible || frame.log_notices.count > 0 ||
+                      frame.splash.visible || frame.guide.visible;
+  gpu::emit_overlay3d_gpu(ov, tex_w, tex_h, panels, frame.pause_icon.visible);
+  gpu::emit_pause_icon_gpu(frame.pause_icon, tex_w, tex_h);
   const f32 br_offset = gpu::emit_hud_widgets_gpu(frame, tex_w, tex_h, fp_px, band_op);
   gpu::emit_menu_panel_gpu(frame.menu, tex_w, tex_h);
   gpu::emit_hud_overlays_gpu(frame, br_offset, tex_w, tex_h, fp_px, band_op);
@@ -569,7 +576,8 @@ bool draw_quad(NvnCommandBuffer* cmd, const Quad& q, usize elem_at, DrawState& s
 struct LayerPass {
   NvnCommandBuffer* cmd;
   NvnTexture* target;
-  i32 tex_w, tex_h;
+  i32 tex_w, tex_h;  // the visible area's size
+  i32 vx, vy;        // its origin in the target, as the viewport counts it
   usize elems_base, view_at, world_at;
   bool clear_depth;
   bool after_composite;
@@ -695,8 +703,8 @@ void draw_layer_colour(LayerPass& pass, usize k) noexcept {
                          .raw());
 
   g.cmd_targets(cmd, 1, &pass.target, nullptr, nullptr, nullptr);
-  g.cmd_viewport(cmd, 0, 0, pass.tex_w, pass.tex_h);
-  g.cmd_scissor(cmd, 0, 0, pass.tex_w, pass.tex_h);
+  g.cmd_viewport(cmd, pass.vx, pass.vy, pass.tex_w, pass.tex_h);
+  g.cmd_scissor(cmd, pass.vx, pass.vy, pass.tex_w, pass.tex_h);
   GpuColor c = g_layer_colours[k];
   c.a = 1.0f;
   st = DrawState{-1, -1};
@@ -705,8 +713,13 @@ void draw_layer_colour(LayerPass& pass, usize k) noexcept {
 }
 
 // Writes view/element data for the slot, draws the depth layers, then every other quad.
-void record_quad_draws(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32 tex_h,
-                       usize slot) noexcept {
+void record_quad_draws(NvnCommandBuffer* cmd, const GpuTarget& tgt, usize slot) noexcept {
+  NvnTexture* target = tgt.tex;
+  const i32 tex_w = tgt.area.w;
+  const i32 tex_h = tgt.area.h;
+  const bool lower_left = g.device_origin && g.device_origin(g_dev) == kOriginLowerLeft;
+  const i32 vx = tgt.area.x;
+  const i32 vy = lower_left ? tgt.tex_h - tgt.area.y - tgt.area.h : tgt.area.y;
   const f32 sw = static_cast<f32>(tex_w);
   const f32 sh = static_cast<f32>(tex_h);
   const f32 view[16] = {2.0f / sw, 0, 0, 0, 0, -2.0f / sh, 0, 0, 0, 0, 1, 0, -1, 1, 0, 1};
@@ -725,7 +738,7 @@ void record_quad_draws(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32
   // the game's isn't copied in yet: all go against the cleared depth.
   const bool layered = g_frame_depth && (g_n_layer_colours > 0 || g_frame_depth_clear);
   if (layered) {
-    LayerPass pass{cmd, target, tex_w, tex_h, elems_base, view_at, world_at,
+    LayerPass pass{cmd, target, tex_w, tex_h, vx, vy, elems_base, view_at, world_at,
                    g_frame_depth_clear, false};
     const bool scene_first = !g_frame_depth_clear;
     if (scene_first) {
@@ -750,8 +763,8 @@ void record_quad_draws(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32
 
   NvnTexture* rt = target;
   g.cmd_targets(cmd, 1, &rt, nullptr, nullptr, nullptr);
-  g.cmd_viewport(cmd, 0, 0, tex_w, tex_h);
-  g.cmd_scissor(cmd, 0, 0, tex_w, tex_h);
+  g.cmd_viewport(cmd, vx, vy, tex_w, tex_h);
+  g.cmd_scissor(cmd, vx, vy, tex_w, tex_h);
   bind_frame(cmd, view_at);
   DrawState st{};
   for (usize i = 0; i < g_n_quads; ++i) {
@@ -761,16 +774,21 @@ void record_quad_draws(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32
     if (!draw_quad(cmd, q, elems_base + i * kElementSize, st))
       break;
   }
+  // The game's descriptor pools back, for its next frame's commands.
+  if (tgt.game_texture_pool)
+    g.cmd_texture_pool(cmd, tgt.game_texture_pool);
+  if (tgt.game_sampler_pool)
+    g.cmd_sampler_pool(cmd, tgt.game_sampler_pool);
 }
 
 }  // namespace
 
-bool gpu_ui_render(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32 tex_h, usize slot_idx,
+bool gpu_ui_render(NvnCommandBuffer* cmd, const GpuTarget& target, usize slot_idx,
                    const CpuUiFrame& frame, const Overlay3DList& ov) noexcept {
-  if (!g_ready || !cmd || !target || tex_w <= 0 || tex_h <= 0)
+  if (!g_ready || !cmd || !target.tex || target.area.w <= 0 || target.area.h <= 0)
     return false;
   ensure_ctrl_textures();
-  if (!emit_ui_quads(frame, ov, tex_w, tex_h))
+  if (!emit_ui_quads(frame, ov, target.area.w, target.area.h))
     return false;
 
   if (g_descriptors_dirty) {
@@ -779,7 +797,7 @@ bool gpu_ui_render(NvnCommandBuffer* cmd, NvnTexture* target, i32 tex_w, i32 tex
   }
   upload_dirty_glyphs(cmd);
   upload_one_icon(cmd);
-  record_quad_draws(cmd, target, tex_w, tex_h, slot_idx % kSlots);
+  record_quad_draws(cmd, target, slot_idx % kSlots);
   return true;
 }
 

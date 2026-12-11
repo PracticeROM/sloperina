@@ -119,6 +119,19 @@ inline constexpr int kNvnFmtRgb10A2 = 61;
 inline constexpr int kNvnSyncAlreadySignalled = 0;
 inline constexpr int kNvnSyncConditionSatisfied = 1;
 
+constexpr usize nvn_format_bpp(int fmt) noexcept;
+
+// A swapchain format change drawing goes on through: to a supported format of the same pixel size.
+constexpr bool nvn_format_change_ok(int from, int to) noexcept {
+  return to == from || (nvn_format_bpp(to) != 0 && nvn_format_bpp(to) == nvn_format_bpp(from));
+}
+
+// Frame advance's kept picture is copied only into a texture of its own size and format.
+constexpr bool nvn_same_target(int w, int h, int format, int kept_w, int kept_h,
+                               int kept_format) noexcept {
+  return w == kept_w && h == kept_h && format == kept_format;
+}
+
 constexpr usize nvn_format_bpp(int fmt) noexcept {
   switch (fmt) {
     case kNvnFmtRgba8:

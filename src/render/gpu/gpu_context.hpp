@@ -114,17 +114,14 @@ inline f32 dist_seg(f32 px, f32 py, f32 ax, f32 ay, f32 bx, f32 by) noexcept {
   return fast_sqrtf(dx * dx + dy * dy);
 }
 
-inline f32 compute_fp_px(i32 scale_units, i32 legacy_scale, i32 tex_h) noexcept {
-  f32 units = 0.0f;
-  if (scale_units > 0) {
-    units = static_cast<f32>(scale_units);
-  } else {
-    units = (tex_h >= 900) ? 40.0f : 32.0f;
-    if (legacy_scale >= 3)
-      units = 48.0f;
-  }
-  const f32 res_scale = static_cast<f32>(tex_h) / 1080.0f;
-  return (units / static_cast<f32>(kScaleOne)) * res_scale;
+// Screen pixels per font pixel: the menu's size (2x, 2.5x, 3x) or, at auto, 1x per 360 lines of
+// the visible area (3x at 1080), never more than 3x.
+inline f32 compute_fp_px(i32 scale_units, i32 /*legacy_scale*/, i32 area_h) noexcept {
+  const i32 auto_scale = std::clamp(area_h / 360, 1, 3);
+  i32 units = scale_units > 0 ? scale_units : auto_scale * kScaleOne;
+  if (units > 3 * kScaleOne)
+    units = 3 * kScaleOne;
+  return static_cast<f32>(units) / static_cast<f32>(kScaleOne);
 }
 
 inline f32 ticks_to_ms(u64 dt) noexcept {
@@ -197,10 +194,17 @@ void draw_centred_glyph(u32 cp, i32 em, f32 cx, f32 cy, GpuColor col, bool shado
 
 // --- Panel & overlay emitters ------------------------------------------------------------------
 void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept;
+i32 menu_rows_for(i32 area_h, f32 fp_px) noexcept;
 f32 emit_hud_widgets_gpu(const CpuUiFrame& frame, i32 tex_w, i32 tex_h, f32 fp_px,
                          f32 band_op) noexcept;
 void emit_hud_overlays_gpu(const CpuUiFrame& frame, f32 br_offset, i32 tex_w, i32 tex_h, f32 fp_px,
                            f32 band_op) noexcept;
-void emit_overlay3d_gpu(const Overlay3DList& ov, i32 tex_w, i32 tex_h) noexcept;
+// The world overlays, under the panels: with `panels`, their share of the frame's quads is kept.
+void emit_overlay3d_gpu(const Overlay3DList& ov, i32 tex_w, i32 tex_h, bool panels,
+                        bool pause_icon) noexcept;
+// The controls bar is still fading out (drawn with nothing else).
+bool guide_fading() noexcept;
+// Frame advance's pause icon, under the panels.
+void emit_pause_icon_gpu(const PauseIconState& pause, i32 tex_w, i32 tex_h) noexcept;
 
 }  // namespace gz::render::gpu

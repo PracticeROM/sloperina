@@ -1,9 +1,11 @@
 #include "render/cpu_ui.hpp"
 
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 
 #include "core/string.hpp"
+#include "platform/log.hpp"
 #include "render/font_bitmap.hpp"
 #include "render/nvn_types.hpp"
 
@@ -70,6 +72,7 @@ TripleBuffer<CpuUiFrame>& cpu_ui_channel() noexcept { return g_cpu_ui; }
 
 void TextPanel::clear(u32 bg) noexcept {
   visible = is_menu = show_controls = edit_alone = has_any_hint = has_any_check = false;
+  title_rows = hint_rows = 0;
   page_id = 0;
   nav_dir = 0;
   selected_item_id = -1;
@@ -135,11 +138,20 @@ RasterSize rasterize_panel(const TextPanel& panel, int nvn_format, u8* dst, usiz
   if (!panel.visible || panel.cols == 0 || panel.rows == 0 || bpp == 0)
     return {};
 
-  const i32 s = panel.scale < 1 ? 1 : (panel.scale > 4 ? 4 : panel.scale);
-  const i32 w = static_cast<i32>(panel.cols) * kGlyphPx * s + kPanelPad * 2;
-  const i32 h = static_cast<i32>(panel.rows) * kGlyphPx * s + kPanelPad * 2;
-  const usize needed = static_cast<usize>(w) * static_cast<usize>(h) * bpp;
-  if (needed > dst_bytes)
+  // The panel's scale (in sixteenths: 32, 40, 48 as the menu's sizes, else whole), as large as
+  // the buffer holds, never below 1x.
+  i32 s = panel.scale >= kScaleOne ? panel.scale / kScaleOne : panel.scale;
+  s = s < 1 ? 1 : (s > 4 ? 4 : s);
+  auto size_at = [&](i32 sc, i32& w, i32& h) noexcept {
+    w = static_cast<i32>(panel.cols) * kGlyphPx * sc + kPanelPad * 2;
+    h = static_cast<i32>(panel.rows) * kGlyphPx * sc + kPanelPad * 2;
+    return static_cast<usize>(w) * static_cast<usize>(h) * bpp;
+  };
+  i32 w = 0;
+  i32 h = 0;
+  while (size_at(s, w, h) > dst_bytes && s > 1)
+    --s;
+  if (size_at(s, w, h) > dst_bytes)
     return {};
 
   // Fill background.
@@ -198,10 +210,14 @@ namespace {
 
 constexpr usize kMaxLogNotices = 4;
 constexpr u16 kNoticeTotalFrames = 120;  // 60 solid + 60 fade
+constexpr usize kNoticeCols = 48;        // gz's log line
 
 constinit std::array<LogNoticeEntry, kMaxLogNotices> g_notices{};
 constinit bool g_any_notice_posted = false;
 constinit NoticeTranslator g_notice_tr{};
+constinit u32 g_notice_count = 0;
+constinit std::atomic<i32> g_menu_rows_fit{0};
+constinit std::atomic<bool> g_drawn_on_screen{false};
 
 }  // namespace
 
@@ -210,13 +226,16 @@ void set_notice_translator(NoticeTranslator t) noexcept { g_notice_tr = t; }
 void post_notice(std::string_view msg, u32 rgb) noexcept {
   if (msg.empty())
     return;
+  const std::string_view english = msg;
   if (g_notice_tr.text)
     msg = g_notice_tr.text(msg);
   for (usize i = kMaxLogNotices - 1; i > 0; --i)
     g_notices[i] = g_notices[i - 1];
   g_notices[0] = LogNoticeEntry{.rgb = rgb, .max_frames = kNoticeTotalFrames};
-  copy_to_array(g_notices[0].text, msg);
+  copy_to_array(g_notices[0].text, sv_slice(msg, 0, kNoticeCols));
   g_any_notice_posted = true;
+  ++g_notice_count;
+  platform::log_printf("notice: %.*s", static_cast<int>(english.size()), english.data());
 }
 
 void post_noticef(const char* fmt, ...) noexcept {
@@ -250,5 +269,15 @@ void tick_notices(LogFrame& out) noexcept {
 }
 
 bool has_active_notices() noexcept { return g_any_notice_posted; }
+
+u32 notice_count() noexcept { return g_notice_count; }
+
+i32 menu_rows_fit() noexcept { return g_menu_rows_fit.load(std::memory_order_relaxed); }
+
+bool drawn_on_screen() noexcept { return g_drawn_on_screen.load(std::memory_order_relaxed); }
+
+void set_drawn_on_screen() noexcept { g_drawn_on_screen.store(true, std::memory_order_relaxed); }
+
+void set_menu_rows_fit(i32 rows) noexcept { g_menu_rows_fit.store(rows, std::memory_order_relaxed); }
 
 }  // namespace gz::render

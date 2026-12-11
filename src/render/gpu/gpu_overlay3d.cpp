@@ -8,8 +8,17 @@ namespace gz::render::gpu {
 
 namespace {
 
-// Reserve ~600 quads for menu/watches/input-display UI drawn afterwards.
-constexpr usize kOverlayQuadBudget = kFrameQuads > 640u ? (kFrameQuads - 640u) : 512u;
+// The frame's quads kept for the panels drawn after the overlays: a full menu is some 1000 (a quad
+// a character, and its box and cursor), and twice that while one menu fades out as the next comes
+// in. The overlays share out the rest: the pause icon's few, the bars' (they say more than the
+// lines do), and the faces and lines get what's left.
+constexpr usize kPanelQuads = 2000;
+constexpr usize kPauseQuads = 4;
+constexpr usize kBarQuads = 80;     // the most a bar takes
+constexpr usize kMaxBarsDrawn = 16;  // the nearest
+constexpr usize kMaxLinesDrawn = 1400;
+constexpr f32 kLineW = 2.4f;  // a line's solid middle (1080 lines)
+constinit usize g_quad_end = kFrameQuads;  // this frame's overlays stop here
 
 // The frame's overlay and render target.
 struct View {
@@ -21,6 +30,7 @@ struct View {
   f32 px_scale;     // pixels per 1080p pixel
   bool layered;     // scene depth is available: depth-tested shapes go through the world pass
   bool behind_link; // Link's depth is available: untested shapes go through the world pass
+  usize for_lines;  // the quads the faces and lines may take
 };
 
 Vec2 to_screen(const View& v, const Vec4& c) noexcept {
@@ -78,9 +88,12 @@ void push_soft_tri(const View& v, Vec3 a, Vec3 b, Vec3 c, GpuColor col) noexcept
 }
 
 // 1. 3D translucent triangles (voidmap cells, guard cones, hitbox fills).
-void emit_tris(const View& v) noexcept {
+usize emit_tris(const View& v) noexcept {
+  const usize start = quad_count();
+  if (!v.layered)  // a face needs the scene's depth
+    return 0;
   for (const auto& tr : v.ov.tris) {
-    if (quad_count() + 2u >= kOverlayQuadBudget)
+    if (quad_count() - start + 2u > v.for_lines || quad_count() + 2u >= g_quad_end)
       break;
     GpuColor col = rgba_to_gpu(tr.rgba);
     col.a *= v.ov.fade * (tr.hit ? v.ov.hit_fade : 1.0f);
@@ -98,18 +111,24 @@ void emit_tris(const View& v) noexcept {
     push_soft_tri(v, tr.a, tr.b, far_corner, col);
     push_soft_tri(v, tr.a, far_corner, tr.c, col);
   }
+  return quad_count() - start;
 }
 
-// 2. 3D lines (smooth rotated anti-aliased GPU quads): full alpha within kFadeFrom metres, fading
-// to kFadeTo over kFadeOver; the first kMaxGlows get a glow.
-void emit_lines(const View& v) noexcept {
+// 2. 3D lines (smooth rotated anti-aliased GPU quads), the nearest first: full alpha within
+// kFadeFrom metres, fading to kFadeTo over kFadeOver. At most kMaxLinesDrawn of the `budget`
+// quads, and glows for the first kMaxGlows with what's left, all glows drawn under all lines.
+void emit_lines(const View& v, usize budget) noexcept {
   constexpr f32 kFadeFrom = 15.0f;
   constexpr f32 kFadeOver = 45.0f;
   constexpr f32 kFadeTo = 0.45f;
   constexpr usize kMaxGlows = 500;
-  constexpr f32 kGlowScale = 9.0f / 2.4f;
+  constexpr f32 kGlowW = 9.0f;
   constexpr f32 kGlowAlpha = 0.22f;
-  usize n_glows = 0;
+  const usize n = v.ov.lines.size();
+  usize n_lines = n < kMaxLinesDrawn ? n : kMaxLinesDrawn;
+  n_lines = n_lines < budget ? n_lines : budget;
+  usize n_glows = n < kMaxGlows ? n : kMaxGlows;
+  n_glows = n_glows < budget - n_lines ? n_glows : budget - n_lines;
   // Scene depth of a point `ahead` units in front, moved nearer by a margin: a wide one for lines
   // the scenery hides (they lie on surfaces), a narrow one for lines only Link hides.
   const auto& vp = v.ov.view_proj.m;
@@ -120,41 +139,35 @@ void emit_lines(const View& v) noexcept {
     const f32 nearer = ahead - margin;
     return nearer < 0.01f ? 0.0f : std::clamp(depth_a + depth_b / nearer, 0.0f, 1.0f);
   };
-  for (const auto& ln : v.ov.lines) {
-    if (quad_count() + 2u >= kOverlayQuadBudget)
-      break;
-    auto proj = clip_and_project_line(v.ov.view_proj, ln.a, ln.b, v.tex_w, v.tex_h);
-    if (!proj.has_value())
-      continue;
-    if ((proj->a.x < -64.0f && proj->b.x < -64.0f) ||
-        (proj->a.x > v.sw + 64.0f && proj->b.x > v.sw + 64.0f) ||
-        (proj->a.y < -64.0f && proj->b.y < -64.0f) ||
-        (proj->a.y > v.sh + 64.0f && proj->b.y > v.sh + 64.0f)) {
-      continue;
-    }
-    const f32 w = (ln.width > 0.5f ? ln.width : 2.2f) * v.px_scale;
-    GpuColor col = rgba_to_gpu(ln.rgba);
-    const f32 far = std::clamp((proj->near - kFadeFrom) / kFadeOver, 0.0f, 1.0f);
-    col.a *= (1.0f - (1.0f - kFadeTo) * far) * v.ov.fade * (ln.hit ? v.ov.hit_fade : 1.0f);
-    if (col.a <= 0.0f)
-      continue;
-    const bool tested = ln.depth_test ? v.layered : v.behind_link;
-    const f32 da = tested ? line_depth(proj->wa, ln.depth_test) : 0.0f;
-    const f32 db = tested ? line_depth(proj->wb, ln.depth_test) : 0.0f;
-    auto draw = [&](f32 width, GpuColor c) noexcept {
+  for (int pass = 0; pass < 2; ++pass) {
+    const usize count = pass ? n_lines : n_glows;
+    for (usize i = 0; i < count; ++i) {
+      if (quad_count() + 1u >= g_quad_end)
+        return;
+      const auto& ln = v.ov.lines[i];
+      auto proj = clip_and_project_line(v.ov.view_proj, ln.a, ln.b, v.tex_w, v.tex_h);
+      if (!proj.has_value())
+        continue;
+      if ((proj->a.x < -64.0f && proj->b.x < -64.0f) ||
+          (proj->a.x > v.sw + 64.0f && proj->b.x > v.sw + 64.0f) ||
+          (proj->a.y < -64.0f && proj->b.y < -64.0f) ||
+          (proj->a.y > v.sh + 64.0f && proj->b.y > v.sh + 64.0f)) {
+        continue;
+      }
+      GpuColor col = rgba_to_gpu(ln.rgba);
+      const f32 far = std::clamp((proj->near - kFadeFrom) / kFadeOver, 0.0f, 1.0f);
+      col.a *= (1.0f - (1.0f - kFadeTo) * far) * (pass ? 1.0f : kGlowAlpha) * v.ov.fade *
+               (ln.hit ? v.ov.hit_fade : 1.0f);
+      if (col.a <= 0.0f)
+        continue;
+      const f32 w = (pass ? kLineW : kGlowW) * v.px_scale;
+      const bool tested = ln.depth_test ? v.layered : v.behind_link;
       if (tested)
-        push_line_tested(proj->a.x, proj->a.y, da, proj->b.x, proj->b.y, db, width, c,
-                         ln.depth_test);
+        push_line_tested(proj->a.x, proj->a.y, line_depth(proj->wa, ln.depth_test), proj->b.x,
+                         proj->b.y, line_depth(proj->wb, ln.depth_test), w, col, ln.depth_test);
       else
-        push_line(proj->a.x, proj->a.y, proj->b.x, proj->b.y, width, c);
-    };
-    if (n_glows < kMaxGlows && quad_count() + 2u < kOverlayQuadBudget) {
-      GpuColor glow = col;
-      glow.a *= kGlowAlpha;
-      draw(w * kGlowScale, glow);
-      ++n_glows;
+        push_line(proj->a.x, proj->a.y, proj->b.x, proj->b.y, w, col);
     }
-    draw(w, col);
   }
 }
 
@@ -300,8 +313,9 @@ void emit_bars(const View& v) noexcept {
   const f32 pulse_t = static_cast<f32>(now % pulse_period) / static_cast<f32>(pulse_period);
   const f32 low_glow = 1.25f - 0.25f * (2.0f * (pulse_t < 0.5f ? pulse_t : 1.0f - pulse_t));
 
-  for (usize i = 0; i < n; ++i) {
-    if (quad_count() + 24u >= kOverlayQuadBudget)
+  // The nearest kMaxBarsDrawn (the last of the list), farthest first.
+  for (usize i = n > kMaxBarsDrawn ? n - kMaxBarsDrawn : 0; i < n; ++i) {
+    if (quad_count() + 24u >= g_quad_end)
       break;
     const auto& bar = v.ov.bars[bars[i].idx];
     const uptr bar_id = bar.id != 0 ? bar.id : static_cast<uptr>(bar.probe_slot + 1);
@@ -314,7 +328,7 @@ void emit_bars(const View& v) noexcept {
 // 4. 3D world labels.
 void emit_labels(const View& v) noexcept {
   for (const auto& lbl : v.ov.labels) {
-    if (quad_count() + 24u >= kOverlayQuadBudget)
+    if (quad_count() + 24u >= g_quad_end)
       break;
     auto p = project_world_point(v.ov.view_proj, lbl.pos, v.tex_w, v.tex_h);
     if (!p.has_value())
@@ -330,18 +344,35 @@ void emit_labels(const View& v) noexcept {
 
 }  // namespace
 
-void emit_overlay3d_gpu(const Overlay3DList& ov, i32 tex_w, i32 tex_h) noexcept {
+void emit_overlay3d_gpu(const Overlay3DList& ov, i32 tex_w, i32 tex_h, bool panels,
+                        bool pause_icon) noexcept {
   if (!ov.has_camera)
     return;
+  g_quad_end = panels ? kFrameQuads - kPanelQuads : kFrameQuads;
+  usize n_bars = 0;
+  for (const auto& bar : ov.bars) {
+    (void)bar;
+    if (++n_bars == kMaxBarsDrawn)
+      break;
+  }
+  const usize taken = quad_count() + (pause_icon ? kPauseQuads : 0) + n_bars * kBarQuads;
   const f32 sh = static_cast<f32>(tex_h);
-  const View v{ov,           tex_w, tex_h, static_cast<f32>(tex_w), sh, sh / 1080.0f,
-               scene_depth_active(), link_depth_active()};
+  const View v{ov,
+               tex_w,
+               tex_h,
+               static_cast<f32>(tex_w),
+               sh,
+               sh / 1080.0f,
+               scene_depth_active(),
+               link_depth_active(),
+               g_quad_end > taken ? g_quad_end - taken : 0};
   if (v.layered)
     set_world_view(ov.view_proj);
-  emit_tris(v);
-  emit_lines(v);
+  const usize faces = emit_tris(v);
+  emit_lines(v, v.for_lines > faces ? v.for_lines - faces : 0);
   emit_bars(v);
   emit_labels(v);
+  g_quad_end = kFrameQuads;
 }
 
 }  // namespace gz::render::gpu

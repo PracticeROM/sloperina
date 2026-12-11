@@ -399,6 +399,7 @@ bool fa_update(const BindManager& bm, bool menu_open) noexcept {
   }
   if (g_fa.tool_frozen)
     remote.paused_by_tool();
+  render::nvn_freeze(g_fa.paused);  // paused: the picture of each frame let through is kept
   return g_fa.paused && !g_fa.tool_frozen;
 }
 
@@ -456,8 +457,11 @@ void fa_hold_game(platform::NpadInput& inp, BindManager& bm, MenuSystem& ms) noe
     ui_buf.pause_icon.visible = core_settings().pause_display;
     ui_buf.pause_icon.stepping = false;
     ms.render(ui_buf.menu, core_settings().menu_scale);
+    render::tick_notices(ui_buf.log_notices);
     render::cpu_ui_channel().publish();
+    (void)render::nvn_present_held();  // the game presents nothing while held
   }
+  render::nvn_freeze(g_fa.paused);
 }
 
 void publish_ui_frame(MenuSystem& ms, const BindManager& bm) noexcept {
