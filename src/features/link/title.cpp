@@ -81,7 +81,8 @@ void TitleFeature::stop(bool ok, std::string_view reason) noexcept {
 
 std::string_view TitleFeature::begin() noexcept {
   const auto env = game::active_env();
-  if (!env.valid() || !env.build->gd_set_string16 || !env.build->event_req_submit)
+  if (!env.valid() || !env.build->gd_set_string16 || !env.build->event_mgr_ptr ||
+      !env.build->event_req_submit)
     return "return to title screen: not known for this game version";
   if (run_)
     return "already on the way to the title screen";
