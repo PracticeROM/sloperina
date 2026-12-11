@@ -189,14 +189,10 @@ struct BuildOffsets {
   ReqOff vt_int_field;          // the Int type's objects vtable (GameData ready)
   ReqOff equip_slot_fn;         // equips one item slot (the ocarina's)
   ReqOff ragdoll_controller;    // (link object): Link's ragdoll controller, null if none
-  ReqOff voxel_mgr_ptr;         // the ground map's owner slot (void check)
-  ReqOff caption_update;        // (CaptionMgr): its per-frame update
   OptOff player_camera_holder;  // [[main+this]+0x38]: the player camera's actor handle
   OptOff player_camera_arrive;  // (camera component): a map arrival's camera rebuild + snap
-  ReqOff actor_request_delete;  // requestDelete(actor, reason)
   OptOff lifter_drop;           // LifterComponent drop
   OptOff ai_controller_update;  // AIController::update(ctrl, dt0, dt1)
-  OptOff frame_counter_node_vtable;  // AINB SelectorGenericFrameCounter (drowning timers)
 
   std::array<LinkPath, 5> link_paths;
 };
@@ -204,6 +200,10 @@ struct BuildOffsets {
 // Compile-time structural validator (ReqOff already enforces every required offset is non-zero).
 consteval bool validate_build(const BuildOffsets& b) noexcept {
   if (b.version.empty() || b.build_id.empty() || b.revision == 0 || !b.pair || b.stores.empty())
+    return false;
+  // optional only so that host tests can leave them out: every build has them
+  if (!b.gd_getint || !b.player_camera_holder || !b.player_camera_arrive || !b.lifter_drop ||
+      !b.ai_controller_update)
     return false;
   for (const auto& lp : b.link_paths) {
     if (lp.global == 0 || lp.member == 0)

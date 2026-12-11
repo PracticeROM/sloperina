@@ -140,11 +140,6 @@ void act_reload() noexcept {
   app::menu_system().set_open(false);  // so the reload can be watched
 }
 
-void act_reload_from_menu() noexcept {
-  act_reload();
-  app::menu_system().set_open(false);  // so the reload can be watched
-}
-
 }  // namespace
 
 constinit AgeFeature g_age{};
@@ -400,7 +395,7 @@ void AgeFeature::on_menu(app::MenuBuilder& root) noexcept {
           .hint("takes effect when the map reloads (link > scene interaction > reload map)");
     });
     link.submenu("scene interaction", [](app::MenuBuilder& sub) {
-      sub.action("reload map", act_reload_from_menu).hint("L: reload this map at the age set in link > status");
+      sub.action("reload map", act_reload).hint("L: reload this map at the age set in link > status");
     });
   });
   root.submenu("warps", [&](app::MenuBuilder& warps) {

@@ -26,7 +26,7 @@ class LankFeature final : public app::Feature {
   std::span<const app::FeatureVerb> remote_verbs() const noexcept override;
   bool remote_lank(std::string_view args, StringSink& out) noexcept;
 
-  // Derived from the persisted flags, so a settings load is always reflected.
+  // Derived from the two flags (not saved: off at each start).
   int mode_chosen() const noexcept {
     return lank_enabled ? kLankModeLank : (lonk_enabled ? kLankModeLonk : kLankModeOff);
   }

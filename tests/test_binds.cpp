@@ -256,12 +256,11 @@ int main() {
   assert(rec());
   frame(0);
   assert(rec());
-  core_settings().dirty = false;
   const u32 notices = render::notice_count();
   frame(btn::L);  // select: keep
   assert(!rec());
   assert(format_bind(r.bind(Command::SavePos)).view() == "ZL + d-up");
-  assert(!r.is_recording() && core_settings().dirty && render::notice_count() == notices + 1);
+  assert(!r.is_recording() && render::notice_count() == notices + 1);
   frame(btn::L);
   assert(!r.triggered(Command::MenuSelect));  // the L that kept it doesn't select as well
   frame(0);

@@ -11,14 +11,16 @@
 
 namespace gz::features {
 
-namespace {
-}  // namespace
-
 constinit LockFeature g_lock{};
 
 bool LockFeature::available() const noexcept {
   const auto env = game::active_env();
-  return env.valid() && env.build->lock_slot != 0;
+  return env.valid() && env.build->pair != nullptr && env.build->lock_slot != 0;
+}
+
+bool LockFeature::no_void_available() const noexcept {
+  const auto env = game::active_env();
+  return env.valid() && env.build->lock_slot != 0 && env.build->abyss_check != 0;
 }
 
 void LockFeature::sync_slot() noexcept {
@@ -29,6 +31,8 @@ void LockFeature::sync_slot() noexcept {
 }
 
 void LockFeature::hold_set(bool on) noexcept {
+  if (!available() || hold_ == on)
+    return;
   hold_ = on;
   sync_slot();
 }
@@ -56,6 +60,8 @@ void LockFeature::on_frame(bool /*menu_open*/) noexcept {
 void LockFeature::on_menu(app::MenuBuilder& root) noexcept {
   root.submenu("link", [&](app::MenuBuilder& link) {
     link.submenu("scene interaction", [&](app::MenuBuilder& sub) {
+      if (!no_void_available())
+        return;
       sub.setting_toggle("no void outs", no_void_outs)
           .hint("the game never voids link out: he keeps falling instead")
           .log_label("no void outs:");

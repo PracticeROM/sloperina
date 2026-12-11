@@ -1,5 +1,7 @@
 #include "game/pause_mgr.hpp"
 
+#include <atomic>
+
 #include "core/hash.hpp"
 #include "game/env.hpp"
 
@@ -135,13 +137,24 @@ bool pause_add(u32 id, i32 delta) noexcept {
   if (!e.has_value())
     return false;
   auto p = e->table.entries.at_offset<u32>(e->off + kTypeCountOff);
-  auto cur = p.read();
-  if (!cur.has_value())
-    return false;
-  const i32 next_val = static_cast<i32>(*cur & ~kCountFlag) + delta;
-  const u32 encoded = (*cur & kCountFlag) | static_cast<u32>(next_val < 0 ? 0 : next_val);
-  if (!p.write(encoded).has_value())
-    return false;
+  const auto add_to = [delta](u32 was) noexcept {
+    const i32 to = static_cast<i32>(was & ~kCountFlag) + delta;
+    return (was & kCountFlag) | static_cast<u32>(to < 0 ? 0 : to);
+  };
+  const auto& env = active_env();
+  if (env.mem == &platform::safe_mem()) {
+    // The game's own requests add atomically too: compare and swap on the count itself (the
+    // table was found mapped for writing).
+    std::atomic_ref<u32> count(*reinterpret_cast<u32*>(p.addr()));
+    u32 was = count.load(std::memory_order_acquire);
+    while (!count.compare_exchange_weak(was, add_to(was), std::memory_order_acq_rel,
+                                        std::memory_order_acquire)) {
+    }
+  } else {
+    auto cur = p.read();
+    if (!cur.has_value() || !p.write(add_to(*cur)).has_value())
+      return false;
+  }
   recompute_masks(e->table);
   return true;
 }

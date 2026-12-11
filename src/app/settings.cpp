@@ -371,7 +371,7 @@ void SettingsVisitor::visit_bind(std::string_view key, u32& bind_value) noexcept
     }
   } else {
     // "unbound" in English whatever the language: read back by parse_bind
-    write(key, format_bind(bind_value).view());
+    write(key, format_bind(bind_value, false).view());
   }
 }
 
@@ -443,12 +443,10 @@ Result<void, platform::FsError> load_settings(platform::IFileSystem& fs) noexcep
         "settings: frame advance on R (frame_advance_button=1): bind_advance=R, bind_run=R + L3");
   // differs from now: written (to the new folder) at the next chance
   g_force_save = old || updated || fa_on_r;
-  cs.dirty = false;
   return {};
 }
 
 Result<void, platform::FsError> save_settings(platform::IFileSystem& fs) noexcept {
-  g_core_settings.dirty = false;
   if (!g_mounted)
     return Err(platform::FsError::NotMounted);
   return save_if_changed(fs);

@@ -19,6 +19,7 @@ class FakeFileSystem final : public platform::IFileSystem {
   }
 
   bool is_mounted() const noexcept override { return mounted_; }
+  void unmount_for_test() noexcept { mounted_ = false; }
 
   Result<void, platform::FsError> create_dir(std::string_view path) noexcept override {
     dirs_.insert(normalize(path));

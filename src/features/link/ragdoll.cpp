@@ -139,12 +139,14 @@ void RagdollFeature::record(const Held& l) noexcept {
   const uptr h = hit_component(env, l.actor);
   const u32 reaction = u32_at(env, l.controller + kCReaction);
   const bool on_ground = (u32_at(env, l.player + kPFlags) & 1u) != 0;
-  if (const auto m = game::current_map(); m.view() != map_.view()) {
+  const auto gd = game::active_gamedata();
+  const auto m = gd.has_value() ? gd->get_str(game::field::kCurrentMap) : std::nullopt;
+  if (m.has_value() && m->view() != map_.view()) {
     platform::log_printf("ragdoll: map %s -> %s: reaction %u, state %u, %s, void-out %u",
-                         map_.empty() ? "-" : map_.c_str(), m.c_str(), static_cast<unsigned>(reaction),
+                         map_.empty() ? "-" : map_.c_str(), m->c_str(), static_cast<unsigned>(reaction),
                          static_cast<unsigned>(u32_at(env, l.controller + kCState)), ground_text(on_ground),
                          static_cast<unsigned>(u32_at(env, l.player + kPVoidOut)));
-    map_.assign(m.view());
+    map_.assign(m->view());
   }
   if (rec_have_ && reaction != rec_reaction_ && !active_ && !forcing_) {
     platform::log_printf("ragdoll: reaction %u -> %u (%s, void-out %u)", static_cast<unsigned>(rec_reaction_),

@@ -219,8 +219,7 @@ void LankFeature::on_menu(app::MenuBuilder& root) noexcept {
     link.submenu("lank / lonk mode (beta)", [&](app::MenuBuilder& sub) {
       sub.choice(
              "mode", [this]() noexcept -> i32 { return mode_chosen(); },
-             [this](i32 m) noexcept { mode_choose(m); }, kModeNames,
-             []() noexcept { app::core_settings().dirty = true; })
+             [this](i32 m) noexcept { mode_choose(m); }, kModeNames)
           .hint("lank: a tall child; lonk: a small adult; nothing: link as the game has him")
           .action("apply and reload", on_apply_action)
           .hint("beta, edits the game's files in memory; reloads this map with link as the mode has him")

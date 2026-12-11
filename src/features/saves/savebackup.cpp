@@ -6,6 +6,7 @@
 #include <new>
 #include <utility>
 
+#include "app/binds.hpp"
 #include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
@@ -263,35 +264,37 @@ void copy_tree(platform::IFileSystem& fs, std::string_view from, std::string_vie
   }
 }
 
-// Deletes the oldest backups (their names sort by date) past `keep`.
+constexpr usize kMaxBackupFolders = 512;  // listed when trimming
+constinit std::array<Stamp, kMaxBackupFolders> g_folder_names{};
+
+// Deletes the oldest backups (their names sort by date) past `keep`, of the first
+// kMaxBackupFolders listed; one that can't be deleted counts as gone.
 void trim_backups(platform::IFileSystem& fs, usize keep) noexcept {
   if (!fs.can_delete_tree())
     return;
-  for (;;) {
-    auto dir = fs.open_scoped_dir(kBackupsRoot, platform::OpenDirMode::All);
-    if (!dir.has_value())
-      return;
-    usize count = 0;
-    Stamp oldest{};
-    platform::DirEntry e{};
-    while (true) {
-      auto n = dir->read({&e, 1});
-      if (!n.has_value() || *n == 0)
-        break;
-      const std::string_view sv = e.name_view();
-      if (e.type != platform::DirEntryType::Directory || sv.empty() || e.is_dot_entry() ||
-          sv.size() >= kStampLen)
-        continue;
-      if (count++ == 0 || sv < oldest.view())
-        oldest.assign(sv);
-    }
-    dir->close();
-    if (count <= keep)
-      return;
+  auto dir = fs.open_scoped_dir(kBackupsRoot, platform::OpenDirMode::All);
+  if (!dir.has_value())
+    return;
+  usize n = 0;
+  platform::DirEntry e{};
+  while (n < kMaxBackupFolders) {
+    auto got = dir->read({&e, 1});
+    if (!got.has_value() || *got == 0)
+      break;
+    const std::string_view sv = e.name_view();
+    if (e.type == platform::DirEntryType::Directory && !e.is_dot_entry() && sv.size() < kStampLen)
+      g_folder_names[n++].assign(sv);
+  }
+  dir->close();
+  for (; n > keep; --n) {
+    usize oldest = 0;
+    for (usize i = 1; i < n; ++i)
+      if (g_folder_names[i].view() < g_folder_names[oldest].view())
+        oldest = i;
     Path path{};
-    join(path, kBackupsRoot, oldest.view());
-    if (!fs.delete_tree(path.view()).has_value())
-      return;
+    join(path, kBackupsRoot, g_folder_names[oldest].view());
+    (void)fs.delete_tree(path.view());
+    g_folder_names[oldest] = g_folder_names[n - 1];
   }
 }
 
@@ -467,9 +470,7 @@ void back_to(u16 page) noexcept {
 
 // --- the game's side of the caption reload -------------------------------------------------------
 
-bool live_has_caption_mgr() noexcept { return game::active_env().valid(); }
-bool live_has_empty_entry() noexcept { return game::active_env().valid(); }
-bool live_has_load_list() noexcept { return game::active_env().valid(); }
+bool live_env_valid() noexcept { return game::active_env().valid(); }
 
 uptr live_caption_mgr() noexcept {
   const auto env = game::active_env();
@@ -535,9 +536,9 @@ void live_notice(std::string_view msg) noexcept { render::post_notice(msg); }
 }  // namespace
 
 constinit const CaptionReloadOps kLiveCaptionOps = {
-    .has_caption_mgr = live_has_caption_mgr,
-    .has_empty_entry = live_has_empty_entry,
-    .has_load_list = live_has_load_list,
+    .has_caption_mgr = live_env_valid,
+    .has_empty_entry = live_env_valid,
+    .has_load_list = live_env_valid,
     .caption_mgr = live_caption_mgr,
     .is_mapped = live_is_mapped,
     .caption_empty = live_caption_empty,
@@ -856,8 +857,7 @@ void SaveBackupFeature::set_commit_for_test(u32 (*commit)(const char* mount) noe
 }
 
 void SaveBackupFeature::on_input(platform::InputArbitrator& arb) noexcept {
-  if (reloader_.holding_input())
-    arb.hold_game = true;
+  arb.hold_game = reloader_.holding_input();  // let go once the Load list has been read again
 }
 
 std::string_view SaveBackupFeature::location_name() const noexcept {
@@ -916,7 +916,8 @@ bool SaveBackupFeature::make_backup(platform::IFileSystem& fs, std::string_view 
   g_bytes_copied = 0;
   g_commit_mount.clear();
   g_skip_options = false;
-  if (auto made = fs.create_dir(to.view()); !made.has_value())
+  // one already there (not deleted) fails too: the copy isn't mixed into it
+  if (auto made = fs.create_dir(to.view()); !made.has_value() || fs.last_result() != 0)
     fail_code("couldn't make", to.view(), fs.last_result());  // not menu text
   else
     copy_tree(fs, root.view(), to.view(), 0);
@@ -1175,7 +1176,6 @@ void SaveBackupFeature::browse_up() noexcept {
 
 void SaveBackupFeature::archive_here() noexcept {
   set_archive_folder(g_browsing.view());
-  app::core_settings().dirty = true;
   render::post_noticef("new archives go to: save-archives/%s", archive_folder_.c_str());
 }
 
@@ -1234,7 +1234,6 @@ bool SaveBackupFeature::delete_folder() noexcept {
   const std::string_view b = g_browsing.view();
   if (to.starts_with(b) && (to.size() == b.size() || to[b.size()] == '/')) {
     set_archive_folder("");
-    app::core_settings().dirty = true;
   }
   browse_up();
   render::post_notice("folder deleted");
@@ -1647,7 +1646,7 @@ void SaveBackupFeature::build_archive_pages() noexcept {
     if (const auto* p = app::menu_system().page(sb.archive_page_);
         sb.armed_ == action && p && p->cursor != static_cast<usize>(action) + 1)
       sb.armed_ = -1;
-    out.cat(sb.armed_ == action ? armed_what : what);
+    app::binds().expand(app::tr(sb.armed_ == action ? armed_what : what), out);
   };
 
   app::MenuBuilder a(ms, archive_page_);
@@ -1766,6 +1765,10 @@ bool SaveBackupFeature::remote_savebackup(std::string_view args, StringSink& out
     return true;
   }
   auto& fs = platform::sd_fs();
+  if (const char* why = mirror ? unavailable(fs) : nullptr) {  // archive's own check says it
+    out.cat("err: savebackup mirror: ", why, "\n");
+    return true;
+  }
   const bool ok = mirror ? mirror_now(fs, g_save_mount.view(), "remote")
                          : archive_now(fs, "remote", g_save_mount.view());
   out.cat(mirror ? "savebackup mirror " : "savebackup archive ", ok ? "ok\n" : "failed\n");

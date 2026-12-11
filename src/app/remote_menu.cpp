@@ -9,6 +9,7 @@
 #include "app/ui/osk.hpp"
 #include "core/containers.hpp"
 #include "core/state_machine.hpp"
+#include "render/game_image.hpp"
 
 namespace gz::app::remote {
 
@@ -356,14 +357,22 @@ std::string_view choose(MenuItem& it) noexcept {
             ms.back();
             return {};
           },
-          [](BindData&) noexcept -> std::string_view { return "a bind: set it from the menu"; },
+          [](BindData& bd) noexcept -> std::string_view {
+            if (bd.cmd >= Command::Count)
+              return "not something to choose";
+            binds().start_record(bd.cmd);  // as L on the row: its new buttons are pressed next
+            return {};
+          },
           [](auto&) noexcept -> std::string_view { return "not something to choose"; },
       },
       it.data);
-  if (problem.empty() && !was_open && (ms.is_open() || ms.editing() || ui::osk().active())) {
+  if (problem.empty() && !was_open &&
+      (ms.is_open() || ms.editing() || ui::osk().active() || binds().is_recording())) {
     ms.set_open(false);
     if (ui::osk().active())
       ui::osk().close();
+    if (binds().is_recording())  // with the menu closed nothing would read its buttons
+      binds().cancel_record();
     return "it opened something to type or pick in: that needs the menu";
   }
   return problem;
@@ -469,6 +478,20 @@ void list_page(const MenuPage& page, StringSink& out) noexcept {
   out.cat(page.title.empty() ? std::string_view("the menu") : page.title, '\n');
 }
 
+// The game's picture of the item is drawn (its own, or an option's choices'): not lost.
+bool picture_shown(const MenuItem& it) noexcept {
+  if (it.icon == render::GamePic::None)
+    return false;
+  if (!render::game_image_lost(it.icon))
+    return true;
+  if (const auto* ch = std::get_if<ChoiceData>(&it.data)) {
+    for (const render::GamePic pic : ch->choice_icons)
+      if (pic != render::GamePic::None && !render::game_image_lost(pic))
+        return true;
+  }
+  return false;
+}
+
 // An item's line as the menu draws it: the label with its binds' buttons, then its value
 // ("name >", a checkbox's box, "name  < choice >", "name  < 150 > / 999"). The game's pictures
 // before some labels are left out.
@@ -483,7 +506,7 @@ void item_line(const MenuItem& it, StringSink& out) noexcept {
     if (idx >= 0 && static_cast<usize>(idx) < ch->choice_icons.size())
       pic = ch->choice_icons[static_cast<usize>(idx)];
   }
-  if (it.icon != render::GamePic::None) {
+  if (picture_shown(it)) {
     const i32 number = static_cast<i32>(pic) > 0 ? static_cast<i32>(pic) - 1 : 0;
     ls.push_back('\x0E');
     ls.push_back(static_cast<char>(0x81 + number));
@@ -503,6 +526,12 @@ void item_line(const MenuItem& it, StringSink& out) noexcept {
                  [&](const ToggleData& t) noexcept {
                    out.push_back(t.has_binding() && t.read() ? '\x02' : '\x01');
                    out.cat('\x03', label.view());
+                   if (t.text) {  // the label in 13 columns, then the value
+                     for (usize k = label.size(); k < 13; ++k)
+                       out.push_back(' ');
+                     out.push_back(' ');
+                     t.text(out);
+                   }
                  },
                  [&](const ChoiceData& ch) noexcept {
                    const i32 idx = ch.has_binding() ? ch.read_index() : -1;

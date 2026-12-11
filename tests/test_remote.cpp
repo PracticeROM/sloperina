@@ -105,6 +105,10 @@ void build_menu() {
   });
   root.dynamic_value("", [](StringSink& o) noexcept { o.cat("\x01 Link  at  12.5"); });
   root.heading("notes").label("Practice ROM").bind_item(Command::SavePos);
+  root.submenu("many", [](MenuBuilder& m) {  // more rows than 4096 bytes of reply
+    for (int i = 0; i < 150; ++i)
+      m.action("a row with a long name to fill the reply quickly", []() noexcept {});
+  });
   root.back("close");
   ms.finalize_pages();
 }
@@ -150,7 +154,7 @@ void run_script(std::string_view text) {
 
 void out_has(std::string_view want) {
   if (g_out.find(want) == std::string::npos) {
-    std::printf("out.txt has no \"%.*s\":\n%s", static_cast<int>(want.size()), want.data(),
+    std::fprintf(stderr, "out.txt has no \"%.*s\":\n%s", static_cast<int>(want.size()), want.data(),
                 g_out.c_str());
     assert(false);
   }
@@ -168,6 +172,7 @@ usize count(std::string_view what) {
 }  // namespace
 
 int main() {
+  assert(g_fs.mount());  // remote control needs the SD card
   build_menu();
   auto& rc = remote_controller();
 
@@ -268,8 +273,9 @@ int main() {
   out_has(" 1 | @2 text notes = notes\n");
   out_has(" 1 | @3 text  = practice rom\n");
   out_has(" 1 | @4 action save position = < r + d-up >\n");
-  out_has(" 1 ok 6 items in ");
-  assert(g_out.find(" 1 | @0") < g_out.find(" 1 ok 6 items"));
+  out_has(" 1 | @5 menu many\n");
+  out_has(" 1 ok 7 items in ");
+  assert(g_out.find(" 1 | @0") < g_out.find(" 1 ok 7 items"));
   out_has(" 2 | @1 option speed = 1 (normal)\n");
   out_has(" 2 | @3 action reload map\n");
   out_has(" 2 | @8 number steps = 8\n");
@@ -608,6 +614,47 @@ int main() {
   const std::string direct_out = g_fs.fs.read_text(kRemoteOutPath);
   assert(direct_out.find("1 ok cheat energy=on\n") != std::string::npos);
   assert(direct_out.find("2 ok hello\n") != std::string::npos);
+
+  // A reply of any length: every row, then the count (not cut at 4096 bytes).
+  run_script("list many\n");
+  out_has(" 1 | @149 action a row with a long name to fill the reply quickly\n");
+  out_has(" 1 ok 151 items in many\n");
+
+  // do on a bind row: with the menu closed it needs the menu (nothing left recording); with the
+  // menu open the recording starts, as L on it.
+  run_script("do save position\n");
+  out_has(" 1 err do: it opened something to type or pick in: that needs the menu\n");
+  assert(!binds().is_recording() && !menu_system().is_open());
+  run_script("open\ndo save position\n");
+  out_has(" 2 ok action");
+  assert(binds().is_recording(Command::SavePos));
+  binds().cancel_record();
+  menu_system().set_open(false);
+
+  // equip: only the shield, as the original.
+  run_script("equip weapon Weapon_Sword_Kokiri\nequip shield\n");
+  out_has(" 1 err equip: shield <actor name> (Weapon_Shield_Deku, _Hylian, _Mirror), Link's gear found\n");
+  out_has(" 2 err equip: shield <actor name>");
+
+  // No SD card: remote control is off.
+  g_fs.fs.unmount_for_test();
+  send("echo nothing\n");
+  for (u32 i = 0; i < 2 * RemoteController::kPollCalls; ++i)
+    frame();
+  assert(cmd_there() && !rc.running());
+  (void)g_fs.fs.mount();
+  (void)g_fs.fs.delete_file(kToolCmdPath);
+
+  // A remote_cmd.txt too long to run is deleted, not read again at every poll.
+  const std::string huge(RemoteController::kScriptMax + 10, 'x');
+  assert(g_fs.fs.write_file(kRemoteCmdPath, {reinterpret_cast<const u8*>(huge.data()), huge.size()}));
+  for (u32 i = 0; i < 2 * RemoteController::kPollCalls; ++i)
+    frame();
+  {
+    u8 tmp[4]{};
+    const auto r = g_fs.fs.read_file(kRemoteCmdPath, tmp);
+    assert(!r.has_value() && r.error() == platform::FsError::NotFound && !rc.running());
+  }
 
   // remote_toggle parsing shared by feature verbs.
   static_assert(remote_toggle("", false) == true && remote_toggle("off", true) == false);

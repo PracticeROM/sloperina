@@ -178,16 +178,41 @@ std::optional<Vec3> GameData::get_vec3(u32 hash) const noexcept {
   return read_value<Vec3>(GdKind::Vec3, hash);
 }
 
+// Only into a table that is all writable and whose objects are all of one type.
 bool GameData::set_vec3(u32 hash, const Vec3& value) const noexcept {
+  const auto t = read_type(GdKind::Vec3);
+  if (!t.has_value())
+    return false;
+  const auto lay = layout_for(GdKind::Vec3);
+  const usize size = static_cast<usize>(t->count) * lay.stride;
+  if (!mem_.is_mapped(t->objects, size, platform::MemPerm::ReadWrite))
+    return false;
+  if (t->count > 1 &&
+      mem_.read_ptr(t->objects).value_or(0) != mem_.read_ptr(t->objects + lay.stride).value_or(0))
+    return false;
   return write_shadowed<Vec3>(GdKind::Vec3, hash, value);
 }
 
-// A String64 field holds a pointer to its 64-byte character buffer.
-std::optional<FixedString<64>> GameData::read_string_at(uptr field) const noexcept {
-  const auto str_ptr = mem_.read_ptr(field);
-  if (!str_ptr.has_value() || *str_ptr < 0x1000u)
+namespace {
+constexpr usize kStrLen = 64;
+}
+
+// A String64 field holds a pointer to its 64-byte character buffer, then the buffer's capacity:
+// the text as the game's GetString64 leaves it, or nothing.
+std::optional<uptr> GameData::string_text(uptr field) const noexcept {
+  const auto text = mem_.read_ptr(field);
+  const auto capacity = mem_.read<u32>(field + sizeof(uptr));
+  if (!text.has_value() || *text < 0x1000u || !capacity.has_value() || *capacity < kStrLen ||
+      !mem_.is_mapped(*text, kStrLen, platform::MemPerm::ReadWrite))
     return std::nullopt;
-  return GameEnv{&mem_, main_, &build_}.read_cstr<64>(*str_ptr);
+  return *text;
+}
+
+std::optional<FixedString<64>> GameData::read_string_at(uptr field) const noexcept {
+  const auto text = string_text(field);
+  if (!text.has_value())
+    return std::nullopt;
+  return GameEnv{&mem_, main_, &build_}.read_cstr<64>(*text);
 }
 
 GameData::Layout GameData::layout(GdKind kind) noexcept {
@@ -210,12 +235,7 @@ std::optional<FixedString<64>> GameData::get_str(u32 hash) const noexcept {
 }
 
 std::optional<uptr> GameData::str_addr(u32 hash) const noexcept {
-  return value_addr(GdKind::String64, hash).and_then([this](uptr field) -> std::optional<uptr> {
-    const auto str_ptr = mem_.read_ptr(field);
-    if (!str_ptr.has_value() || *str_ptr < 0x1000u)
-      return std::nullopt;
-    return *str_ptr;
-  });
+  return value_addr(GdKind::String64, hash).and_then([this](uptr field) { return string_text(field); });
 }
 
 bool GameData::set_str16(u32 hash, const char* value) const noexcept {
@@ -231,11 +251,11 @@ bool GameData::set_str(u32 hash, std::string_view value) const noexcept {
   auto field_ptr_addr = value_addr(GdKind::String64, hash);
   if (!field_ptr_addr.has_value())
     return false;
-  auto str_ptr = mem_.read_ptr(*field_ptr_addr);
-  if (!str_ptr.has_value() || *str_ptr < 0x1000u)
+  auto str_ptr = string_text(*field_ptr_addr);
+  if (!str_ptr.has_value())
     return false;
 
-  std::array<u8, 64> raw{};
+  std::array<u8, kStrLen> raw{};
   const usize n = value.size() < 63 ? value.size() : 63;
   std::memcpy(raw.data(), value.data(), n);
   return mem_.write_bytes(*str_ptr, std::span<const u8>(raw.data(), raw.size())).has_value();

@@ -89,8 +89,65 @@ constinit const std::array<Feature*, 39> kRegistry{
     &features::g_physdump,
 };
 
+using K = FrameStepKind;
+
+// The original's frame order (ootgz.c frame()): the actor browser right after the menu; the views
+// before the air walls draw what they found; levitate before position (a position load's settle
+// hold is counted from the next frame) and both before the locks; return to title right after the
+// warp, before event skip and the memfiles; cheats and the inventory after every feature; the
+// settings, the log and the flag log's second pass after them. The last four have no frame work.
+// Only the cucco test and the flag log have end-of-frame work.
+constinit const std::array<FrameStep, 44> kFrameOrder{{
+    {K::Frame, &features::g_actors_menu},
+    {K::Frame, &features::g_placer},
+    {K::Frame, &features::g_voidmap},
+    {K::Frame, &features::g_guardview},
+    {K::Frame, &features::g_interactview},
+    {K::Frame, &features::g_hitview},
+    {K::Frame, &features::g_drownview},
+    {K::Frame, &features::g_trail},
+    {K::Frame, &features::g_airwall},
+    {K::Frame, &features::g_enemyhp},
+    {K::Frame, &features::g_debuginfo},
+    {K::Frame, &features::g_watches},
+    {K::Frame, &features::g_levitate},
+    {K::Frame, &features::g_savepos},
+    {K::Frame, &features::g_hsstore},
+    {K::Frame, &features::g_ragdoll},
+    {K::Frame, &features::g_tpose},
+    {K::Frame, &features::g_position},
+    {K::Frame, &features::g_freecam},
+    {K::Frame, &features::g_divetest},
+    {K::Frame, &features::g_cuccotest},
+    {K::FrameEnd, &features::g_cuccotest},
+    {K::Frame, &features::g_lock},
+    {K::Frame, &features::g_warp},
+    {K::Frame, &features::g_title},
+    {K::Frame, &features::g_eventskip},
+    {K::Frame, &features::g_tod},
+    {K::Frame, &features::g_age},
+    {K::Frame, &features::g_remake},
+    {K::GamePatch},
+    {K::Frame, &features::g_memfile},
+    {K::Frame, &features::g_cheats},
+    {K::Frame, &features::g_inventory},
+    {K::Jobs},
+    {K::GameImage},
+    {K::Settings},
+    {K::Frame, &features::g_markers},
+    {K::LogFlush},
+    {K::FrameEnd, &features::g_flaglog},
+    {K::Frame, &features::g_savebackup},
+    {K::Frame, &features::g_lank},
+    {K::Frame, &features::g_memview},
+    {K::Frame, &features::g_quests},
+    {K::Frame, &features::g_physdump},
+}};
+
 }  // namespace
 
 std::span<Feature* const> feature_registry() noexcept { return kRegistry; }
+
+std::span<const FrameStep> frame_order() noexcept { return kFrameOrder; }
 
 }  // namespace gz::app

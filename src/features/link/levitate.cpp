@@ -178,19 +178,6 @@ void LevitateFeature::set_heading_state_for_test(f64 clock, f64 next_sample, f64
   past_headings_[1][0] = hx;
 }
 
-Vec3 LevitateFeature::step_position(Vec3 cur, u32 held_buttons) noexcept {
-  if (!holding_) {
-    hold_y_ = cur.y;
-    holding_ = true;
-  }
-  const f32 dy = 0.25f * static_cast<f32>(speed);
-  if ((held_buttons & app::btn::X) != 0 && (held_buttons & app::btn::B) == 0)
-    hold_y_ += dy;
-  else if ((held_buttons & app::btn::B) != 0 && (held_buttons & app::btn::X) == 0)
-    hold_y_ -= dy;
-  return {cur.x, hold_y_, cur.z};
-}
-
 bool LevitateFeature::record_at_follows_link(uptr addr) const noexcept {
   if (!addr || (addr & 7u) != 0)
     return false;
@@ -895,7 +882,6 @@ void LevitateFeature::on_menu(app::MenuBuilder& root) noexcept {
     }
     return -1;
   };
-  auto mark_dirty = []() noexcept { app::core_settings().dirty = true; };
 
   root.submenu("settings", [&](app::MenuBuilder& settings) {
     settings.submenu("levitate", [&](app::MenuBuilder& sub) {
@@ -909,13 +895,13 @@ void LevitateFeature::on_menu(app::MenuBuilder& root) noexcept {
           .choice(
               "vertical speed", [this]() noexcept { return index_of(kVertVals, speed); },
               [this](i32 i) noexcept { speed = kVertVals[static_cast<usize>(i)]; }, kVertLabels,
-              mark_dirty)
+              {})
           .indent(2)
           .hint("{rise}/{sink} speed; legacy 0 uses 4. Release to hover")
           .choice(
               "move speed", [this]() noexcept { return index_of(kMoveVals, move_speed); },
               [this](i32 i) noexcept { move_speed = kMoveVals[static_cast<usize>(i)]; },
-              kMoveLabels, mark_dirty)
+              kMoveLabels, {})
           .indent(2)
           .end_group()
           .back("return")

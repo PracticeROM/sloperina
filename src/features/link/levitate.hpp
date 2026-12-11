@@ -65,8 +65,6 @@ class LevitateFeature final : public app::Feature {
   std::string_view state_text() noexcept;
   void drop() noexcept;
 
-  Vec3 step_position(Vec3 cur, u32 held_buttons) noexcept;
-
   // Host-test helpers.
   // nullptr restores the live game's operations.
   void set_test_ops(const LevitateTestOps* ops) noexcept { ops_ = ops ? ops : &kLiveLevitateOps; }
@@ -126,9 +124,6 @@ class LevitateFeature final : public app::Feature {
   bool stick_way(f64& ux, f64& uz, f64& tilt) const noexcept;
 
   const LevitateTestOps* ops_ = &kLiveLevitateOps;
-
-  f32 hold_y_ = 0.0f;
-  bool holding_ = false;
 
   // Physics record state.
   uptr record_ = 0;

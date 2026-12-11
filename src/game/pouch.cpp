@@ -163,7 +163,7 @@ void pouch_refresh_ui() noexcept {
   const auto& env = active_env();
   if (!env)
     return;
-  (void)ui_refresh_now(env.build->vt_dpad);
+  (void)hud_refresh_now();
   (void)ui_refresh_now(env.build->vt_hud);
   (void)ui_refresh_now(env.build->vt_map_screen);
 }
@@ -196,11 +196,8 @@ bool pouch_button(usize slot, std::string_view choice, u32* prev_out) noexcept {
     return false;
   if (prev_out)
     *prev_out = *cur;
-  if (!choice.empty()) {
-    if (!gd->set_enum(kButtonSlotHashes[slot], murmur3(choice)))
-      return false;
-    (void)hud_refresh_now();
-  }
+  if (!choice.empty())
+    (void)gd->set_enum(kButtonSlotHashes[slot], murmur3(choice));  // the caller redraws the HUD
   return true;
 }
 

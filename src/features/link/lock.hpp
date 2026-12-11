@@ -19,6 +19,7 @@ class LockFeature final : public app::Feature {
   // Temporary XYZ lock while a position load settles; cleared when done.
   void hold_set(bool on) noexcept;
   bool available() const noexcept;
+  bool no_void_available() const noexcept;
 
   constexpr u64 compute_mask() const noexcept {
     u64 bits = 0;
