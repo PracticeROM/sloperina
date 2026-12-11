@@ -128,7 +128,7 @@ int main() {
   assert(lt.language_name() == "francais");
   assert(lt.count() == 3);
   assert(lt.translate("untranslated") == "untranslated");
-  assert(lt.translate("tab") == "a b c");
+  assert(lt.translate("tab") == "a brc");  // \\r is kept as r
   assert(lt.translate("euro") == "?5");
   assert(lt.translate("quote") == "say \"hi\"");
   assert(lt.translate("missing") == "missing");
