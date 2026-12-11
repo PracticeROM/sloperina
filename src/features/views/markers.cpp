@@ -371,9 +371,17 @@ bool MarkersFeature::load_file(platform::IFileSystem& fs) noexcept {
   auto file = fs.open_scoped_file(kMarkersPath, platform::OpenMode::Read);
   if (!file.has_value())
     return false;
-  const i64 size = file->size().value_or(0);
-  const usize want = std::min(static_cast<usize>(size < 0 ? 0 : size), g_io.size() - 1);
-  const usize got = file->read_at(0, bytes_of(g_io.data(), want)).value_or(0);
+  const auto size = file->size();
+  if (!size.has_value())
+    return false;
+  const usize want = std::min(static_cast<usize>(*size < 0 ? 0 : *size), g_io.size() - 1);
+  usize got = 0;
+  if (want > 0) {
+    const auto n = file->read_at(0, bytes_of(g_io.data(), want));
+    if (!n.has_value() || *n == 0)
+      return false;  // there, but not read: the list kept
+    got = *n;
+  }
   std::array<Marker, kMarkersMax> read{};
   const usize n = markers_parse({g_io.data(), got}, read);
   g_list.clear();
@@ -401,10 +409,10 @@ void MarkersFeature::on_frame(bool /*menu_open*/) noexcept {
     if (!loaded_) {
       // The first frame the SD card is there: the file, before anything is written over it.
       loaded_ = true;
+      // read: the list is the file's; not read: markers made before the mount are saved later
       if (load_file(fs))
         platform::log_printf("markers: read %u from %.*s", static_cast<unsigned>(g_list.size()),
                              static_cast<int>(kMarkersPath.size()), kMarkersPath.data());
-      saved_version_ = version_;
     } else if (version_ != saved_version_ && ++frames_since_change_ >= kSaveGapFrames) {
       if (save_file(fs))
         platform::log_printf("markers: saved %u", static_cast<unsigned>(g_list.size()));
