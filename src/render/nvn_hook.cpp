@@ -349,6 +349,8 @@ bool pixels_take() noexcept {
     return false;
   bool pooled = true;
   for (auto& s : g_slots) {
+    if (s.pix_mem)
+      continue;  // kept from a try that failed later on: its pool can't be finalized
     s.pix_mem = GameBuf::alloc(kPixelBufSize, kPage);
     // uncached for the GPU too, as gz's: the CPU rewrites them at the same places every other present
     const int pool_flags = (NvnPoolFlag::CpuUncached | NvnPoolFlag::GpuUncached).raw();
@@ -356,11 +358,10 @@ bool pixels_take() noexcept {
         !g_fn.pool.make_pool(g_device, &s.pix_pool, s.pix_mem.data(), kPixelBufSize, pool_flags)) {
       pooled = s.pix_mem ? false : pooled;
       s.pix_mem = GameBuf{};
-      for (auto& t : g_slots) {  // not half taken: what was had goes back
-        if (&t == &s)
+      for (auto& t : g_slots) {  // not half taken: what was had goes back, if its pool can be finalized
+        if (&t == &s || !g_fn.pool_finalize)
           break;
-        if (g_fn.pool_finalize)
-          g_fn.pool_finalize(&t.pix_pool);
+        g_fn.pool_finalize(&t.pix_pool);
         t.pix_mem = GameBuf{};
         t.pix_gpu_addr = 0;
       }
