@@ -225,12 +225,11 @@ class WatchesFeature final : public app::Feature {
   void set_part(int dir) noexcept;
   void tools_text(StringSink& out) const noexcept;
   void start_custom_watch() noexcept;
-  bool custom_watch_edit(u32 held, u32 pressed) noexcept;
+  bool custom_watch_edit() noexcept;
   void scroll(int dir) noexcept;
   void start_scroll(int dir) noexcept;
   void start_move(bool input) noexcept;
-  bool move_panel(bool input, u32 held, u32 pressed) noexcept;
-  u32 dpad_repeat(u32 held, u32 pressed) noexcept;
+  bool move_panel(bool input, u32 held) noexcept;
 
   static WatchesStore& store() noexcept;
 
@@ -270,7 +269,6 @@ class WatchesFeature final : public app::Feature {
   i32 custom_digit_ = 0;
   WatchType custom_type_ = WatchType::X32;
   i32 move_held_ = 0;
-  u32 repeat_frames_ = 0;
 };
 
 extern constinit WatchesFeature g_watches;

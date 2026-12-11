@@ -1067,6 +1067,7 @@ void InteractViewFeature::on_frame(bool) noexcept {
 }
 
 void InteractViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::Interact);
   if (g.n_shown == 0)
     return;
   render::BudgetedOverlay e(ov, xray, kDrawStyle);

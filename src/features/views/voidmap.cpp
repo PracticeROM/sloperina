@@ -657,7 +657,10 @@ std::optional<LinkState> link_state() noexcept {
   const uptr parts = actor ? game::read_ptr(g.mem, actor + game::off::kActorComponents) : 0;
   const uptr player = parts ? game::read_ptr(g.mem, parts + game::off::kCompPlayer) : 0;
   const uptr probe = parts ? game::read_ptr(g.mem, parts + game::off::kCompProbe) : 0;
-  if (!player || !probe)
+  // The probe's fields read are all within flags .. height: none unless all can be read.
+  if (!player || !probe ||
+      !g.mem->is_mapped(probe + kProbeFlags, kProbeHeight + sizeof(f32) - kProbeFlags,
+                        platform::MemPerm::Read))
     return std::nullopt;
   const auto pos = game::read_opt<Vec3>(g.mem, actor + kActorPos);
   const auto flags = game::read_opt<u32>(g.mem, player + kPlayerGroundFlags);
@@ -1217,6 +1220,7 @@ void column_faces(render::BudgetedOverlay& e, const LinkState& s) noexcept {
 constinit VoidMapFeature g_voidmap{};
 
 void VoidMapFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::VoidMap);
   ++g.frames;
   if (!shown)
     return;

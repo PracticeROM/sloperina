@@ -914,6 +914,7 @@ void DrownViewFeature::on_frame(bool /*menu_open*/) noexcept {
 }
 
 void DrownViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::Respawn);
   for (usize s = 0; s < g.shown.size(); ++s) {
     if (!g.shown[s].actor)
       continue;

@@ -48,8 +48,8 @@ class MemViewFeature final : public app::Feature {
   void start_address_edit() noexcept;
   void start_row_edit(usize r) noexcept;
   void start_scroll() noexcept;
-  bool address_edit(u32 held, u32 pressed) noexcept;
-  bool row_edit(u32 held, u32 pressed) noexcept;
+  bool address_edit() noexcept;
+  bool row_edit() noexcept;
   bool scroll_edit(u32 held) noexcept;
   void change_digit(uptr row, int dir) noexcept;
   void watch_row(uptr row) noexcept;
@@ -57,8 +57,6 @@ class MemViewFeature final : public app::Feature {
   bool address_cursor(i16& start, i16& len) const noexcept;
   bool row_cursor(i16& start, i16& len) const noexcept;
   void scroll() noexcept;
-  // d-pad buttons pressed this frame, or repeating while held.
-  u32 dpad_repeat(u32 held, u32 pressed) noexcept;
 
   uptr base_addr_ = 0;
   bool shown_ = false;  // main's start shown once
@@ -71,7 +69,6 @@ class MemViewFeature final : public app::Feature {
   usize edit_row_ = 0;
   Edit edit_ = Edit::None;
   i32 arrow_ = 0;
-  u32 held_frames_ = 0;
 };
 
 extern constinit MemViewFeature g_memview;

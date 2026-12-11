@@ -128,6 +128,16 @@ void test_settings() {
   assert(w.count() == 1 && w.entry(0)->id == static_cast<i16>(W::JsHeight));
   load(fs, "watch_list=21:0:0,22:0:0,5:0:0\n");  // actor-bound watches aren't kept
   assert(w.count() == 2 && w.entry(0)->id == static_cast<i16>(W::Speed));
+  {  // a saved display type past its watch's types: taken round them, and written back so
+    const i32 n = static_cast<i32>(WatchesFeature::type_names(static_cast<i32>(W::Speed)).size());
+    assert(n > 1 && n < 15);
+    load(fs, ("watch_list=5:" + std::to_string(n + 1) + ":0\n").c_str());
+    i32 current = -1;
+    (void)w.entry_types(*w.entry(0), current);
+    assert(w.builtin_type(static_cast<i32>(W::Speed)) == 1 && current == 1);
+    assert(saved(fs).find("watch_list=5:1:0") != std::string::npos);
+    load(fs, "watch_list=21:0:0,22:0:0,5:0:0\n");
+  }
 
   assert(w.add_memory(0x10000, WatchType::F32) && w.entry(w.count() - 1)->id == kWatchMemory);
   assert(!w.add_memory(0x10000, WatchType::X32));  // one per address

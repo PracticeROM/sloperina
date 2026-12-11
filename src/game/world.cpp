@@ -35,7 +35,9 @@ std::optional<u32> world_time_seconds() noexcept {
 bool set_world_time_seconds(u32 seconds) noexcept {
   const auto& env = active_env();
   const uptr wm = world_manager();
-  return wm && env.call<void(uptr, u32)>(env.build->wm_set_time, wm, seconds % kDaySeconds);
+  // (only a manager whose clock slot can be read, as the read)
+  return wm && env.mem->is_mapped(wm + kWmClock, 8, platform::MemPerm::Read) &&
+         env.call<void(uptr, u32)>(env.build->wm_set_time, wm, seconds % kDaySeconds);
 }
 
 }  // namespace gz::game

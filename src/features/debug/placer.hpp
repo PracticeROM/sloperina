@@ -42,7 +42,6 @@ class PlacerFeature final : public app::Feature {
   void on_frame(bool menu_open) noexcept override;
   void on_overlay(render::Overlay3D& ov) noexcept override;
   void on_ui_frame(render::CpuUiFrame& ui) noexcept override;
-  bool wants_world_freeze() const noexcept override { return mode != PlacerMode::Off; }
   void on_menu(app::MenuBuilder& root) noexcept override;
   void on_settings(app::SettingsVisitor& s) noexcept override;
   std::span<const app::FeatureVerb> remote_verbs() const noexcept override;

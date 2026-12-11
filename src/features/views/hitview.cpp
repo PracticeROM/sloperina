@@ -16,6 +16,7 @@
 #include "game/actors.hpp"
 #include "game/camera.hpp"
 #include "game/env.hpp"
+#include "game/gamedata.hpp"
 #include "game/link.hpp"
 #include "game/offsets.hpp"
 #include "game/phive.hpp"
@@ -959,6 +960,21 @@ void HitViewFeature::status_text(StringSink& out) const noexcept {
            static_cast<int>(g.counts[kBump] + g.counts[kBumpLink]), static_cast<int>(g.counts[kInvincible]));
 }
 
+namespace {
+
+// The bodies found this frame onto `out`, then the summary to the log.
+void draw_found(const game::GameEnv& env, HitViewFeature& hv, const render::BudgetedOverlay& out) noexcept {
+  g.out = out;
+  for (usize i = 0; i < g.found.size() && !g.out.lines_full(); ++i)
+    draw(env, hv, g.found[i]);
+  if (hv.shown && hv.guard)
+    guards(env, hv, g.link_pos, game::link_actor());
+  report(env, g.out.lines(), g.out.faces());
+  g.out = {};
+}
+
+}  // namespace
+
 // Every module frame, the game paused or not: the bodies near, attacks first, then nearest first
 // (what the budget keeps).
 void HitViewFeature::on_frame(bool) noexcept {
@@ -989,21 +1005,22 @@ void HitViewFeature::on_frame(bool) noexcept {
       g.found[j] = g.found[j - 1];
     g.found[j] = f;
   }
+  // The overlay isn't drawn while the game is paused: the lines and faces are still counted for
+  // the summary.
+  const auto gd = game::active_gamedata();
+  if (gd.has_value() && gd->game_paused())
+    draw_found(env, *this, render::BudgetedOverlay::counting(kDrawStyle));
 }
 
 void HitViewFeature::on_overlay(render::Overlay3D& ov) noexcept {
   ov.set_hit(true);
+  ov.set_source(render::OverlaySource::Hitboxes);
   const auto& env = game::active_env();
   if (!g.ready || !active() || !env)
     return;
-  g.out = render::BudgetedOverlay(ov, xray, kDrawStyle);
-  for (usize i = 0; i < g.found.size() && !g.out.lines_full(); ++i)
-    draw(env, *this, g.found[i]);
-  if (shown && guard)
-    guards(env, *this, g.link_pos, game::link_actor());
-  report(env, g.out.lines(), g.out.faces());
-  g.out = {};
+  draw_found(env, *this, render::BudgetedOverlay(ov, xray, kDrawStyle));
 }
+
 
 void HitViewFeature::on_menu(app::MenuBuilder& root) noexcept {
   static constexpr std::array<std::string_view, kHitParts> kParts = {
@@ -1071,9 +1088,11 @@ void HitViewFeature::on_settings(app::SettingsVisitor& s) noexcept {
 namespace {
 
 // What a remote reply line may take, at most: no line is started with less room than this left.
-constexpr usize kListLineRoom = 300;
+// A line is started while this much of the reply is left: a body's line, a drawn one's.
+constexpr usize kBodyLineRoom = 300;
+constexpr usize kFoundLineRoom = 200;
 
-bool list_room(const StringSink& out) noexcept { return out.size() + kListLineRoom <= out.capacity(); }
+bool list_room(const StringSink& out, usize room) noexcept { return out.size() + room <= out.capacity(); }
 
 // printf's %#x: 0, or 0x and lowercase hex digits.
 void alt_hex(StringSink& out, u64 v) noexcept {
@@ -1109,7 +1128,7 @@ static usize list_bodies(std::string_view name, StringSink& out) noexcept {
       const uptr block = env.read_ptr(blocks + bi * 8u);
       if (!game::plausible_heap_ptr(block) || !env.mem->read_bytes(block, g.block).has_value())
         continue;
-      for (u32 i = 0; i < kBodiesPerBlock && bi * kBodiesPerBlock + i < *capacity && list_room(out); ++i) {
+      for (u32 i = 0; i < kBodiesPerBlock && bi * kBodiesPerBlock + i < *capacity && list_room(out, kBodyLineRoom); ++i) {
         const u8* b = g.block.data() + i * kBodySize;
         const uptr owner = load_le<uptr>(b + kBodyOwner);
         if (!game::plausible_heap_ptr(owner))
@@ -1156,7 +1175,7 @@ static usize list_found(StringSink& out) noexcept {
   if (!env)
     return 0;
   usize n = 0;
-  for (usize i = 0; i < g.found.size() && list_room(out); ++i) {
+  for (usize i = 0; i < g.found.size() && list_room(out, kFoundLineRoom); ++i) {
     const Found& f = g.found[i];
     const uptr owner = rd_ptr(env, f.body, kBodyOwner);
     const uptr lo = rd_ptr(env, owner, kOwnerLayer), al = rd_ptr(env, owner, kOwnerActor);

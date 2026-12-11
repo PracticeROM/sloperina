@@ -165,11 +165,18 @@ void on_present(const render::NvnTexture* presented) noexcept {
   g_state.store(kToWrite, std::memory_order_release);  // written on the game's thread
 }
 
+// Debugging only: the game's render target binds, recordings and submits go into the trace and
+// rtlist. Off, as in 0.0.18's release (its FRAMETRACE_HOOKS), the trace has only the present.
+#ifndef FRAMETRACE_HOOKS
+#define FRAMETRACE_HOOKS 0
+#endif
+constexpr bool kTraceCalls = FRAMETRACE_HOOKS != 0;
+
 constexpr render::NvnTraceHooks kTraceHooks{
-    .on_set_render_targets = on_set_rt,
-    .on_draw = on_draw,
-    .on_end_recording = on_end_recording,
-    .on_queue_submit = on_queue_submit,
+    .on_set_render_targets = kTraceCalls ? on_set_rt : nullptr,
+    .on_draw = kTraceCalls ? on_draw : nullptr,
+    .on_end_recording = kTraceCalls ? on_end_recording : nullptr,
+    .on_queue_submit = kTraceCalls ? on_queue_submit : nullptr,
     .on_present = on_present,
 };
 

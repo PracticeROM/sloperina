@@ -481,6 +481,7 @@ void TrailFeature::on_frame(bool /*menu_open*/) noexcept {
 }
 
 void TrailFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::Trail);
   const int count = s.n_steps.load(std::memory_order_acquire);
   if (!l.hooked || count <= 0 || !capture_shown())
     return;
