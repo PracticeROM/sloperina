@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 
 #include "fakes/fake_memory.hpp"
 #include "game/actors.hpp"
@@ -233,12 +234,62 @@ void test_flow_name() {
   set_active_env({});
 }
 
+// An actor's layout entry: a BYML file (Banc/<map>/..._Dynamic.bcett.byml) whose dictionary node the
+// PreActor points at, as 0.0.18's actor_layout_string reads it.
+void test_layout_string() {
+  constexpr uptr kActor = 0x30000000, kPre = 0x31000000, kFile = 0x32000000;
+  constexpr u32 kKeys = 0x40, kValues = 0x80, kNode = 0x100;
+  test::FakeMemory mem;
+  mem.add_region(kActor, 0x1000);
+  mem.add_region(kPre, 0x100);
+  mem.add_region(kFile, 0x400);
+  set_active_env({&mem, kMain, &build});
+  assert(mem.write<uptr>(kActor + 0x3D8, kPre).has_value());
+  assert(mem.write<uptr>(kPre + 0xB0, kFile).has_value());
+  assert(mem.write<u32>(kPre + 0xB8, kNode).has_value());
+  assert(mem.write<u32>(kPre + 0xBC, 0xC1u).has_value());
+  assert(mem.write<u32>(kFile, 0x00074259u).has_value());  // "YB", version 7
+  assert(mem.write<u32>(kFile + 4, kKeys).has_value());
+  assert(mem.write<u32>(kFile + 8, kValues).has_value());
+  const auto put_strings = [&](uptr table, std::initializer_list<const char*> strs) {
+    assert(mem.write<u32>(table, 0xC2u | static_cast<u32>(strs.size()) << 8).has_value());
+    u32 at = 4 + 4 * static_cast<u32>(strs.size());
+    u32 i = 0;
+    for (const char* str : strs) {
+      assert(mem.write<u32>(table + 4 + 4 * i++, at).has_value());
+      const auto n = std::strlen(str) + 1;
+      assert(mem.write_bytes(table + at, {reinterpret_cast<const u8*>(str), n}).has_value());
+      at += static_cast<u32>(n);
+    }
+  };
+  put_strings(kFile + kKeys, {"Name", "Path"});
+  put_strings(kFile + kValues, {"Obj_Sign", "route_a"});
+  assert(mem.write<u32>(kFile + kNode, 0xC1u | 2u << 8).has_value());
+  assert(mem.write<u32>(kFile + kNode + 4, 0u | 0xA0u << 24).has_value());
+  assert(mem.write<u32>(kFile + kNode + 8, 0u).has_value());
+  assert(mem.write<u32>(kFile + kNode + 12, 1u | 0xA0u << 24).has_value());
+  assert(mem.write<u32>(kFile + kNode + 16, 1u).has_value());
+
+  FixedString<64> out;
+  assert(actor_layout_string(kActor, "Path", out) && out.view() == "route_a");
+  assert(actor_layout_string(kActor, "Name", out) && out.view() == "Obj_Sign");
+  assert(!actor_layout_string(kActor, "Rail", out) && out.empty());
+  // 0.0.18 reads the file's words only at 4-aligned addresses: a node at an odd offset is no node.
+  assert(mem.write<u32>(kPre + 0xB8, kNode + 1).has_value());
+  assert(!actor_layout_string(kActor, "Path", out));
+  assert(mem.write<u32>(kPre + 0xB8, kNode).has_value());
+  assert(mem.write<uptr>(kPre + 0xB0, kFile + 2).has_value());
+  assert(!actor_layout_string(kActor, "Path", out));
+  set_active_env({});
+}
+
 }  // namespace
 
 int main() {
   test_tree_walk();
   test_life_and_invincibility();
   test_flow_name();
+  test_layout_string();
   std::printf("test_actors: all checks passed\n");
   return 0;
 }

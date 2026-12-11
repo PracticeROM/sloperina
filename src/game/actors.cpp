@@ -571,7 +571,7 @@ bool actor_layout_string(uptr actor, std::string_view key, FixedString<64>& out)
   auto node_off = pre->read_at<u32>(kPreDynamic + 8u);
   auto node_type = pre->read_at<u32>(kPreDynamic + 12u);
   if (!file.has_value() || !node_off.has_value() || !node_type.has_value() || *file == 0 ||
-      (*file & 3u) != 0 || *node_type != kBymlDict) {
+      (*file & 3u) != 0 || (*node_off & 3u) != 0 || *node_type != kBymlDict) {
     return false;
   }
   auto magic = env.ptr<u32>(*file).read();
