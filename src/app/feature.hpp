@@ -40,7 +40,6 @@ class Feature {
   virtual bool wants_world_freeze() const noexcept { return false; }
   virtual void on_frame(bool /*menu_open*/) noexcept {}
   virtual void on_frame_end() noexcept {}
-  virtual void on_pause_tick() noexcept {}
   virtual void on_ui_frame(render::CpuUiFrame& /*frame*/) noexcept {}
   virtual void on_overlay(render::Overlay3D& /*ov*/) noexcept {}
   virtual void on_menu(MenuBuilder& /*root*/) noexcept {}

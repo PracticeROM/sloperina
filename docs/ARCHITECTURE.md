@@ -70,6 +70,9 @@ flowchart TD
 > [!NOTE]
 > `L5 --> L1` is restricted to portable platform interface headers (`fs.hpp`, `input.hpp`, `time.hpp`, `log.hpp`, `memory.hpp` types). Low-level OS/ELF plumbing (`platform/got.hpp`, `platform/svc.hpp`, `platform/nn_sdk.hpp`) belongs strictly in Layers 1–2 (and Layer 4 startup). Enforced by `make check-layers`.
 
+> [!NOTE]
+> `make check-layers` enforces exactly these rules: `features/` never includes `platform/{svc,got,nn_sdk}.hpp`; `core/`, `platform/`, `game/` and `render/` never include `app/` or `features/`; `core/`, `platform/` and `game/` never include `render/`; `core/` includes nothing outside `core/`. It does not forbid `app/ -> features/` (`L4 --> L5`), and the code has that edge in three places: `app/runtime.cpp` includes the headers of the features the frame loop calls in a fixed order around the menu, binds and frame advance (actors menu, flag log, free camera, placer, hookshot store, levitate, ragdoll, return to title, save backup, markers, watches), and `app/remote_debug.cpp` / `app/remote_game.cpp` include guard view and warps for their remote verbs. Every other feature reaches the app only through the `Feature` hooks.
+
 **Golden rule for testability:** `core/`, `game/` domain logic, `app/`, and `features/` access memory, filesystem, and input through lightweight typed interfaces (`platform::IMemory`, `platform::IFileSystem`, `platform::IInput`). On Switch 2 these resolve to zero-overhead direct Horizon implementations (or compile-time policy/singletons); on host (`x86_64`) unit tests inject fakes directly and link the real units, without including source files into the tests.
 
 ---
@@ -329,7 +332,7 @@ This is the core of making features cleanly "bolt on":
    - `on_module_init(uptr main_base)` — early hook/patch setup during `DT_INIT` (game file patches are registered here, before `game_patch_hook_game` wraps main's `nn::fs` imports)
    - `on_init()` — one-time setup on the first game frame after build detection
    - `on_input(InputArbitrator&)` — per-frame input masking/injection
-   - `on_frame()` / `on_frame_end()` / `on_pause_tick()` — per-frame game-thread ticks (plus pause-loop hook)
+   - `on_frame()` / `on_frame_end()` — per-frame game-thread ticks
    - `on_overlay(Overlay3D&)` — optional 3D world overlay submission
    - `on_ui_frame(CpuUiFrame&)` — optional HUD widget snapshot submission (watches, input display, etc.)
    - `on_menu(MenuBuilder&)` — registers menu items into the 10 pre-registered root tabs
@@ -388,7 +391,7 @@ Concrete freestanding, NVN, and architectural notes to keep in mind for ongoing 
 - **Auto-merging `MenuBuilder::submenu()` & 10 canonical root categories:** Making `MenuBuilder::submenu(title, fn)` merge into an existing submenu with the same title on the current page prevents duplicate top-level menus (e.g., multiple features each adding items to `"link"`, `"scene"`, `"save / memfile management"`, or `"debug"`). Pre-registering the 10 canonical root categories (`link`, `warps`, `scene`, `cheats`, `inventory`, `watches`, `save / memfile management`, `debug`, `settings`, `about`) in `app/runtime.cpp` guarantees deterministic top-level ordering while keeping features completely decoupled.
 - **Strict layer decoupling via `game::active_env()`, `NvnTraceHooks`, and `Feature` virtual hooks:**
   - All Layer 5 features access guest memory and build offsets through `game::active_env()` (zero direct `platform::safe_mem()` calls in `src/features/`), `GameData` provides `consteval GdField<T>` typed handles, and `BuildOffsets` uses `ReqOff`/`OptOff` so missing offsets are a `consteval` compile error for both `1.0.0` and `1.1.1`.
-  - Layer 3 (`render/nvn_hook`) exposes `NvnTraceHooks` for `features/debug/frametrace`, and Layer 4 (`app/feature`) exposes optional `on_module_init`, `on_input(InputArbitrator&)`, `wants_world_freeze()`, `on_frame_end()`, `on_pause_tick()`, and `on_ui_frame()` hooks — eliminating reverse `L3 -> L5` and `L4 -> L5` dependencies.
+  - Layer 3 (`render/nvn_hook`) exposes `NvnTraceHooks` for `features/debug/frametrace`, and Layer 4 (`app/feature`) exposes optional `on_module_init`, `on_input(InputArbitrator&)`, `wants_world_freeze()`, `on_frame_end()`, and `on_ui_frame()` hooks — no `L3 -> L5` dependency, and `L4 -> L5` only where the frame loop and remote control name a feature (see the note under 1.3).
   - `platform::IFileSystem` path joining with Horizon mount prefixes (e.g. `"save:"`) must always insert `'/'` (`"save:/child"`, not `"save:child"`).
   - Each practice/debug capability is a single-responsibility bolt-on `Feature` (39 total registered in `src/features/registry.cpp`), with `SmallFn<Sig, 24>` / `SmallAction<24>` powering zero-heap menu callbacks, `ChoiceData` enum overloads, and dynamic `on_enter` pages; `memfile` is split into 5 files (`memfile`, `memfile_szm`, `memfile_actors`, `memfile_camera`, `memfile_browser`).
 - **Dual remote protocol support:** `src/app/remote.cpp` supports both `tools/remote.py`'s `sd:/sloperinaGZ/remote/cmd.txt` -> `out.txt` (`id <tag>`, `<frame> <tag> <line> ok|err ...`, `<frame> <tag> end`) and direct `sd:/sloperinaGZ/remote_cmd.txt` -> `remote_out.txt`.
