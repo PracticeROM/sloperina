@@ -45,8 +45,6 @@ void NpadInput::filter_game_states(void* states, int count) const noexcept {
 NpadInput& npad_input() noexcept { return g_dummy_input; }
 
 uptr sdk_module() noexcept { return 0; }
-const char* hook_save_commits(uptr, SaveCommitObserver) noexcept { return "host stub"; }
-bool commit_save_data(const char*) noexcept { return false; }
 bool SdFs::mount() noexcept { return false; }
 bool SdFs::init_directory_api() noexcept { return false; }
 bool SdFs::can_delete_tree() const noexcept { return false; }

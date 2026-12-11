@@ -326,16 +326,6 @@ inline PathRoute route_sd_path(std::string_view path, bool kaihen_active,
 // Base address of the loaded Nintendo SDK module (resolved from nn::fs::OpenFile).
 uptr sdk_module() noexcept;
 
-// Save-data commit interception: hooks main's imports of nn::fs::CommitSaveData and nn::fs::Commit
-// so `observer` hears of every successful commit (with its mount name). Returns nullptr when either
-// is hooked, else an error message (also when the sdk's directory functions are missing).
-using SaveCommitObserver = void (*)(std::string_view mount) noexcept;
-const char* hook_save_commits(uptr main_base, SaveCommitObserver observer) noexcept;
-
-// Commits `mount` through the sdk's nn::fs::CommitSaveData without notifying the observer; false if
-// the hooks weren't installed or the commit failed.
-bool commit_save_data(const char* mount) noexcept;
-
 class SdFs final : public IFileSystem {
  public:
   static constexpr usize kMaxPrivateHandles = 64;
