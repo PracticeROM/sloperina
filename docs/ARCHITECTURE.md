@@ -70,7 +70,7 @@ flowchart TD
 > [!NOTE]
 > `L5 --> L1` is restricted to portable platform interface headers (`fs.hpp`, `input.hpp`, `time.hpp`, `log.hpp`, `memory.hpp` types). Low-level OS/ELF plumbing (`platform/got.hpp`, `platform/svc.hpp`, `platform/nn_sdk.hpp`) belongs strictly in Layers 1–2 (and Layer 4 startup). Enforced by `make check-layers`.
 
-**Golden rule for testability:** `core/`, `game/` domain logic, `app/`, and `features/` access memory, filesystem, and input through lightweight typed interfaces (`platform::IMemory`, `platform::IFileSystem`, `platform::IInput`). On Switch 2 these resolve to zero-overhead direct Horizon implementations (or compile-time policy/singletons); on host (`x86_64`) unit tests inject fakes directly—eliminating `#include "../src/ootgz/foo.c"` test hacks.
+**Golden rule for testability:** `core/`, `game/` domain logic, `app/`, and `features/` access memory, filesystem, and input through lightweight typed interfaces (`platform::IMemory`, `platform::IFileSystem`, `platform::IInput`). On Switch 2 these resolve to zero-overhead direct Horizon implementations (or compile-time policy/singletons); on host (`x86_64`) unit tests inject fakes directly and link the real units, without including source files into the tests.
 
 ---
 
@@ -134,6 +134,7 @@ src/
 │   ├── safety_mgr.hpp / .cpp     # GameSafetyMgr vtable lookup & applied safety settings
 │   ├── nav_state.hpp / .cpp      # UIMgr message window & active screen inspection
 │   ├── game_patch.hpp / .cpp     # Runtime RomFS/pack file patching framework
+│   ├── save_commit.hpp / .cpp    # GOT hooks on main's nn::fs::CommitSaveData and nn::fs::Commit (save backups)
 │   └── generated/                # Generated C11 tables (tools/gendata.py, actornames.py) + C++23 std::span adapters; strref.h: Str<strs>
 │       ├── data.h / .c
 │       ├── flagnames.h / .c
@@ -247,7 +248,7 @@ src/
     ├── native_ui.hpp / .cpp      # IUiCanvas & CPU-rendered panel preview (host nativepreview & test_render_format)
     └── nativepreview.cpp         # PC preview of host/native_ui (defines CpuCanvas inline)
 
-tests/                            # Real C++23 host unit tests (14 suites linking core/ + game/ + app/ + features/)
+tests/                            # Real C++23 host unit tests (21 suites linking core/ + game/ + app/ + features/)
 ├── fakes/                        # FakeMemory, FakeFileSystem, FakeInput, fake_svc.hpp, host_stubs.cpp
 ├── test_core.cpp                 # BinaryReader/Writer, FixedString, FixedPool, TripleBuffer, MurmurHash3
 ├── test_memory.cpp
@@ -259,10 +260,17 @@ tests/                            # Real C++23 host unit tests (14 suites linkin
 ├── test_remote.cpp
 ├── test_render_format.cpp
 ├── test_cct.cpp
+├── test_levitate.cpp
+├── test_actors.cpp
 ├── test_memfile.cpp
+├── test_memfile_core.cpp
+├── test_memfile_actors.cpp
 ├── test_save_caption_reload.cpp
 ├── test_safety.cpp
-└── test_gamepatch.cpp
+├── test_gamepatch.cpp
+├── test_markers.cpp
+├── test_views.cpp
+└── test_watches.cpp
 ```
 
 ---
@@ -274,7 +282,7 @@ tests/                            # Real C++23 host unit tests (14 suites linkin
 - **Compile-time & runtime field hashing (`core/hash.hpp`):** `constexpr u32 murmur3(std::string_view)` computes GameData field hashes at compile time (and supports runtime hashing for remote/user input) — replacing magic hex constants with self-documenting `GdField<T>("...")` / `murmur3("...")`.
 - **Explicit allocators & RAII guards (`core/alloc.hpp`):**
   - `ScopeExit` and `ScopedHandle<H, CloseFn, Invalid>` provide zero-overhead deterministic cleanup under `-fno-exceptions`.
-  - `FixedPool<N>` encapsulates the 4 MiB `.bss` pool (from `memfile.c`), paired with RAII `PoolBuf<N>` (with optional `aligned_alloc` fallback when the fixed pool is full).
+  - `FixedPool<N>` encapsulates the 4 MiB `.bss` pool, paired with RAII `PoolBuf<N>` (with optional `aligned_alloc` fallback when the fixed pool is full).
   - `GameBuf` wraps `aligned_alloc` / `free` from `main` as a move-only RAII buffer, eliminating manual leak paths.
 - **Bounds-checked serialization (`core/binary.hpp`):** `BinaryReader` / `BinaryWriter` operate on `std::span<const u8>` / `std::span<u8>` with typed `read_le<T>()`/`read_be<T>()`/`write_le<T>()`/`write_be<T>()` (using `std::byteswap`) and automatic cursor/EOF checking.
 - **Lock-free, all-zero `.bss` render handoff (`core/triple_buffer.hpp`):** Generic `TripleBuffer<T>` template whose slot indices are XOR-encoded (`shared_` encodes `slot ^ 1`, `read_idx_` encodes `slot ^ 2`) so the entire object zero-initializes into `.bss` instead of bloating `.data`. `write_buf_carry()` copies the last snapshot with `T::copy_active_from` when `T` has one (`Overlay3DList` copies only its lists' used elements).
@@ -283,7 +291,7 @@ tests/                            # Real C++23 host unit tests (14 suites linkin
 ### 3.2 Layer 1 (`platform/`) — Horizon OS & Native `nn::` Interop
 - **Native `nn::` declarations (`platform/nn_sdk.hpp`):** Core imports (`nn::fs` file ops, `nn::hid::GetNpadStates`, `nn::time`) use real C++ namespace declarations so `aarch64-none-elf-g++` emits exact Itanium ABI symbols verified against `lib/imports.txt`. Optional or probe-at-runtime SDK APIs (`nn::swkbd`, `nn::fs` directory/delete-tree helpers, `nn::sm::GetServiceHandle`) resolve dynamically via `got_export(sdk_module(), ...)` so missing symbols degrade gracefully (e.g., `swkbd` falls back to the built-in OSK).
 - **Typed safe memory (`platform/memory.hpp`):**
-  - `SafeMem` caches 4 `svcQueryMemory` regions per frame (exact behavior of current `sys.c`), exposed via `IMemory` (with `protected: ~IMemory() = default;` so no deleting destructor is emitted).
+  - `SafeMem` caches 4 `svcQueryMemory` regions per frame, exposed via `IMemory` (with `protected: ~IMemory() = default;` so no deleting destructor is emitted).
   - **`GamePtr<T>`** wraps a guest `uintptr_t` and **never** allows raw `*ptr` dereferencing. Reading requires `.read()` -> `Result<T, MemError>` or `.follow<U>(offset)` -> `Result<GamePtr<U>, MemError>`, chaining cleanly via `.and_then()`.
 - **Filesystem (`platform/fs.hpp`):** `IFileSystem` interface implemented by `SdFs` (tries `nn::fs::MountSdCard`, then `MountSdCardForDebug`, then kaiHEN CMIF IPC in `sd_ipc.cpp`). RAII `ScopedFile` / `ScopedDir` close handles automatically on scope exit.
 - **Input & GOT hooking (`platform/got.hpp`, `platform/input.hpp`):** `GotHook` parses `MOD0`/`.dynamic`/`.rela.plt` with typed `got_hook<Fn>()`; `NpadInput` drives layered `InputArbitrator` precedence (`block/hold/freecam` → `force` → `hide_from_game` → `remote` → `title_buttons`).
@@ -291,7 +299,7 @@ tests/                            # Real C++23 host unit tests (14 suites linkin
 
 ### 3.3 Layer 2 (`game/`) — Reverse-Engineered Engine Facades & `consteval` Dual-Build Validation
 - **Compile-time dual-build validation (`game/build_info.hpp`, `game/builds.hpp`):**
-  - `BuildOffsets` uses non-default-constructible `ReqOff` (`consteval` constructor rejecting `0`) and `OptOff` (`std::optional<u32>`) wrappers so omitting any required offset or setting it to `0` is an immediate compile error for both `1.0.0` and `1.1.1` — completely deleting the `Makefile`'s `awk` field-scraper (`z64hd_fields.h`) and sharing one source of truth between `ootgz.elf` and `host/mkips`.
+  - `BuildOffsets` uses non-default-constructible `ReqOff` (`consteval` constructor rejecting `0`) and `OptOff` (`std::optional<u32>`) wrappers so omitting any required offset or setting it to `0` is an immediate compile error for both `1.0.0` and `1.1.1`, and `ootgz.elf` and `host/mkips` share one source of truth.
 - **Ambient runtime environment (`game/env.hpp`):**
   - `GameEnv` bundles `platform::IMemory*`, `main_base`, and `const BuildOffsets*`, accessed via `game::active_env()` (bindable to `FakeMemory` in host tests), plus `call_game<Sig>(main_base, offset, args...)` for direct engine calls.
 - **Typed game facades (`game/*.hpp`):**
@@ -342,7 +350,7 @@ This is the core of making features cleanly "bolt on":
 
 ### 3.6 Layer 6 (`host/` & `tests/`) — Host Tools & Real Unit Testing
 - **`host/mkips.cpp`:** Includes `game/builds.hpp` and `game/patch_abi.hpp` directly. Because `builds.hpp` validates offsets with `consteval`, `mkips` needs no external `awk` step.
-- **Host Unit Tests (`tests/`):** 14 C++23 test suites compiled with host `g++ -std=c++23 -Wall -Wextra -Werror` and linked against `obj/host_lib/libhost.a` (built from all non-Switch-only units derived via `filter-out $(NSO_ONLY_SRCS)` plus `host/native_ui.cpp` and `tests/fakes/host_stubs.cpp`). `make test` also runs `check-layers` and host `-fsyntax-only` checks of every Switch-only unit.
+- **Host Unit Tests (`tests/`):** 21 C++23 test suites compiled with host `g++ -std=c++23 -Wall -Wextra -Werror` and linked against `obj/host_lib/libhost.a` (built from all non-Switch-only units derived via `filter-out $(NSO_ONLY_SRCS)` plus `host/native_ui.cpp` and `tests/fakes/host_stubs.cpp`). `make test` also runs `check-layers` and host `-fsyntax-only` checks of every Switch-only unit.
 
 ---
 
@@ -384,7 +392,7 @@ Concrete freestanding, NVN, and architectural notes to keep in mind for ongoing 
   - `platform::IFileSystem` path joining with Horizon mount prefixes (e.g. `"save:"`) must always insert `'/'` (`"save:/child"`, not `"save:child"`).
   - Each practice/debug capability is a single-responsibility bolt-on `Feature` (39 total registered in `src/features/registry.cpp`), with `SmallFn<Sig, 24>` / `SmallAction<24>` powering zero-heap menu callbacks, `ChoiceData` enum overloads, and dynamic `on_enter` pages; `memfile` is split into 5 files (`memfile`, `memfile_szm`, `memfile_actors`, `memfile_camera`, `memfile_browser`).
 - **Dual remote protocol support:** `src/app/remote.cpp` supports both `tools/remote.py`'s `sd:/sloperinaGZ/remote/cmd.txt` -> `out.txt` (`id <tag>`, `<frame> <tag> <line> ok|err ...`, `<frame> <tag> end`) and direct `sd:/sloperinaGZ/remote_cmd.txt` -> `remote_out.txt`.
-- **Generated tables & host test caching:** Generated C11 tables live in `src/game/generated/` with C++23 `std::span` adapters (`gz::game::data::*`), `tools/gendata.py` and `tools/actornames.py` emit there directly, and `GD_STR_*` constants live in `data.h` to avoid circular header dependencies. `Makefile` tracks header dependencies via `-MMD -MP`, caches shared host library objects (`.SECONDARY: $(HOST_LIB_OBJS)`) into `obj/host_lib/libhost.a`, and links each of the 14 unit test binaries against the archive.
+- **Generated tables & host test caching:** Generated C11 tables live in `src/game/generated/` with C++23 `std::span` adapters (`gz::game::data::*`), `tools/gendata.py` and `tools/actornames.py` emit there directly, and `GD_STR_*` constants live in `data.h` to avoid circular header dependencies. `Makefile` tracks header dependencies via `-MMD -MP`, caches shared host library objects (`.SECONDARY: $(HOST_LIB_OBJS)`) into `obj/host_lib/libhost.a`, and links each of the 21 unit test binaries against the archive.
 
 ### 4.4 Known Architectural Gaps & Tracked Divergences
 The following deviations between the current implementation and the target architecture above are tracked for cleanup:
