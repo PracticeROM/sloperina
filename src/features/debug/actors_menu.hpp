@@ -30,6 +30,10 @@ class ActorsMenuFeature final : public app::Feature {
   bool spawn_at(std::string_view name, Vec3 at, f32 yaw) noexcept;
   // Asks the game to make `name` in front of Link, facing him.
   bool spawn_near_link(std::string_view name, bool own_horse = false) noexcept;
+  // Starts the placer on `name`; each one placed is the owned horse with `own_horse`.
+  bool place(std::string_view name, bool own_horse) noexcept;
+  // The game's own spelling of the actor `name` (any case), or empty when the game has none.
+  static std::string_view known_actor(std::string_view name) noexcept;
 
   // 0: placed with the sticks, 1: in front of Link.
   i32 spawn_where = 0;

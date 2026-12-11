@@ -7,6 +7,7 @@
 
 #include "app/binds.hpp"
 #include "app/lang.hpp"
+#include "app/remote_args.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
@@ -30,6 +31,7 @@
 #include "render/overlay3d.hpp"
 #include "render/overlay_palette.hpp"
 
+#include "game/generated/actornames.h"
 #include "game/generated/data.h"
 
 // The spot is kept on the ground with the game's raycast: from a little above it down, so it
@@ -1041,6 +1043,7 @@ void PlacerFeature::on_frame(bool menu_open) noexcept {
 }
 
 void PlacerFeature::on_overlay(render::Overlay3D& ov) noexcept {
+  ov.set_source(render::OverlaySource::Placer);
   if (mode == PlacerMode::Off || freecam_feature().ui_hidden)
     return;
   const u32 colour = g.target || g.hover ? kColourTarget : g.grounded ? kColour : kColourAir;
@@ -1289,7 +1292,15 @@ bool PlacerFeature::remote_placer(std::string_view args, StringSink& out) noexce
   } else if (args == "look") {
     out.cat(look(look_kind) ? "look" : "failed");
   } else if (!args.empty()) {
-    out.cat(start(PlacerMode::Place, args) ? "place" : "failed");
+    // Only the names the game has: one it has no ActorInfo row for would take a template slot for
+    // good.
+    std::string_view rest = args;
+    const std::string_view name = next_token(rest);
+    const std::string_view actor = ActorsMenuFeature::known_actor(name);
+    if (actor.empty())
+      return app::reply_printf(out, false, "placer: %.*s isn't one of the %d actors the game has",
+                               app::pf_len(name), name.data(), actor_names_count);
+    out.cat(actors_menu_feature().place(actor, false) ? "place" : "failed");
   } else {
     out.cat(mode == PlacerMode::Off ? "off" : "active");
   }

@@ -349,10 +349,21 @@ bool ActorsMenuFeature::spawn_near_link(std::string_view name, bool own_horse) n
   return spawn_request(name, at, yaw, own_horse);
 }
 
+bool ActorsMenuFeature::place(std::string_view name, bool own_horse) noexcept {
+  placing_own_horse_ = own_horse;
+  return placer_feature().start(PlacerMode::Place, name);
+}
+
+std::string_view ActorsMenuFeature::known_actor(std::string_view name) noexcept {
+  for (const auto& known : game::data::actor_names_span())
+    if (iequals(std::string_view(known), name))
+      return known;
+  return {};
+}
+
 void ActorsMenuFeature::spawn_named(std::string_view name, bool own_horse) noexcept {
   if (spawn_where == 0) {
-    placing_own_horse_ = own_horse;
-    if (placer_feature().start(PlacerMode::Place, name))
+    if (place(name, own_horse))
       app::menu_system().set_open(false);
     return;
   }
@@ -678,13 +689,7 @@ bool ActorsMenuFeature::remote_spawn(std::string_view args, StringSink& out) noe
                              "spawn: an actor's name (as debug > actors lists it), then metres in "
                              "front of Link (%.0f unless said)",
                              kRemoteSpawnAhead);
-  std::string_view actor{};
-  for (const auto& known : game::data::actor_names_span()) {
-    if (iequals(std::string_view(known), name)) {
-      actor = known;
-      break;
-    }
-  }
+  const std::string_view actor = known_actor(name);
   if (actor.empty())
     return app::reply_printf(out, false, "spawn: %.*s isn't one of the %d actors the game has",
                              app::pf_len(name), name.data(), actor_names_count);
