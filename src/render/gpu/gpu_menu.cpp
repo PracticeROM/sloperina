@@ -457,6 +457,10 @@ u32 button_in(const char* w, int n, int* pre, int* post, u32* other) noexcept {
   const std::string_view word(w + *pre, static_cast<usize>(len > 0 ? len : 0));
   for (const ButtonWord& b : kButtons) {
     if (b.word == word) {
+      // a single letter in a translation is a button only as "L:" or "(L": "A" or "Y" may be a word there
+      const bool colon = *post > 0 && w[n - *post] == ':';
+      if (len == 1 && ui_translated() && !colon && !*pre)
+        return 0;
       *other = b.other;
       return b.glyph;
     }

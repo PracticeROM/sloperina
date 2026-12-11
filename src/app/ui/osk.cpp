@@ -180,6 +180,7 @@ void OskState::render(render::TextPanel& panel) const noexcept {
     return;
   panel.clear(0x14161Eu);
   render::gpu::translate_ui_words(panel);
+  panel.translated = lang_table().count() > 0;
   panel.visible = true;
   panel.is_menu = true;
   panel.show_controls = true;

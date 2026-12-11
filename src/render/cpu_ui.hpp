@@ -116,6 +116,7 @@ struct TextPanel {
   u8 yoff = 0;                          // gz's CPU drawing: font pixels more above its text (the HUD's 1)
   // The menu panel: the GPU UI's own words (render/gpu/ui_text.hpp kUiWords) in the menu's language.
   std::array<std::array<char, 48>, 5> ui_words{};
+  bool translated = false;  // a language other than English is in use
   std::array<RowMeta, kPanelRows> row_meta{};
   std::array<TextCell, kPanelCols * kPanelRows> cells{};
 

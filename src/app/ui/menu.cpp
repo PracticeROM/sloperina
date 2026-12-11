@@ -1284,6 +1284,7 @@ void MenuSystem::render(render::TextPanel& out, i32 scale) noexcept {
   }
   render_rows(out, scale);
   render::gpu::translate_ui_words(out);
+  out.translated = lang_table().count() > 0;
   log_menu(out.visible ? &out : nullptr);
 }
 

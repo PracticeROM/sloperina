@@ -22,6 +22,8 @@ void translate_ui_words(TextPanel& panel) noexcept {
 
 void use_ui_words(const TextPanel* panel) noexcept { g_words = panel; }
 
+bool ui_translated() noexcept { return g_words && g_words->translated; }
+
 std::string_view ui_tr(std::string_view en) noexcept {
   for (usize i = 0; i < kUiWords.size(); ++i) {
     if (kUiWords[i] != en)

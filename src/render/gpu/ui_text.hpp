@@ -28,5 +28,7 @@ void translate_ui_words(TextPanel& panel) noexcept;
 void use_ui_words(const TextPanel* panel) noexcept;
 // One of kUiWords in the language of the frame being drawn; any other text as it is.
 std::string_view ui_tr(std::string_view en) noexcept;
+// The frame being drawn is in a language other than English.
+bool ui_translated() noexcept;
 
 }  // namespace gz::render::gpu
