@@ -17,8 +17,8 @@ namespace gz::app {
 namespace {
 
 constexpr usize kMinVisibleRows = 6;
-constexpr usize kMaxVisibleRows = 26;  // gz's grid
-// gz's grid in cells: items (and the hint) start at kItemCol; hints wrap at the panel's width,
+constexpr usize kMaxVisibleRows = 26;  // the menu's grid
+// The menu's grid in cells: items (and the hint) start at kItemCol; hints wrap at the panel's width,
 // but at least kHintMinW wide, in at most kHintMaxRows rows; the breadcrumb takes at most
 // kTitleMaxRows rows.
 constexpr usize kGfxCols = 64;
@@ -130,7 +130,7 @@ render::GamePic effective_icon(const MenuItem& it) noexcept {
 // In a run of items (between two lines of text, at one indent) the labels line up round the game's
 // pictures of items: each item starts as far in as the run's pictures push the labels after them, less
 // its own. A checkbox doesn't push the others in. Not "return", nor rows laid out by their own text (an
-// icon first, gz's grid, no label).
+// icon first, a grid row, no label).
 bool selectable(const MenuItem& it) noexcept {
   if (std::holds_alternative<LabelData>(it.data) || std::holds_alternative<HeadingData>(it.data))
     return false;
@@ -187,7 +187,7 @@ FixedString<N> expand_tr(std::string_view raw) noexcept {
   return out;
 }
 
-// Item count excluding footer rows (a footer as big as the page is none, as gz's).
+// Item count excluding footer rows (a footer as big as the page is none).
 usize list_end_of(const MenuPage& p) noexcept {
   return p.footer > 0 && p.footer < p.items.size() ? p.items.size() - p.footer : p.items.size();
 }
@@ -198,7 +198,7 @@ bool is_number(const MenuItem& it) noexcept {
   return std::holds_alternative<IntRangeData>(it.data) || std::holds_alternative<NumberData>(it.data);
 }
 
-// A number moved by `step`. Single steps wrap round like gz's (when there's a maximum); big steps
+// A number moved by `step`. Single steps wrap round (when there's a maximum); big steps
 // (L held) stop at the ends, and wrap only when already at one.
 i32 stepped_number(i32 value, i32 step, i32 min, i32 max, bool has_max) noexcept {
   if (step < -1) {
@@ -340,7 +340,7 @@ u32 fnv(u32 h, std::string_view s) noexcept {
   return h;
 }
 
-// A menu character as plain text for the log (gz's icons as look-alikes).
+// A menu character as plain text for the log (the icons as look-alikes).
 char plain_char(u8 ch) noexcept {
   switch (ch) {
     case 0x01: return 'o';  // the checkbox, off
@@ -499,7 +499,7 @@ usize MenuSystem::effective_visible_rows() const noexcept {
 }
 
 void MenuSystem::item_line(const MenuItem& it, StringSink& out) noexcept {
-  // as long as gz's line on its grid: an icon (two cells for a folder or a floppy) and a space before the
+  // as long as the line on the menu's grid: an icon (two cells for a folder or a floppy) and a space before the
   // whole line, a checkbox's two cells, the game's picture (two cells) and a space before the label
   FixedString<128> label;
   if (picture_shown(it))
@@ -717,7 +717,7 @@ void MenuSystem::ensure_valid_cursor(MenuPage& p) noexcept {
       if ((found = is_selectable(p.items[i])))
         p.cursor = i;
     }
-    // a row of buttons reached from a line that isn't one: on its first button, as gz's move does
+    // a row of buttons reached from a line that isn't one: on its first button
     if (auto* b = found ? std::get_if<ButtonsData>(&p.items[p.cursor].data) : nullptr; b && b->n_parts > 1)
       b->part = 0;
   }
@@ -853,7 +853,7 @@ void MenuSystem::set_open(bool o) noexcept {
   select_used_as_mod_ = false;
   if (!open_) {
     stop_edit();
-    // the keyboard is one of the menu's pages to gz: it goes with the menu, and comes back with it
+    // the keyboard counts as one of the menu's pages: it goes with the menu, and comes back with it
     if (ui::osk().active())
       ui::osk().suspend(true);
     // it reopens on the same page, unless that has no parent: then at the top
@@ -938,7 +938,7 @@ void MenuSystem::start_edit(MenuEditFn fn) noexcept {
 }
 
 // Moves the cursor by one to the next item that can be chosen, wrapping round. On rows of buttons
-// the cursor stays in its column, as gz's does.
+// the cursor stays in its column.
 void MenuSystem::move_cursor(int delta) noexcept {
   MenuPage* p = page(current_page());
   if (!p || p->items.empty())
@@ -979,7 +979,7 @@ void MenuSystem::adjust_item(int delta, bool big) noexcept {
   MenuItem& it = p->items[p->cursor];
   std::visit(Overloaded{
                  [delta](ToggleData& t) noexcept {
-                   // d-left sets false, d-right sets true, whatever the box shows (gz's setter runs)
+                   // d-left sets false, d-right sets true, whatever the box shows (the setter always runs)
                    if (t.has_binding()) {
                      t.write(delta > 0);
                      t.on_change();
@@ -1072,7 +1072,7 @@ void MenuSystem::activate_item() noexcept {
 
 namespace {
 
-// gz's log: what a switch or checkbox is now, or the action taken (unless it posted a notice
+// The log: what a switch or checkbox is now, or the action taken (unless it posted a notice
 // itself). `it` is a copy taken before the change (the page may be rebuilt by it).
 void log_item(const MenuItem& it, u32 notices_before) noexcept {
   const bool logged_itself = render::notice_count() != notices_before;
@@ -1105,7 +1105,7 @@ void log_item(const MenuItem& it, u32 notices_before) noexcept {
 
 }  // namespace
 
-// Numbers aren't logged (scrolling would fill the log); the rest is, as gz logs its commands.
+// Numbers aren't logged (scrolling would fill the log); the rest is, as commands are.
 void MenuSystem::change(int delta, bool big) noexcept {
   MenuPage* p = page(current_page());
   if (!p || p->cursor >= p->items.size())
@@ -1176,7 +1176,7 @@ void MenuSystem::handle_binds(BindManager& bm, u32 held, u32 pressed) noexcept {
     return;
   }
   if (edit_fn_) {
-    // gz's menu_editing: the cursor gone from the row (the page changed under it) ends it
+    // the cursor gone from the row (the page changed under it) ends it
     const MenuPage* ep = page(current_);
     if (current_ != edit_page_ || !ep || ep->cursor != edit_row_ || bm.triggered(Command::MenuReturn) ||
         bm.triggered(Command::MenuBack) || !edit_fn_(held, pressed, pressed)) {
@@ -1268,7 +1268,7 @@ void MenuSystem::render(render::TextPanel& out, i32 scale) noexcept {
   // the render thread's notices, shown from the game's thread (each frame, the menu open or not)
   if (const char* later = render::scene_depth_take_notice())
     render::post_notice(later);
-  // gz's menu_draw: measured every 30 frames, and the window kept round the cursor each frame (the
+  // measured every 30 frames, and the window kept round the cursor each frame (the
   // rows that fit change with the size, the breadcrumb or the hint)
   if (MenuPage* p = open_ ? page(current_) : nullptr) {
     ++measured_age_;
@@ -1583,7 +1583,7 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
   out.rows = row;
   if (!hint_text.empty() || bm.is_recording())
     out.set_hint(hint_text.view());
-  // gz's width in cells: the breadcrumb, the widest item, the widest hint (the game's style keeps
+  // the width in cells: the breadcrumb, the widest item, the widest hint (the game's style keeps
   // the box at least 0.7 of it)
   usize width = kItemCol + me.hint_w > me.items_w ? kItemCol + me.hint_w : me.items_w;
   for (usize k = 0; k < me.title_rows && k < me.crumb.size(); ++k)

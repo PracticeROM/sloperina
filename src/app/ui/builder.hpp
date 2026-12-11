@@ -43,7 +43,7 @@ class MenuBuilder {
 
   MenuBuilder& blank() noexcept { return label("", false); }
 
-  // gz's return: not indented, and the group goes on after it.
+  // A return row: not indented, and the group goes on after it.
   MenuBuilder& back(std::string_view text = "return") noexcept {
     push(MenuItem{.label = text, .indent = 0, .data = BackData{}});
     return *this;
@@ -172,7 +172,7 @@ class MenuBuilder {
     return *this;
   }
 
-  // gz's buttons in a row: `n_parts` buttons, d-left/right picks one, L presses it (`press(part)`);
+  // Buttons in a row: `n_parts` buttons, d-left/right picks one, L presses it (`press(part)`);
   // `line` writes the row's text.
   MenuBuilder& buttons(std::string_view text, u8 n_parts, SmallFn<void(int), 16> press,
                        SmallFn<void(StringSink&), 16> line = {}) noexcept {
@@ -250,7 +250,7 @@ class MenuBuilder {
     return *this;
   }
 
-  // A buttons row's part picked when the page is built (gz's import/export: on export here).
+  // A buttons row's part picked when the page is built (as import/export starts on export).
   MenuBuilder& start_part(u8 part) noexcept {
     if (auto* b = last_as<ButtonsData>())
       b->part = part < b->n_parts ? part : u8{0};
@@ -396,7 +396,7 @@ class MenuBuilder {
     MenuPage* p = page();
     if (!p)
       return false;
-    if (p->items.full()) {  // gz's two lines, each time
+    if (p->items.full()) {  // said in the log each time: which of the two limits it met
       if (p->items.size() >= kMaxItemsPerPage)
         platform::log_printf("menu %.*s: more than %d items", static_cast<int>(p->title.size()), p->title.data(),
                              static_cast<int>(kMaxItemsPerPage));

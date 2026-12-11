@@ -211,7 +211,7 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.bind_return = bm.bind(Command::MenuReturn);
   panel.bind_menu = bm.bind(Command::MenuOpen);
 
-  // As gz's menu lays it out: the breadcrumb (the menus it was opened from, then its own title) wrapped to
+  // As a menu page is laid out: the breadcrumb (the menus it was opened from, then its own title) wrapped to
   // the width of its widest line (the commands') and its hints, the rows its longest hint takes.
   constexpr std::string_view kHints[3] = {kTextHint, kKeyHint, kCmdHint};
   const usize cmds_w = 2 + std::string_view("shift space back del ok").size();  // not menu text
@@ -282,7 +282,7 @@ void OskState::render(render::TextPanel& panel) const noexcept {
   panel.put_text(2, 8, tr("return"), nav_row_ == 6 ? 0xFFFFFFu : 0xECE8DEu);
   panel.set_row_meta(8, render::RowKind::Back, 0, nav_row_ == 6, tr("return"));
 
-  panel.cols = lay.cols;  // gz's width (the lines put above widen it as they go)
+  panel.cols = lay.cols;  // the page's width (the lines put above widen it as they go)
   panel.has_any_hint = true;
   const std::string_view hint = nav_row_ == 0 ? kTextHint : nav_row_ <= kKeyRows ? kKeyHint
                                 : nav_row_ == 5 ? kCmdHint : std::string_view{};

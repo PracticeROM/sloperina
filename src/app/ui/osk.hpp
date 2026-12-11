@@ -23,7 +23,7 @@ class OskState {
   void open(std::string_view title, std::string_view initial, usize max_len = 63,
             SmallAction<24> on_commit = {}) noexcept;
   void close() noexcept { active_ = suspended_ = false; }
-  // Open but put away with the menu (gz's keyboard is a menu page): not active until it reopens.
+  // Open but put away with the menu (the keyboard is a menu page): not active until it reopens.
   void suspend(bool s) noexcept { suspended_ = active_ && s; }
   constexpr bool active() const noexcept { return active_ && !suspended_; }
 
@@ -32,7 +32,7 @@ class OskState {
 
   constexpr std::string_view text() const noexcept { return text_.view(); }
   constexpr std::string_view title() const noexcept { return title_.view(); }
-  // The keyboard as gz's menu page: the row the cursor is on (0 the text line ... 6 return) and that
+  // The keyboard as a menu page: the row the cursor is on (0 the text line ... 6 return) and that
   // row's line.
   constexpr i32 row() const noexcept { return nav_row_; }
   void row_line(StringSink& out) const noexcept;

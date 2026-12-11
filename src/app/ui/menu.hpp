@@ -131,7 +131,7 @@ struct NumberData {
   SmallAction<16> fill{};
   void (*format)(i32 val, StringSink& out) noexcept = nullptr;  // the value shown, if not a number
 };
-// gz's buttons in a row: d-left/right picks `part`, L presses it (held: again and again with
+// Buttons in a row: d-left/right picks `part`, L presses it (held: again and again with
 // press_repeat), each part with its own hint. `text` is the row's whole line.
 struct ButtonsData {
   SmallFn<void(int), 16> press{};
@@ -256,7 +256,7 @@ class MenuItems {
 struct MenuPage {
   std::string_view title{};
   // The page return goes to, plus one (0: none, return closes the menu): the last page that added a
-  // row opening it (`linked`), else the page it was last opened from, as gz's menus keep a parent.
+  // row opening it (`linked`), else the page it was last opened from.
   u16 parent_plus1 = 0;
   bool linked = false;
   u16 parent() const noexcept { return parent_plus1 ? static_cast<u16>(parent_plus1 - 1u) : kNoMenuPage; }
@@ -303,7 +303,7 @@ class MenuSystem {
   void set_open(bool o) noexcept;
   void toggle_open() noexcept { set_open(!open_); }
 
-  // Goes to `page_id`, wherever it is (gz's menu_goto): an edit ends; return goes to its parent.
+  // Goes to `page_id`, wherever it is: an edit ends; return goes to its parent.
   void goto_page(u16 page_id) noexcept;
   // `parent` adds a row that opens `page_id`: return from it goes there.
   void link_page(u16 page_id, u16 parent) noexcept;
@@ -318,11 +318,11 @@ class MenuSystem {
   void start_edit(MenuEditFn fn) noexcept;
   void stop_edit() noexcept;
 
-  // An item's line as gz's menu writes it (the log's copy of the menu, the widths).
+  // An item's line on the menu's grid (the log's copy of the menu, the widths).
   static void item_line(const MenuItem& it, StringSink& out) noexcept;
-  // gz's layout of a menu shown over the pages (the keyboard): its lines' widest (from column 0) and its
-  // hints give its hint rows, its width in cells and its breadcrumb (the pages on screen, then `title`)
-  // as menu_draw sets them; the crumb's lines '\n' apart.
+  // The layout of a menu shown over the pages (the keyboard): its lines' widest (from column 0) and its
+  // hints give its hint rows, its width in cells and its breadcrumb (the pages on screen, then `title`),
+  // as a page's are set when it is drawn; the crumb's lines '\n' apart.
   struct OverLayout {
     usize hint_rows = 1;
     usize cols = 0;
@@ -372,7 +372,7 @@ class MenuSystem {
   void render_rows(render::TextPanel& out, i32 scale) const noexcept;
   // stack_ again from current_ and the parents.
   void rebuild_chain() noexcept;
-  // The breadcrumb's rows and the most rows any hint of the page takes, in gz's cells.
+  // The breadcrumb's rows and the most rows any hint of the page takes, in the grid's cells.
   struct Measured {
     usize title_rows = 0;  // (all zero, so the menu stays in .bss)
     usize hint_rows = 0;
@@ -395,7 +395,7 @@ class MenuSystem {
   void activate() noexcept;
 
   // The panel's rows that fit under the HUD's D-pad: what the render thread found at its scale,
-  // else gz's whole grid.
+  // else the grid's whole height.
   usize effective_visible_rows() const noexcept;
 
   FixedVec<MenuPage, kMaxMenuPages> pages_{};
@@ -405,7 +405,7 @@ class MenuSystem {
   bool select_held_ = false;
   bool select_used_as_mod_ = false;
   MenuEditFn edit_fn_{};
-  // The row the edit is on (gz's menu_editing): the cursor leaving it ends the edit.
+  // The row the edit is on: the cursor leaving it ends the edit.
   u16 edit_page_ = 0;
   usize edit_row_ = 0;
   std::string_view edit_hint_{};

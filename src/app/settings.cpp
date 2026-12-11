@@ -209,7 +209,7 @@ void visit_core(SettingsVisitor& v, LoadExtras& extras) noexcept {
     i32 size = menu_size_of(cs.menu_scale);
     v.visit("menu_size", size);
     v.visit("opacity", cs.menu_opacity);
-    v.write("menu_style", "0");  // the game's style; gz's own is no longer offered
+    v.write("menu_style", "0");  // the game's style, the only one
   }
   v.visit("frame_advance", cs.frame_advance);
   v.visit("frame_advance_in_pause", cs.frame_advance_in_pause);
