@@ -371,9 +371,11 @@ bool fa_update(const BindManager& bm, bool menu_open) noexcept {
   // A script's run lets the world go when a camera tool has it stopped.
   if (g_fa.paused && remote.take_run())
     g_fa.paused = false;
+  // A script's pause: this frame goes through, the game is held from the next.
   if (remote.take_pause() && !g_fa.paused) {
     g_fa.paused = true;
     g_fa.by_remote = true;
+    return false;
   }
   if (!g_fa.paused)
     g_fa.by_remote = false;
@@ -416,6 +418,16 @@ void fa_hold_game(platform::NpadInput& inp, BindManager& bm, MenuSystem& ms) noe
     inp.update();
     sync_bind_enables(bm, ms.is_open());
     bm.update(inp.held());
+    // A script's lines run while the game is held too: its step lets a frame through, with its own
+    // input; its run, or remote control turned off while it holds the game, lets the game go on.
+    remote.tick(platform::sd_fs(), arb, true);
+    if (remote.take_run() ||
+        (g_fa.by_remote && !core_settings().frame_advance && !core_settings().remote_control)) {
+      g_fa.paused = false;
+      break;
+    }
+    if (remote.take_step())
+      break;
     if (!bm.is_recording() && bm.triggered(Command::MenuOpen))
       ms.toggle_open();
     inp.set_block_game(true);
@@ -440,15 +452,6 @@ void fa_hold_game(platform::NpadInput& inp, BindManager& bm, MenuSystem& ms) noe
       break;
     }
     for_each_feature([](Feature& f) { f.on_pause_tick(); });
-    remote.tick(platform::sd_fs(), arb, true);
-    // A script's run, or remote control turned off while a script holds the game, lets it go.
-    if (remote.take_run() ||
-        (g_fa.by_remote && !core_settings().frame_advance && !core_settings().remote_control)) {
-      g_fa.paused = false;
-      break;
-    }
-    if (remote.take_step())
-      break;
     auto& ui_buf = render::cpu_ui_channel().write_buf_carry();
     ui_buf.pause_icon.visible = core_settings().pause_display;
     ui_buf.pause_icon.stepping = false;
@@ -614,15 +617,14 @@ void on_frame() noexcept {
   auto& bm = binds();
   sync_bind_enables(bm, menu_has_input(ms));
   bm.update(inp.held());
+  // A script's lines, as if pressed or chosen now: before the menu and the features see the frame.
+  remote_controller().tick(platform::sd_fs(), arb);
 
   bool menu_toggled_this_frame = false;
   if (!bm.is_recording() && bm.triggered(Command::MenuOpen)) {
     ms.toggle_open();
     menu_toggled_this_frame = true;
   }
-
-  if (fa_update(bm, ms.is_open()))
-    fa_hold_game(inp, bm, ms);
 
   arb.block_game = menu_has_input(ms);
   arb.hide_from_game = 0;
@@ -644,12 +646,17 @@ void on_frame() noexcept {
   settings_log_frame(platform::sd_fs());
 
   for_each_feature([&](Feature& f) { f.on_frame(ms.is_open()); });
-  remote_controller().tick(platform::sd_fs(), arb);
   job_queue().tick();
 
   publish_ui_frame(ms, bm);
   publish_overlay3d();
   for_each_feature([](Feature& f) { f.on_frame_end(); });
+
+  // Last: the frame's work is done before the game is held.
+  if (fa_update(bm, ms.is_open())) {
+    fa_hold_game(inp, bm, ms);
+    arb.block_game = menu_has_input(ms);  // the frame let through gets the controller
+  }
 }
 
 }  // namespace
