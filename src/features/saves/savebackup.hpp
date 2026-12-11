@@ -48,7 +48,9 @@ inline constexpr u32 kGameOver = 0xC936EA1Cu;  // its save prompt
 // Game operations used by CaptionReloader: the live game's by default (kLiveCaptionOps), or a
 // host test's stubs. Every entry is non-null.
 struct CaptionReloadOps {
-  // The game's CaptionMgr is known for this build (its pointer, empty and request functions).
+  // The game's CaptionMgr can be used (its pointer, empty and request functions); the same for an
+  // entry's empty function and the Load list. Every build has them, so in the module these say
+  // whether the game is there at all; a host test may say no.
   bool (*has_caption_mgr)() noexcept = nullptr;
   bool (*has_empty_entry)() noexcept = nullptr;
   bool (*has_load_list)() noexcept = nullptr;  // its screen, hide-rows function and confirm screen
