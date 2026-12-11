@@ -3,6 +3,7 @@
 #include <array>
 
 #include "app/binds.hpp"
+#include "app/lang.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/menu.hpp"
 #include "core/hash.hpp"
@@ -133,8 +134,13 @@ bool last_warp_target(std::string_view map_name, ReloadTarget& out) noexcept {
 }
 
 void act_reload() noexcept {
-  platform::log_printf("reload map (%s)", g_age.wanted() == kAgeAdult ? "adult" : "child");
+  render::post_noticef("reload map (%s)", g_age.wanted() == kAgeAdult ? "adult" : "child");
   g_age.reload_scene();
+}
+
+void act_reload_from_menu() noexcept {
+  act_reload();
+  app::menu_system().set_open(false);  // so the reload can be watched
 }
 
 }  // namespace
@@ -388,12 +394,12 @@ void AgeFeature::on_menu(app::MenuBuilder& root) noexcept {
     link.submenu("status", [&](app::MenuBuilder& st) {
       // The age the next reload map puts Link at.
       st.choice(
-            "age", [this]() noexcept -> i32 { return wanted() == kAgeAdult ? 1 : 0; },
+            "age", [this]() noexcept -> i32 { return wanted(); },
             [this](i32 i) noexcept { want(i == 0 ? kAgeChild : kAgeAdult); }, kAgeChoices)
           .hint("takes effect when the map reloads (link > scene interaction > reload map)");
     });
     link.submenu("scene interaction", [](app::MenuBuilder& sub) {
-      sub.action("reload map", act_reload).hint("L: reload this map at the age set in link > status");
+      sub.action("reload map", act_reload_from_menu).hint("L: reload this map at the age set in link > status");
     });
   });
   root.submenu("warps", [&](app::MenuBuilder& warps) {
@@ -403,16 +409,19 @@ void AgeFeature::on_menu(app::MenuBuilder& root) noexcept {
         .action("cancel warp", []() noexcept { warp_feature().cancel(); })
         .setting_toggle("arrival cutscenes", warp_feature().arrival_cutscenes)
         .back("return")
-        .dynamic_value(
-            "current",
-            [](StringSink& out) noexcept {
-              const auto map = game::current_map();
-              out.cat(map.empty() ? std::string_view{"-"} : map.view());
-            })
-        .dynamic_value(
-            "warp",
-            [](StringSink& out) noexcept { warp_feature().format_state(out); })
-        .footer_rows(2);
+        .blank()  // what can only be read, under return after a blank line
+        .dynamic_value("",
+                       [](StringSink& out) noexcept {
+                         const auto map = game::current_map();
+                         const FixedString<64> name(map.empty() ? std::string_view{"-"} : map.view());
+                         app::trf(out, "current  %s", name.c_str());
+                       })
+        .dynamic_value("", [](StringSink& out) noexcept {
+          FixedString<96> state;
+          auto ss = state.sink();
+          warp_feature().format_state(ss);
+          app::trf(out, "warp     %s", state.c_str());
+        });
   });
 }
 

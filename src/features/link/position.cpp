@@ -39,15 +39,6 @@ constexpr f64 kNear = 1.0;
 constexpr std::array<f64, 4> kStepSizes = {0.01, 0.1, 1.0, 10.0};
 constinit i32 g_step_idx = 2;  // 1 m
 
-struct AxisRow {
-  i32 value = 0;
-  bool known = false;
-  u16 page = 0;
-  u16 index = 0;
-  bool added = false;
-};
-constinit std::array<AxisRow, 3> g_axes{};
-
 std::optional<f64> link_axis(int axis) noexcept {
   const auto p = game::link_drawn_pos();
   if (!p.has_value())
@@ -86,27 +77,6 @@ void axis_text(i32 /*steps*/, StringSink& out) noexcept {
     out.cat("-");
 }
 constexpr std::array<void (*)(i32, StringSink&) noexcept, 3> kAxisText = {axis_text<0>, axis_text<1>, axis_text<2>};
-
-void unknown_text(i32, StringSink& out) noexcept { out.cat("-"); }
-
-void refresh_axis(int axis) noexcept {
-  AxisRow& r = g_axes[static_cast<usize>(axis)];
-  const auto steps = axis_steps(axis);
-  r.known = steps.has_value();
-  r.value = steps.value_or(0);
-  if (!r.added)
-    return;
-  app::MenuPage* page = app::menu_system().page(r.page);
-  if (!page || r.index >= page->items.size())
-    return;
-  if (auto* ir = std::get_if<app::IntRangeData>(&page->items[r.index].data); ir && ir->ptr == &r.value)
-    ir->format = r.known ? kAxisText[static_cast<usize>(axis)] : unknown_text;
-}
-
-void refresh_axes() noexcept {
-  for (int axis = 0; axis < 3; ++axis)
-    refresh_axis(axis);
-}
 
 }  // namespace
 
@@ -267,7 +237,6 @@ void PositionFeature::settle_step() noexcept {
 }
 
 void PositionFeature::on_frame(bool menu_open) noexcept {
-  refresh_axes();
   // The actor placer and the free camera have the controller as the menu does.
   if (!menu_open && placer_feature().mode == PlacerMode::Off && !freecam_feature().enabled) {
     if (app::binds().triggered(app::Command::SavePos))
@@ -292,28 +261,29 @@ void PositionFeature::on_frame(bool menu_open) noexcept {
   }
 }
 
+namespace {
+
+template <bool LockFeature::*Axis>
+void set_lock(bool on) noexcept {
+  if (!lock_feature().available()) {
+    render::post_notice("locks aren't available on this game version");
+    return;
+  }
+  lock_feature().*Axis = on;
+}
+
+}  // namespace
+
 void PositionFeature::on_menu(app::MenuBuilder& root) noexcept {
   static constexpr std::array<std::string_view, 4> kStepLabels = {"0.01", "0.1", "1", "10"};
 
   auto add_axis = [](app::MenuBuilder& sub, std::string_view lbl, int axis, std::string_view hint) {
-    AxisRow& r = g_axes[static_cast<usize>(axis)];
-    const app::MenuPage* page = app::menu_system().page(sub.page_id());
-    if (!page)
-      return;
-    r.page = sub.page_id();
-    r.index = static_cast<u16>(page->items.size());
-    r.added = true;
-    sub.int_range(lbl, r.value, std::numeric_limits<i32>::min() + 1, std::numeric_limits<i32>::max(), 1,
-                  [axis]() noexcept {
-                    const AxisRow& row = g_axes[static_cast<usize>(axis)];
-                    if (row.known)
-                      set_axis_steps(axis, row.value);
-                    refresh_axis(axis);
-                  })
+    sub.number(
+           lbl, [axis]() noexcept { return axis_steps(axis).value_or(app::kNumUnknown); },
+           [axis](i32 steps) noexcept { set_axis_steps(axis, steps); },
+           std::numeric_limits<i32>::min() + 1)
+        .number_format(kAxisText[static_cast<usize>(axis)])
         .hint(hint);
-    if (auto* ir = std::get_if<app::IntRangeData>(&app::menu_system().page(r.page)->items[r.index].data))
-      ir->wrap = false;
-    refresh_axis(axis);
   };
 
   root.submenu("link", [&](app::MenuBuilder& link) {
@@ -321,19 +291,20 @@ void PositionFeature::on_menu(app::MenuBuilder& root) noexcept {
       add_axis(sub, "x", 0, "d-left/right: move link along x by the step (L held: ten steps)");
       add_axis(sub, "y", 1, "d-left/right: move link up or down by the step (L held: ten steps)");
       add_axis(sub, "z", 2, "d-left/right: move link along z by the step (L held: ten steps)");
-      sub.choice("step (m)", g_step_idx, kStepLabels, refresh_axes)
+      sub.choice("step (m)", g_step_idx, kStepLabels)
           .hint("how far each press of x, y or z moves link")
-          .setting_toggle("lock X", lock_feature().lock_x)
+          .check("lock X", []() noexcept { return lock_feature().lock_x; }, set_lock<&LockFeature::lock_x>)
           .hint("Hold Link's X (map North/South) where he is; off after a map change")
-          .setting_toggle("lock Y", lock_feature().lock_y)
+          .check("lock Y", []() noexcept { return lock_feature().lock_y; }, set_lock<&LockFeature::lock_y>)
           .hint("Hold Link's Y (height) where he is; off after a map change")
-          .setting_toggle("lock Z", lock_feature().lock_z)
+          .check("lock Z", []() noexcept { return lock_feature().lock_z; }, set_lock<&LockFeature::lock_z>)
           .hint("Hold Link's Z (map East/West) where he is; off after a map change")
-          .action("save position ({bind_savepos})", []() noexcept { g_position.save_now(); })
+          .action("save position ({savepos})", []() noexcept { g_position.save_now(); })
           .hint("L: remember where Link is and which way he faces")
-          .action("load position ({bind_loadpos})",
-                  []() noexcept { (void)g_position.load_now(); })
-          .hint("L: put Link back there (same map only)");
+          .log_label("save position")
+          .action("load position ({loadpos})", []() noexcept { (void)g_position.load_now(); })
+          .hint("L: put Link back there (same map only)")
+          .log_label("load position");
     });
   });
 }

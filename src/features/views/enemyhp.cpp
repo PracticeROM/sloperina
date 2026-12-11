@@ -12,6 +12,7 @@
 #include "game/link.hpp"
 #include "platform/log.hpp"
 #include "platform/time.hpp"
+#include "render/cpu_ui.hpp"
 #include "render/overlay3d.hpp"
 #include "render/scene_depth.hpp"
 
@@ -184,10 +185,18 @@ void EnemyHpFeature::on_menu(app::MenuBuilder& root) noexcept {
     v.heading("enemies")
         .setting_toggle("display enemy health", shown)
         .hint("a bar and life/max over each enemy")
+        .log_label("enemy health:")
         .setting_toggle("display through walls", xray)
         .indent(2)
         .hint("also the bars of enemies behind the scenery (the game's style)")
-        .action("reload map", []() noexcept { age_feature().reload_scene(); })
+        .log_label("enemy health through walls:")
+        .action("reload map",
+                []() noexcept {
+                  render::post_noticef("reload map (%s)",
+                                       age_feature().wanted() == kAgeAdult ? "adult" : "child");
+                  age_feature().reload_scene();
+                  app::menu_system().set_open(false);  // so the reload can be watched
+                })
         .hint("L: reload this map (at the age set in the link menu)");
   });
 }
