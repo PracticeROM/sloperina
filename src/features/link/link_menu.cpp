@@ -1559,33 +1559,15 @@ bool InventoryFeature::remote_remove(std::string_view args, StringSink& out) noe
   return true;
 }
 
-// "equip shield <actor>": the shield Link wears, at once; "equip <weapon|sword|tunic|boots> <item>":
-// that slot's gear.
+// "equip shield <actor>": the shield Link wears, at once (debugging).
 bool InventoryFeature::remote_equip(std::string_view args, StringSink& out) noexcept {
   std::string_view rest = args;
   const std::string_view slot = next_token(rest);
-  const std::string_view item = next_token(rest);
-  if (iequals(slot, "shield")) {
-    if (item.empty() || !game::pouch_equip_shield_now(item))
-      return app::reply_err(out, "equip: shield <actor name> (Weapon_Shield_Deku, _Hylian, _Mirror), "
-                                 "Link's gear found");
-    return app::reply_printf(out, true, "equip shield %.*s", app::pf_len(item), item.data());
-  }
-  u32 hash = 0;
-  if (iequals(slot, "weapon") || iequals(slot, "sword"))
-    hash = game::field::kEquipWeapon;
-  else if (iequals(slot, "tunic"))
-    hash = game::field::kEquipTunic;
-  else if (iequals(slot, "boots"))
-    hash = game::field::kEquipBoots;
-  auto gd = game::active_gamedata();
-  if (!hash || item.empty() || !gd.has_value() || !gd->set_str(hash, item))
+  const std::string_view item = next_token(rest).substr(0, 63);
+  if (!iequals(slot, "shield") || item.empty() || !game::pouch_equip_shield_now(item))
     return app::reply_err(out, "equip: shield <actor name> (Weapon_Shield_Deku, _Hylian, _Mirror), "
                                "Link's gear found");
-  game::gear_reapply_now();
-  game::pouch_refresh_ui();
-  return app::reply_printf(out, true, "equip %.*s %.*s", app::pf_len(slot), slot.data(),
-                           app::pf_len(item), item.data());
+  return app::reply_printf(out, true, "equip shield %.*s", app::pf_len(item), item.data());
 }
 
 // "button <0..3> [<item>]": an item button's choice, or put an item on it.
@@ -1595,6 +1577,8 @@ bool InventoryFeature::remote_button(std::string_view args, StringSink& out) noe
   const std::string_view item = next_token(rest);
   u32 was = 0;
   const bool ok = slot >= 0 && game::pouch_button(static_cast<usize>(slot), item, &was);
+  if (ok && !item.empty())
+    refresh_hud_screen();
   return app::reply_printf(out, ok, "button %d: was %#x%s%.*s", slot, was,
                            item.empty() ? "" : ", now ", app::pf_len(item), item.data());
 }

@@ -22,11 +22,11 @@ constinit BindManager g_binds{};
 
 BindManager& binds() noexcept { return g_binds; }
 
-FixedString<64> format_bind(u32 bind) noexcept {
+FixedString<64> format_bind(u32 bind, bool translated) noexcept {
   FixedString<64> out;
   const int n = bind_length(bind);
   if (n == 0) {
-    out.cat("unbound");
+    out.cat(translated ? tr("unbound") : std::string_view("unbound"));
     return out;
   }
   for (int i = 0; i < n; ++i) {
@@ -173,6 +173,12 @@ void BindManager::start_record(Command cmd) noexcept {
   binds_enabled_ = false;
 }
 
+void BindManager::cancel_record() noexcept {
+  recording_ = -1;
+  record_state_ = RecordState::Idle;
+  binds_enabled_ = true;
+}
+
 bool BindManager::finish_record(std::string_view how) noexcept {
   const usize cmd = static_cast<usize>(recording_);
   const auto name = format_bind(cmds_[cmd].bind);
@@ -200,16 +206,12 @@ bool BindManager::record_frame(u32 held_buttons, u32 pressed_buttons) noexcept {
         if (kCommandMeta[static_cast<usize>(recording_)].required)
           return finish_record(tr(" (needed: kept)"));
         c.bind = kBindNone;
-        core_settings().dirty = true;
         return finish_record("");
       }
       return true;
     case RecordState::Confirm:  // select (as bound now) keeps it, back or return leaves the old one
       if (raw_press(Command::MenuSelect, held_buttons, pressed_buttons)) {
-        if (c.bind != record_bind_) {
-          c.bind = record_bind_;
-          core_settings().dirty = true;
-        }
+        c.bind = record_bind_;
         return finish_record("");
       }
       if (raw_press(Command::MenuBack, held_buttons, pressed_buttons) ||

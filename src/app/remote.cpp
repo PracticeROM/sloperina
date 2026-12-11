@@ -31,7 +31,8 @@ namespace gz::app {
 namespace {
 
 constinit RemoteController g_remote{};
-constinit FixedString<4096> g_resp{};  // the reply of the script line being run
+// The reply of the script line being run: as much as the original's longest (hitlist's).
+constinit FixedString<24576> g_resp{};
 
 constexpr i32 kStickMax = 32767;
 constexpr i32 kTalkPress = 2;   // talk: frames A is held
@@ -522,7 +523,7 @@ bool verb_flag(std::string_view args, StringSink& out) noexcept {
   if (name.empty())
     return reply_err(out, "flag: a field name or 0x hash, then optionally a value");
   const auto gd = game::active_gamedata();
-  if (!gd.has_value())
+  if (!gd.has_value() || !gd->ready())
     return reply_err(out, "flag: the game's fields aren't ready");
   const auto hash = field_hash(name);
   if (!hash)
@@ -559,7 +560,7 @@ bool verb_str(std::string_view args, StringSink& out) noexcept {
   if (name.empty())
     return reply_err(out, "str: a field name or 0x hash, then optionally a value (- for empty)");
   const auto gd = game::active_gamedata();
-  if (!gd.has_value())
+  if (!gd.has_value() || !gd->ready())
     return reply_err(out, "str: the game's fields aren't ready");
   std::optional<u32> hash = murmur3(name);
   if (name.size() >= 2 && name[0] == '0' && (name[1] == 'x' || name[1] == 'X')) {
@@ -959,6 +960,10 @@ void RemoteController::start_script(usize len) noexcept {
 // Takes remote_cmd.txt if there is one (the direct protocol).
 bool RemoteController::load_direct(platform::IFileSystem& fs) noexcept {
   auto n = fs.read_file(kRemoteCmdPath, bytes_of(script_.data(), script_.size() - 1));
+  if (!n.has_value() && n.error() == platform::FsError::BufferTooSmall) {
+    (void)fs.delete_file(kRemoteCmdPath);  // too long to run: not read again at every poll
+    return false;
+  }
   if (!n.has_value() || *n == 0)
     return false;
   (void)fs.delete_file(kRemoteCmdPath);
@@ -1031,7 +1036,7 @@ void RemoteController::run_line(std::string_view line) noexcept {
     tag_.assign(args.empty() ? std::string_view("-") : take_word(rest));
     return;
   }
-  FixedString<4096>& resp = g_resp;
+  auto& resp = g_resp;
   resp.clear();
   auto sink = resp.sink();
   bool ok = true;
@@ -1136,7 +1141,7 @@ void RemoteController::tick(platform::IFileSystem& fs, platform::InputArbitrator
   arb_ = &arb;
   fs_ = &fs;
   held_ = held;
-  if (!core_settings().remote_control) {
+  if (!core_settings().remote_control || !fs.is_mounted()) {  // no SD card: off too
     // What a script holds or has queued goes: its input would otherwise stay on the controller
     // ("for 0" for good, as nothing here counts it down). The script itself goes on when remote
     // control is on again.

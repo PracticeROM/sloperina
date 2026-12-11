@@ -167,7 +167,9 @@ consteval bool command_meta_is_indexed() {
 }
 static_assert(command_meta_is_indexed(), "kCommandMeta rows must be in Command order");
 
-FixedString<64> format_bind(u32 bind) noexcept;
+// A bind's buttons as the menu shows them ("R + d-up"); none: "unbound", translated unless for
+// settings.ini.
+FixedString<64> format_bind(u32 bind, bool translated = true) noexcept;
 std::optional<u32> parse_bind(std::string_view text) noexcept;
 
 class BindManager {
@@ -242,6 +244,8 @@ class BindManager {
   bool is_recording() const noexcept { return recording_ >= 0; }
   bool is_recording(Command cmd) const noexcept { return recording_ == static_cast<int>(cmd); }
   bool record_frame(u32 held_buttons, u32 pressed_buttons) noexcept;
+  // Stops a recording with the bind as it was, saying nothing.
+  void cancel_record() noexcept;
   FixedString<64> record_text() const noexcept;
   std::string_view record_hint() const noexcept;
 
