@@ -67,7 +67,9 @@ struct OverlayLinkBox {
 };
 
 inline constexpr usize kMaxOverlayLines = 2048;
-inline constexpr usize kMaxOverlayTris = 3072;
+// Room for every feature's own face budget at once: void out 960, void areas 160, guards 1200,
+// interaction ranges 900, hitboxes 2400, cucco trail 384.
+inline constexpr usize kMaxOverlayTris = 960 + 160 + 1200 + 900 + 2400 + 384;
 inline constexpr usize kMaxOverlayBars = 32;
 inline constexpr usize kMaxOverlayLabels = 64;
 
@@ -139,8 +141,19 @@ class Overlay3D {
   void beam(Vec3 base, f32 radius, f32 height, u32 rgba, bool depth_test = false,
             f32 width = 2.0f, bool xray = false) noexcept;
   void set_link_box(std::optional<OverlayLinkBox> box) noexcept { list_.link_box = box; }
-  // Marks the lines and faces added from now on as `hit`.
-  void set_hit(bool hit) noexcept { hit_ = hit; }
+  // Marks the lines and faces added from now on as `hit`. The runtime calls set_hit(false) before
+  // each feature draws: the lines and faces drawn as `last` so far are moved behind the others there.
+  void set_hit(bool hit) noexcept {
+    settle();
+    hit_ = hit;
+  }
+  // The lines and faces added from now on (the air walls and void areas, nearest first) get only
+  // the room the others leave: past a list's size the last of them make way for the others', and
+  // they are drawn after them.
+  void set_last(bool last) noexcept {
+    settle();
+    last_ = last;
+  }
   const Mat44* view_proj() const noexcept { return list_.has_camera ? &list_.view_proj : nullptr; }
   void bar(const OverlayBar& b) noexcept;
   void label(Vec3 pos, std::string_view text, u32 rgba) noexcept;
@@ -151,8 +164,26 @@ class Overlay3D {
   usize label_count() const noexcept { return list_.labels.size(); }
 
  private:
+  // The `last` lines (or faces) in the list: [begin, end). While it is full, another's line takes
+  // the place of the run's last one; evicted_end is the run's end when that began (kNone: not since
+  // the run was last moved behind the others).
+  struct LastRun {
+    static constexpr usize kNone = ~usize{0};
+    usize begin = 0;
+    usize end = 0;
+    usize evicted_end = kNone;
+  };
+  template <typename T, usize N>
+  void add(FixedVec<T, N>& v, LastRun& run, const T& item) noexcept;
+  template <typename T, usize N>
+  static void settle(FixedVec<T, N>& v, LastRun& run) noexcept;
+  void settle() noexcept;
+
   Overlay3DList& list_;
   bool hit_ = false;
+  bool last_ = false;
+  LastRun lines_run_{};
+  LastRun tris_run_{};
 };
 
 // Draws onto an Overlay3D within a line and a face budget, depth-tested, or through the scenery
@@ -187,6 +218,8 @@ class BudgetedOverlay {
       ov_->quad(a, b, c, d, palette::with_alpha(rgb, alpha), !xray_, xray_);
   }
 
+  usize lines() const noexcept { return lines_; }
+  usize faces() const noexcept { return faces_; }
   usize lines_left() const noexcept { return style_.max_lines - lines_; }
   bool lines_full() const noexcept { return lines_ >= style_.max_lines; }
 

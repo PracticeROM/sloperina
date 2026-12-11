@@ -13,17 +13,56 @@ constexpr f32 kNearClipW = 0.05f;
 
 TripleBuffer<Overlay3DList>& overlay3d_channel() noexcept { return g_overlay3d_channel; }
 
+template <typename T, usize N>
+void Overlay3D::add(FixedVec<T, N>& v, LastRun& run, const T& item) noexcept {
+  if (last_) {
+    // settle() left the run at the list's end.
+    if (!v.push_back(item))
+      return;
+    if (run.begin == run.end)
+      run.begin = v.size() - 1;
+    run.end = v.size();
+    return;
+  }
+  if (v.push_back(item) || run.begin == run.end)
+    return;
+  if (run.evicted_end == LastRun::kNone)
+    run.evicted_end = run.end;
+  v[--run.end] = item;
+}
+
+template <typename T, usize N>
+void Overlay3D::settle(FixedVec<T, N>& v, LastRun& run) noexcept {
+  T* const at = v.begin();
+  if (run.evicted_end != LastRun::kNone) {
+    // [end, evicted_end) took the run's places from its end back, the latest first; what was added
+    // before the list was full follows them.
+    std::reverse(at + run.end, at + run.evicted_end);
+    std::rotate(at + run.end, at + run.evicted_end, v.end());
+    run.evicted_end = LastRun::kNone;
+  }
+  const usize len = run.end - run.begin;
+  std::rotate(at + run.begin, at + run.end, v.end());
+  run.end = v.size();
+  run.begin = run.end - len;
+}
+
+void Overlay3D::settle() noexcept {
+  settle(list_.lines, lines_run_);
+  settle(list_.tris, tris_run_);
+}
+
 void Overlay3D::line(Vec3 a, Vec3 b, u32 rgba, bool depth_test, f32 width, bool xray) noexcept {
-  (void)list_.lines.push_back(OverlayLine{a, b, rgba, width, depth_test, xray, hit_});
+  add(list_.lines, lines_run_, OverlayLine{a, b, rgba, width, depth_test, xray, hit_});
 }
 
 void Overlay3D::tri(Vec3 a, Vec3 b, Vec3 c, u32 rgba, bool depth_test, bool xray) noexcept {
-  (void)list_.tris.push_back(OverlayTri{a, b, c, rgba, depth_test, xray, false, hit_});
+  add(list_.tris, tris_run_, OverlayTri{a, b, c, rgba, depth_test, xray, false, hit_});
 }
 
 void Overlay3D::quad(Vec3 a, Vec3 b, Vec3 /*c*/, Vec3 d, u32 rgba, bool depth_test,
                      bool xray) noexcept {
-  (void)list_.tris.push_back(OverlayTri{a, b, d, rgba, depth_test, xray, true, hit_});
+  add(list_.tris, tris_run_, OverlayTri{a, b, d, rgba, depth_test, xray, true, hit_});
 }
 
 void Overlay3D::box(Vec3 lo, Vec3 hi, u32 rgba, bool depth_test, f32 width, bool xray) noexcept {
