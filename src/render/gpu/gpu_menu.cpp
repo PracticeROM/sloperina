@@ -66,6 +66,7 @@ constexpr f32 kThumbW = 0.55f;
 constexpr f32 kIndentEm = 0.5f;
 constexpr f32 kSqueeze = 0.7f;
 constexpr f32 kGlyphEm = 1.75f;
+constexpr i32 kMenuXPermille = 20, kMenuYPermille = 40;
 
 struct GRow {
   u8 kind = kText;
@@ -1609,10 +1610,10 @@ void draw_menu_moving(const TextPanel& panel, f32 x, f32 y, f32 w, f32 h, f32 va
 }  // namespace
 
 // The menu's rows (gz's grid: the title, a gap, items, a gap and the hint, each counted as the tallest
-// row) that fit between its top, under the HUD's D-pad, and the margin at this scale.
+// row) that fit between its top and the margin at this scale.
 i32 menu_rows_for(i32 area_h, f32 fp) noexcept {
   const i32 scale = static_cast<i32>(fp * static_cast<f32>(kScaleOne) + 0.5f);
-  const i32 menu_y = area_h * 345 / 1000;
+  const i32 menu_y = area_h * kMenuYPermille / 1000;
   const i32 margin = 8 * scale / kScaleOne;
   const i32 space = area_h - menu_y - margin;
   f32 f = static_cast<f32>(space) * kScaleOne / static_cast<f32>(scale) - 2.0f * kMenuPadFp - 2.0f * kMenuEdgeY -
@@ -1620,7 +1621,7 @@ i32 menu_rows_for(i32 area_h, f32 fp) noexcept {
   f -= kTitleGapFp - kRowFp[kGap].height;
   f += 2.0f * (kRowUnitFp - kRowFp[kGap].height) - (kRowFp[kTitle].height - kRowUnitFp);
   const i32 fit = f > 0.0f ? static_cast<i32>(f / kRowUnitFp) : 0;
-  return std::clamp(fit, 6, 26);
+  return std::clamp(fit, 6, static_cast<i32>(kPanelRows));
 }
 
 // The control guide: its lines of hint words (button names as glyphs) on
@@ -1680,9 +1681,9 @@ void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept 
   plan_numbers(g_grid);
   const MenuSize size = menu_size(g_grid);
 
-  // the box: at gz's place for the menu, under the HUD's D-pad, kept inside the margin
+  // the box: at gz's place for the menu, kept inside the margin
   const i32 margin = 8 * g_scale / kScaleOne;
-  const i32 x = tex_w * 35 / 1000, y = tex_h * 345 / 1000;
+  const i32 x = tex_w * kMenuXPermille / 1000, y = tex_h * kMenuYPermille / 1000;
   i32 w = size.w, h = size.h;
   w = std::min(w, tex_w - x - margin);
   h = std::min(h, tex_h - y - margin);
