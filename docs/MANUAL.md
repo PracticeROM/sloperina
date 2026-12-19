@@ -888,8 +888,9 @@ row is kept by its path from the top menu, as remote control's `do` names it (`c
 found again after an update moves it on its page; if it's gone or renamed, its buttons give a notice instead. Rows
 that need the menu (one that opens the keyboard or another page) can't run with it closed and say so. Their
 buttons work where the shortcuts do: with the menu closed, not in the free camera or the actor placer. Remote
-control does the same (`addrow`, `bindrow`, `droprow`, `rowbinds`). In the settings file each is two lines,
-`row_bind_<n>=<buttons>` and `row_bind_<n>_path=<path>`.
+control does the same (`addrow`, `bindrow`, `droprow`, `rowbinds`). In the settings file each is
+`row_bind_<n>=<buttons>`, `row_bind_<n>_path=<path>` (shown on the row) and `row_bind_<n>_row=<key>`, which row
+it is; a row written by hand without a key is found by its path.
 
 #### 2.9.5 Remote control
 

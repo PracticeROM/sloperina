@@ -197,38 +197,8 @@ FixedString<N> pick_hint(const MenuItem& it, int slot) noexcept {
   return expand_tr<N>(slot < 0 ? "L: add to rebind commands" : "L: take off rebind commands");
 }
 
-// Where each added menu row is (found again when they change, adding starts or the page is measured).
-struct RowBindSpot {
-  u16 page = kNoMenuPage;
-  i32 index = -1;
-};
-constinit std::array<RowBindSpot, kRowBindCount> g_row_spots{};
-constinit bool g_row_spots_valid = false;
-constinit u32 g_row_spots_version = 0;
-
-// The menu row added for row `index` of page `page`; -1 if none is.
-int row_slot_at(u16 page, usize index) noexcept {
-  const auto& bm = binds();
-  if (!g_row_spots_valid || g_row_spots_version != bm.rows_version()) {
-    for (usize r = 0; r < kRowBindCount; ++r) {
-      g_row_spots[r] = {};
-      if (bm.row_path(r).empty())
-        continue;
-      MenuTarget t;
-      FixedString<200> problem;
-      auto ps = problem.sink();
-      if (resolve_menu_item(bm.row_path(r), t, ps))
-        g_row_spots[r] = {t.chain.back(), t.index};
-    }
-    g_row_spots_valid = true;
-    g_row_spots_version = bm.rows_version();
-  }
-  for (usize r = 0; r < kRowBindCount; ++r) {
-    if (g_row_spots[r].page == page && g_row_spots[r].index == static_cast<i32>(index))
-      return static_cast<int>(r);
-  }
-  return -1;
-}
+// The menu row added for row `it`; -1 if none is.
+int row_slot_of(const MenuItem& it) noexcept { return binds().row_of_key(it.key); }
 
 // After an added row's name while adding: its bind, "[R + d-up]" or "[unbound]".
 FixedString<64> added_mark(int slot) noexcept {
@@ -675,7 +645,6 @@ void MenuSystem::item_line(const MenuItem& it, StringSink& out) noexcept {
 
 MenuSystem::Measured MenuSystem::measure(const MenuPage& p) const noexcept {
   Measured me{};
-  g_row_spots_valid = false;  // added rows found again as often as the page is measured (pages are rebuilt)
   me.title_rows = 1;
   me.hint_rows = 1;
   // The widest item line (from column 0), and a list inside's longest line.
@@ -687,7 +656,7 @@ MenuSystem::Measured MenuSystem::measure(const MenuPage& p) const noexcept {
     usize w = kItemCol + static_cast<usize>(it.indent) * kMenuIndent + label_pad(p, i) + line.size() +
               number_reserve(it);
     if (picking_row_)
-      w += added_mark(row_slot_at(static_cast<u16>(&p - &pages_[0]), i)).size();
+      w += added_mark(row_slot_of(it)).size();
     if (const auto* ch = std::get_if<ChoiceData>(&it.data)) {  // room for its longest choice
       usize longest = 0;
       for (const auto opt : ch->options)
@@ -708,11 +677,9 @@ MenuSystem::Measured MenuSystem::measure(const MenuPage& p) const noexcept {
   me.wrap_w = std::min(wrap_w, kGfxCols - kItemCol);
   // The rows of the biggest hint any item of the page can show, so the panel keeps one size.
   usize hint_w = 0;
-  const u16 pid = static_cast<u16>(&p - &pages_[0]);
-  for (usize i = 0; i < p.items.size(); ++i) {
-    const MenuItem& it = p.items[i];
+  for (const MenuItem& it : p.items) {
     if (picking_row_)
-      measure_hint(pick_hint<256>(it, row_slot_at(pid, i)).view(), me.wrap_w, me.hint_rows, hint_w);
+      measure_hint(pick_hint<256>(it, row_slot_of(it)).view(), me.wrap_w, me.hint_rows, hint_w);
     else
       measure_hint(expand_tr<256>(default_hint_for(it)).view(), me.wrap_w, me.hint_rows, hint_w);
     measure_hint(expand_tr<256>(it.edit_hint).view(), me.wrap_w, me.hint_rows, hint_w);
@@ -924,7 +891,6 @@ void MenuSystem::rebuild_chain() noexcept {
 
 void MenuSystem::set_picking_row(bool on) noexcept {
   picking_row_ = on;
-  g_row_spots_valid = false;  // the pages may have been built again since
 }
 
 void MenuSystem::set_open(bool o) noexcept {
@@ -1398,7 +1364,7 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
     hint = default_hint_for(*(hint_row = &p.items[p.cursor]));
   auto hint_text = expand_tr<256>(hint);
   if (hint_row && picking_row_)
-    hint_text = pick_hint<256>(*hint_row, row_slot_at(pid, p.cursor));
+    hint_text = pick_hint<256>(*hint_row, row_slot_of(*hint_row));
 
   // While editing alone, out of the way of what's being moved: the menu's own title and the hint.
   if (edit_alone_) {
@@ -1444,7 +1410,7 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
     const bool sel = (i == p.cursor) && is_selectable(it);
     auto lbl = expand_tr<128>(it.label);
     if (picking_row_)  // an added row: its bind after its name
-      lbl.append(added_mark(row_slot_at(pid, i)).view());
+      lbl.append(added_mark(row_slot_of(it)).view());
 
     auto& rm = out.row_meta[row];
     rm.icon = effective_icon(it);

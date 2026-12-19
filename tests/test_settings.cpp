@@ -156,12 +156,14 @@ void test_row_binds_round_trip() {
   assert(load_settings(fs).has_value());
   for (usize r = 0; r < kRowBindCount; ++r)
     binds().set_row(r, kBindNone, {});
-  binds().set_row(0, *parse_bind("R + d-up"), "cheats/infinite magic");
+  binds().set_row(0, *parse_bind("R + d-up"), "cheats/infinite magic", 0x0123456789abcdefull);
   binds().set_row(3, *parse_bind("ZL"), "warps/places/overworld (child)/kokiri forest#2");
   run_frames(fs, 120, true);
   const auto text = fs.read_text(kSettingsPath);
   assert(value_of(text, "row_bind_1") == "R + d-up");
   assert(value_of(text, "row_bind_1_path") == "cheats/infinite magic");
+  assert(value_of(text, "row_bind_1_row") == "0123456789abcdef");
+  assert(!value_of(text, "row_bind_4_row").has_value());  // its row not known: no key
   assert(value_of(text, "row_bind_4") == "ZL");
   assert(value_of(text, "row_bind_4_path") == "warps/places/overworld (child)/kokiri forest#2");
   assert(!value_of(text, "row_bind_2").has_value() && !value_of(text, "row_bind_2_path").has_value());
@@ -171,6 +173,7 @@ void test_row_binds_round_trip() {
   assert(load_settings(fs).has_value());
   assert(binds().row_bind(0) == *parse_bind("R + d-up"));
   assert(binds().row_path(0) == "cheats/infinite magic");
+  assert(binds().row_key(0) == 0x0123456789abcdefull && binds().row_key(3) == 0);
   assert(binds().row_bind(3) == *parse_bind("ZL"));
   assert(binds().row_path(1).empty());
 

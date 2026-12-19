@@ -59,5 +59,11 @@ bool menu_chain_path(std::span<const u16> chain, usize index, StringSink& out) n
 // Runs the item at `path` as select on it would, with the menu closed, and posts the menu's notice
 // for it. False, with what's wrong in `problem`, if it can't.
 bool run_menu_path(std::string_view path, StringSink& problem) noexcept;
+// The same for a row in hand.
+bool run_menu_item(const MenuItem& it, StringSink& problem) noexcept;
+
+// The row whose key (MenuItem::key) is `key`, and where it is: first where `page` and `index` say it
+// was, else looked for on every page; nullptr if no row has it now.
+MenuItem* find_menu_key(u64 key, u16& page, usize& index) noexcept;
 
 }  // namespace gz::app

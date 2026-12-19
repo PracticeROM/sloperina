@@ -69,8 +69,11 @@ class MenuBuilder {
     const auto sub_id = sys_.create_page(title);
     if (!sub_id.has_value())
       return MenuBuilder(sys_, kNoPage);
-    if (push(item(title, SubmenuData{.target_page = *sub_id})))
+    if (push(item(title, SubmenuData{.target_page = *sub_id}))) {
       sys_.link_page(*sub_id, page_id_);
+      if (MenuPage* sub = sys_.page(*sub_id))
+        sub->key = last_item()->key;  // the page is the row that opens it
+    }
     return MenuBuilder(sys_, *sub_id);
   }
 
@@ -458,7 +461,15 @@ class MenuBuilder {
         platform::log_printf("menu pool full (%.*s)", static_cast<int>(p->title.size()), p->title.data());
       return false;
     }
-    return p->items.push_back(it);
+    MenuItem keyed = it;
+    const u64 page_key = page_id_ == sys_.root_page() ? kMenuRootKey : p->key;
+    if (page_key != 0 && !it.label.empty()) {
+      u32 nth = 1;
+      for (const MenuItem& other : p->items)
+        nth += other.label.size() == it.label.size() && other.label == it.label ? 1u : 0u;
+      keyed.key = menu_key(page_key, it.label, nth);
+    }
+    return p->items.push_back(keyed);
   }
 
   MenuItem* last_item() noexcept {

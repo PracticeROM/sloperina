@@ -40,6 +40,7 @@
     "%s: no SD card access": "",
     "%s: not found right now": "",
     "%s: not in memory right now": "",
+    "%s: not in the menu now": "",
     "%s: off": "",
     "%s: open the menu": "",
     "%s: waiting for the game's fields": "",

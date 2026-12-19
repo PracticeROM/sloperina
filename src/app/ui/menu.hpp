@@ -26,6 +26,18 @@ inline constexpr usize kMenuChunkItems = 8;
 inline constexpr usize kMenuChunks = 384;
 inline constexpr usize kMaxMenuDepth = 16;
 inline constexpr u16 kNoMenuPage = 0xFFFFu;
+// Menu keys (MenuItem::key, MenuPage::key): FNV-1a over the labels from the top menu.
+inline constexpr u64 kMenuRootKey = 0xcbf29ce484222325ull;
+constexpr u64 menu_key(u64 parent, std::string_view label, u32 nth = 1) noexcept {
+  u64 h = parent;
+  for (const char c : label)
+    h = (h ^ static_cast<u8>(c)) * 0x100000001b3ull;
+  h = (h ^ 0x2Fu) * 0x100000001b3ull;  // a '/' between the parts
+  for (u32 n = nth; n > 1; n >>= 8)
+    h = (h ^ (n & 0xFFu)) * 0x100000001b3ull;
+  return h == 0 ? 1 : h;
+}
+
 // A number whose value isn't known: shown "-", left/right do nothing.
 inline constexpr i32 kNumUnknown = INT32_MIN;
 
@@ -223,6 +235,9 @@ struct MenuItem {
   bool grid = false;
   u8 squeeze_from = 0;
   bool no_row_bind = false;  // a row bind can't run it (what it does needs the menu)
+  // Which row this is, the same at every boot: its page's key with its label and which of that label
+  // on the page it is (MenuBuilder sets it). 0: none (a page no row of the top menu opens).
+  u64 key = 0;
   render::GamePic icon = render::GamePic::None;
   MenuCursorFn cursor = nullptr;
   // d-up/down on the row: true if it used them (a list inside the row scrolled).
@@ -279,6 +294,9 @@ struct MenuPage {
   // The page return goes to, plus one (0: none, return closes the menu): the last page that added a
   // row opening it (`linked`), else the page it was last opened from.
   u16 parent_plus1 = 0;
+  // Which page this is: the key of the row that opens it from the top menu (the top menu's is
+  // kMenuRootKey); 0 for a page no such row opens.
+  u64 key = 0;
   bool linked = false;
   u16 parent() const noexcept { return parent_plus1 ? static_cast<u16>(parent_plus1 - 1u) : kNoMenuPage; }
   void set_parent(u16 id) noexcept { parent_plus1 = id == kNoMenuPage ? u16{0} : static_cast<u16>(id + 1u); }

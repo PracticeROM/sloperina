@@ -234,8 +234,13 @@ class BindManager {
   // slot, never with buttons).
   u32 row_bind(usize row) const noexcept { return row < kRowBindCount ? cmds_[kCommandCount + row].bind : kBindNone; }
   std::string_view row_path(usize row) const noexcept;
-  // Sets menu row `row` (buttons may be none: added, unbound); no path frees it.
-  void set_row(usize row, u32 bind, std::string_view path) noexcept;
+  // The key of menu row `row`'s row (MenuItem::key); 0 while not known (a path typed by hand, not found
+  // yet).
+  u64 row_key(usize row) const noexcept;
+  // Sets menu row `row` (buttons may be none: added, unbound); no path frees it. `key` is its row's.
+  void set_row(usize row, u32 bind, std::string_view path, u64 key = 0) noexcept;
+  // The key of a row found again for menu row `row` (its path typed by hand).
+  void set_row_key(usize row, u64 key) noexcept;
   bool row_triggered(usize row) const noexcept {
     return row < kRowBindCount && cmds_[kCommandCount + row].pressed_now;
   }
@@ -243,8 +248,10 @@ class BindManager {
     for (usize i = kCommandCount; i < kBindSlotCount; ++i)
       cmds_[i].disabled = !enabled;
   }
-  // The menu row of `path`, else a free one; -1 if every one is in use.
-  int row_for_path(std::string_view path) const noexcept;
+  // The menu row whose row has key `key`, else -1.
+  int row_of_key(u64 key) const noexcept;
+  // A free menu row; -1 if every one is in use.
+  int free_row() const noexcept;
   // Changes with every change to the menu rows (to tell when to save them and show them again).
   u32 rows_version() const noexcept { return rows_version_; }
 

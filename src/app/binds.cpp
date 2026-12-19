@@ -18,6 +18,7 @@ constexpr i32 kGiveUpFrames = 360;
 constinit BindManager g_binds{};
 // The menu rows' paths: zeros, in .bss (BindManager's other values aren't, and keep it in .data).
 constinit std::array<FixedString<kRowPathMax>, kRowBindCount> g_row_paths{};
+constinit std::array<u64, kRowBindCount> g_row_keys{};
 
 }  // namespace
 
@@ -165,7 +166,7 @@ bool BindManager::raw_press(Command cmd, u32 held_buttons, u32 pressed_buttons) 
   return m != 0 && (held_buttons & m) == m && (pressed_buttons & m) != 0;
 }
 
-void BindManager::set_row(usize row, u32 bind, std::string_view path) noexcept {
+void BindManager::set_row(usize row, u32 bind, std::string_view path, u64 key) noexcept {
   if (row >= kRowBindCount)
     return;
   if (recording_ == static_cast<int>(kCommandCount + row))  // its buttons would land on another row
@@ -173,23 +174,39 @@ void BindManager::set_row(usize row, u32 bind, std::string_view path) noexcept {
   const bool keep = !path.empty() && path.size() < kRowPathMax;
   cmds_[kCommandCount + row].bind = keep ? bind : kBindNone;
   g_row_paths[row].assign(keep ? path : std::string_view{});
+  g_row_keys[row] = keep ? key : 0;
   ++rows_version_;
+}
+
+void BindManager::set_row_key(usize row, u64 key) noexcept {
+  if (row < kRowBindCount && !g_row_paths[row].empty() && g_row_keys[row] != key) {
+    g_row_keys[row] = key;
+    ++rows_version_;
+  }
+}
+
+u64 BindManager::row_key(usize row) const noexcept { return row < kRowBindCount ? g_row_keys[row] : 0; }
+
+int BindManager::row_of_key(u64 key) const noexcept {
+  for (usize r = 0; key != 0 && r < kRowBindCount; ++r) {
+    if (g_row_keys[r] == key && !g_row_paths[r].empty())
+      return static_cast<int>(r);
+  }
+  return -1;
+}
+
+int BindManager::free_row() const noexcept {
+  for (usize r = 0; r < kRowBindCount; ++r) {
+    if (g_row_paths[r].empty())
+      return static_cast<int>(r);
+  }
+  return -1;
 }
 
 std::string_view BindManager::row_path(usize row) const noexcept {
   return row < kRowBindCount ? g_row_paths[row].view() : std::string_view{};
 }
 
-int BindManager::row_for_path(std::string_view path) const noexcept {
-  int free_row = -1;
-  for (usize r = 0; r < kRowBindCount; ++r) {
-    if (!g_row_paths[r].empty() && g_row_paths[r].view() == path)
-      return static_cast<int>(r);
-    if (free_row < 0 && g_row_paths[r].empty())
-      free_row = static_cast<int>(r);
-  }
-  return free_row;
-}
 
 void BindManager::start_record_row(usize row) noexcept {
   if (row < kRowBindCount && !g_row_paths[row].empty())

@@ -1,5 +1,6 @@
 #include "app/menu_rows.hpp"
 
+#include <array>
 #include <variant>
 
 #include "app/menu_path.hpp"
@@ -14,6 +15,14 @@ void reset_binds() noexcept {
   binds().reset_defaults();
   render::post_notice("commands: back to their defaults");
 }
+
+// Where each menu row's row was last found (find_menu_key starts there).
+struct RowSpot {
+  u16 page = 0;
+  usize index = 0;
+};
+constinit std::array<RowSpot, kRowBindCount> g_row_spots{};
+constinit u32 g_keys_found_version = 0xFFFFFFFFu;
 
 // settings > rebind commands: the commands, then the menu rows added to it (built again when they change).
 constinit u16 g_rebind_page = MenuBuilder::kNoPage;
@@ -71,7 +80,24 @@ void sync_rebind_page() noexcept {
   menu_system().rebuild_page(g_rebind_page, fill_rebind_commands);
 }
 
+void find_row_keys() noexcept {
+  auto& bm = binds();
+  if (g_keys_found_version == bm.rows_version())
+    return;
+  for (usize r = 0; r < kRowBindCount; ++r) {
+    if (bm.row_path(r).empty() || bm.row_key(r) != 0)
+      continue;
+    MenuTarget t;
+    FixedString<200> problem;
+    auto ps = problem.sink();
+    if (const MenuItem* it = resolve_menu_item(bm.row_path(r), t, ps))
+      bm.set_row_key(r, it->key);
+  }
+  g_keys_found_version = bm.rows_version();
+}
+
 void menu_rows_frame(MenuSystem& ms) noexcept {
+  find_row_keys();
   sync_rebind_page();
   if (ms.picking_row() && ms.current_page() == g_rebind_page)
     ms.set_picking_row(false);
@@ -89,25 +115,26 @@ void toggle_menu_row(BindManager& bm, MenuSystem& ms) noexcept {
     render::post_noticef("taken off rebind commands: %s", was.c_str());
     return;
   }
+  const MenuItem& it = p->items[p->cursor];
   FixedString<kRowPathMax> path;
   auto ps = path.sink();
-  if (!menu_item_runnable(p->items[p->cursor]).empty() || !menu_row_path(p->cursor, ps)) {
+  if (it.key == 0 || !menu_item_runnable(it).empty() || !menu_row_path(p->cursor, ps)) {
     render::post_notice("can't add this row to rebind commands");
     return;
   }
-  const int row = bm.row_for_path(path.view());
-  if (row >= 0 && bm.row_path(static_cast<usize>(row)) == path.view()) {
+  if (const int row = bm.row_of_key(it.key); row >= 0) {
     bm.set_row(static_cast<usize>(row), kBindNone, {});
     sync_rebind_page();
     render::post_noticef("taken off rebind commands: %s", path.c_str());
     return;
   }
+  const int row = bm.free_row();
   if (row < 0) {
     render::post_noticef("rebind commands has %d menu rows already: take one off first",
                          static_cast<int>(kRowBindCount));
     return;
   }
-  bm.set_row(static_cast<usize>(row), kBindNone, path.view());
+  bm.set_row(static_cast<usize>(row), kBindNone, path.view(), it.key);
   sync_rebind_page();
   render::post_noticef("added to rebind commands: %s", path.c_str());
 }
@@ -131,7 +158,10 @@ void run_menu_rows(const BindManager& bm) noexcept {
     const FixedString<kRowPathMax> path(bm.row_path(r));
     FixedString<200> problem;
     auto ps = problem.sink();
-    if (!run_menu_path(path.view(), ps))
+    const MenuItem* it = find_menu_key(bm.row_key(r), g_row_spots[r].page, g_row_spots[r].index);
+    if (!it)
+      render::post_noticef("%s: not in the menu now", path.c_str());
+    else if (!run_menu_item(*it, ps))
       render::post_noticef("%s: %s", path.c_str(), problem.c_str());
   }
 }

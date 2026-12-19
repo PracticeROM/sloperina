@@ -379,8 +379,29 @@ bool menu_chain_path(std::span<const u16> stack, usize index, StringSink& out) n
 bool run_menu_path(std::string_view path, StringSink& problem) noexcept {
   MenuTarget t;
   const MenuItem* it = resolve_menu_item(path, t, problem);
-  if (!it)
-    return false;
+  return it && run_menu_item(*it, problem);
+}
+
+MenuItem* find_menu_key(u64 key, u16& page, usize& index) noexcept {
+  auto& ms = menu_system();
+  if (key == 0)
+    return nullptr;
+  if (MenuPage* p = ms.page(page); p && index < p->items.size() && p->items[index].key == key)
+    return &p->items[index];  // where it was last time
+  for (u16 id = 0; MenuPage* p = ms.page(id); ++id) {
+    for (usize i = 0; i < p->items.size(); ++i) {
+      if (p->items[i].key == key) {
+        page = id;
+        index = i;
+        return &p->items[i];
+      }
+    }
+  }
+  return nullptr;
+}
+
+bool run_menu_item(const MenuItem& it_ref, StringSink& problem) noexcept {
+  const MenuItem* it = &it_ref;
   if (const auto why = menu_item_runnable(*it); !why.empty()) {
     problem.cat(why);
     return false;

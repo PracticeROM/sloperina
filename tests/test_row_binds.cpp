@@ -171,20 +171,44 @@ void test_chords_fire_rows() {
   bm.reset_defaults();
 }
 
-void test_row_for_path() {
+// Rows are known by key: the same row gets the same key when the menu is built again, rows of the
+// same label on a page differ, and a free slot is the first without a path.
+void test_row_keys() {
+  build_menu();
+  auto& ms = menu_system();
+  const MenuPage* warps = ms.page(g_warps);
+  const u64 forest = warps->items[0].key;
+  const u64 forest2 = warps->items[1].key;  // "Kokiri  Forest": another label, another key
+  const u64 magic = ms.page(g_cheats)->items[1].key;
+  assert(forest != 0 && forest2 != 0 && magic != 0 && forest != forest2 && forest != magic);
+  MenuTarget t;
+  FixedString<200> problem;
+  auto ps = problem.sink();
+  assert(resolve_menu_item("warps/kokiri forest#2", t, ps)->key == forest2);
+  build_menu();
+  assert(ms.page(g_warps)->items[0].key == forest && ms.page(g_cheats)->items[1].key == magic);
+  const u16 loose = *ms.create_page("loose");  // opened by no row of the top menu: no keys
+  ms.rebuild_page(loose, [](MenuBuilder& b) noexcept { b.action("thing", []() noexcept {}); });
+  assert(ms.page(loose)->items[0].key == 0);
+
+  u16 page = 0;
+  usize index = 0;
+  assert(find_menu_key(magic, page, index) == &ms.page(g_cheats)->items[1] && page == g_cheats && index == 1);
+  assert(!find_menu_key(12345, page, index));
+
   auto& bm = binds();
   clear_rows();
-  assert(bm.row_for_path("a") == 0);
-  bm.set_row(0, *parse_bind("L"), "a");
-  bm.set_row(1, *parse_bind("R"), "b");
-  assert(bm.row_for_path("b") == 1);
-  assert(bm.row_for_path("c") == 2);
-  for (usize r = 0; r < kRowBindCount; ++r)
-    bm.set_row(r, *parse_bind("L"), r == 1 ? "b" : "x");
-  assert(bm.row_for_path("c") == -1);
-  assert(bm.row_for_path("b") == 1);
-  bm.set_row(5, kBindNone, {});
-  assert(bm.row_for_path("c") == 5);
+  assert(bm.free_row() == 0);
+  bm.set_row(0, *parse_bind("L"), "cheats/infinite magic", magic);
+  bm.set_row(1, kBindNone, "warps/kokiri forest", forest);
+  assert(bm.row_of_key(forest) == 1 && bm.row_of_key(magic) == 0 && bm.row_of_key(forest2) == -1);
+  assert(bm.free_row() == 2 && bm.row_of_key(0) == -1);
+  bm.set_row(1, kBindNone, {}, forest);  // freed: its key goes too
+  assert(bm.row_of_key(forest) == -1 && bm.row_key(1) == 0);
+  bm.set_row(2, kBindNone, "typed/by hand");  // a path without a key until found
+  assert(bm.row_key(2) == 0);
+  bm.set_row_key(2, forest2);
+  assert(bm.row_of_key(forest2) == 2);
   clear_rows();
 }
 
@@ -208,7 +232,7 @@ void test_recording_rows() {
   // added: unbound, a free slot no more
   bm.set_row(0, kBindNone, "cheats/infinite magic");
   assert(bm.row_path(0) == "cheats/infinite magic" && bm.row_bind(0) == kBindNone);
-  assert(bm.row_for_path("warps/places") == 1);
+  assert(bm.free_row() == 1);
   const u32 version = bm.rows_version();
 
   // a free slot isn't recorded
@@ -372,7 +396,7 @@ int main() {
   test_runnable();
   test_run_path();
   test_chords_fire_rows();
-  test_row_for_path();
+  test_row_keys();
   test_recording_rows();
   test_picking();
   test_names_and_refusals();

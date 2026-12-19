@@ -188,8 +188,9 @@ struct LoadExtras {
   i32 frame_advance_button = 0;
 };
 
-// The menu rows added to rebind commands: row_bind_<n>_path=the row's path and row_bind_<n>=its
-// buttons ("unbound" too), for the rows in use.
+// The menu rows added to rebind commands, for the rows in use: row_bind_<n>=its buttons ("unbound"
+// too), row_bind_<n>_path=its row's path (shown, and found again by when it has no key) and
+// row_bind_<n>_row=its row's key (MenuItem::key, 16 hex digits).
 void visit_row_binds(SettingsVisitor& v) noexcept {
   auto& bm = binds();
   for (usize r = 0; r < kRowBindCount; ++r) {
@@ -197,13 +198,32 @@ void visit_row_binds(SettingsVisitor& v) noexcept {
     key.cat("row_bind_", r + 1);
     FixedString<32> path_key(key.view());
     path_key.cat("_path");
+    FixedString<32> row_key(key.view());
+    row_key.cat("_row");
     if (v.is_loading()) {
       const auto keys = v.read(key.view()).and_then([](std::string_view b) noexcept { return parse_bind(b); });
       const auto path = v.read(path_key.view());  // written by hand: as paths match it
-      bm.set_row(r, keys.value_or(kBindNone), path ? plain_path(*path).view() : std::string_view{});
+      u64 row = 0;
+      const std::string_view hex = v.read(row_key.view()).value_or(std::string_view{});
+      for (const char c : hex) {
+        const int d = c >= '0' && c <= '9'   ? c - '0'
+                      : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                      : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                             : -1;
+        if (d < 0)
+          break;
+        row = row << 4 | static_cast<u64>(d);
+      }
+      bm.set_row(r, keys.value_or(kBindNone), path ? plain_path(*path).view() : std::string_view{}, row);
     } else if (!bm.row_path(r).empty()) {
       v.write(key.view(), format_bind(bm.row_bind(r), false).view());
       v.write(path_key.view(), bm.row_path(r));
+      if (const u64 row = bm.row_key(r); row != 0) {
+        FixedString<20> hex;
+        for (int shift = 60; shift >= 0; shift -= 4)
+          hex.push_back("0123456789abcdef"[(row >> shift) & 0xFu]);
+        v.write(row_key.view(), hex.view());
+      }
     }
   }
 }

@@ -16,7 +16,9 @@ void build_rebind_commands(MenuBuilder& rb) noexcept;
 void add_menu_rows_item(MenuBuilder& settings) noexcept;
 // The rebind page built again if the menu rows changed since it was (added, taken off, rebound).
 void sync_rebind_page() noexcept;
-// Every frame before the menu takes its buttons: the page in step; adding ends back on it.
+// The keys of menu rows known only by path (typed in settings.ini) looked for, once per change.
+void find_row_keys() noexcept;
+// Every frame before the menu takes its buttons: keys found, the page in step; adding ends back on it.
 void menu_rows_frame(MenuSystem& ms) noexcept;
 
 // The selected row added to rebind commands, or taken off it if it's there (a menu row's own bind row

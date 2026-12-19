@@ -496,10 +496,10 @@ bool verb_open(std::string_view args, StringSink& out) noexcept {
 }
 
 // "menu": where the menu on screen is, and the item under the cursor.
-// The path of the row a script names, as the menu writes it ("~/x", "@7", "name#1" made plain); false,
-// with why in `out`, if it names no row that can be added.
-bool addable_path(std::string_view verb, std::string_view text, FixedString<kRowPathMax>& path,
-                  StringSink& out) noexcept {
+// The row a script names, its key and its path as the menu writes it ("~/x", "@7", "name#1" made
+// plain); false, with why in `out`, if it names no row that can be added.
+bool addable_row(std::string_view verb, std::string_view text, u64& key, FixedString<kRowPathMax>& path,
+                 StringSink& out) noexcept {
   MenuTarget t;
   FixedString<200> problem;
   auto ps = problem.sink();
@@ -510,30 +510,26 @@ bool addable_path(std::string_view verb, std::string_view text, FixedString<kRow
     return fail(out, verb, why);
   path.clear();
   auto pk = path.sink();
-  if (!menu_chain_path(t.chain.span(), static_cast<usize>(t.index), pk))  // as the menu writes it
+  if (it->key == 0 || !menu_chain_path(t.chain.span(), static_cast<usize>(t.index), pk))
     return fail(out, verb, "no path from the top menu");
+  key = it->key;
   return true;
 }
 
-// The menu row added for `path`; -1 if none is.
-int added_row(std::string_view path) noexcept {
-  const int r = binds().row_for_path(path);
-  return r >= 0 && binds().row_path(static_cast<usize>(r)) == path ? r : -1;
-}
-
-// The menu row added for the row a script names: by the menu's own path when it names a row now, else
-// as written (a row that's gone); -1 if none is.
+// The menu row added for the row a script names: by its row's key when it names a row now, else by
+// the path as written (a row that's gone); -1 if none is.
 int added_row_named(std::string_view text) noexcept {
   MenuTarget t;
   FixedString<200> problem;
   auto ps = problem.sink();
-  if (resolve_menu_item(text, t, ps)) {
-    FixedString<kRowPathMax> path;
-    auto pk = path.sink();
-    if (menu_chain_path(t.chain.span(), static_cast<usize>(t.index), pk))
-      return added_row(path.view());
+  if (const MenuItem* it = resolve_menu_item(text, t, ps); it && it->key != 0)
+    return binds().row_of_key(it->key);
+  const auto path = plain_path(text);
+  for (usize r = 0; r < kRowBindCount; ++r) {
+    if (!binds().row_path(r).empty() && binds().row_path(r) == path.view())
+      return static_cast<int>(r);
   }
-  return added_row(plain_path(text).view());
+  return -1;
 }
 
 void row_line(usize r, StringSink& out) noexcept {
@@ -542,15 +538,16 @@ void row_line(usize r, StringSink& out) noexcept {
 
 // addrow <path>: the row added to rebind commands (unbound), as "add menu rows to rebind" does.
 bool verb_addrow(std::string_view args, StringSink& out) noexcept {
+  u64 key = 0;
   FixedString<kRowPathMax> path;
-  if (!addable_path("addrow", args, path, out))
+  if (!addable_row("addrow", args, key, path, out))
     return false;
-  int r = added_row(path.view());
+  int r = binds().row_of_key(key);
   if (r < 0) {
-    r = binds().row_for_path(path.view());
+    r = binds().free_row();
     if (r < 0)
       return fail(out, "addrow", "every menu row of rebind commands is in use");
-    binds().set_row(static_cast<usize>(r), kBindNone, path.view());
+    binds().set_row(static_cast<usize>(r), kBindNone, path.view(), key);
     sync_rebind_page();
   }
   row_line(static_cast<usize>(r), out);
@@ -580,7 +577,7 @@ bool verb_bindrow(std::string_view args, StringSink& out) noexcept {
   if (r < 0)
     return fail(out, "bindrow", "not in rebind commands (addrow adds it)");
   const FixedString<kRowPathMax> path(binds().row_path(static_cast<usize>(r)));
-  binds().set_row(static_cast<usize>(r), *keys, path.view());
+  binds().set_row(static_cast<usize>(r), *keys, path.view(), binds().row_key(static_cast<usize>(r)));
   sync_rebind_page();
   row_line(static_cast<usize>(r), out);
   return true;
