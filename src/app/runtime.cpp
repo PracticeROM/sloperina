@@ -294,6 +294,12 @@ void build_settings(MenuBuilder& sub) noexcept {
   sub.setting_toggle("remote control", cs.remote_control)
       .hint("run the scripts a tool writes to sloperinaGZ/remote/cmd.txt on the SD card (tools/remote.py)")
       .log_label("remote control:");
+  sub.setting_toggle("high precision status", cs.high_precision_status)
+      .hint("status and trace give Link's numbers in full (9 digits: a place reads back), not 3")
+      .log_label("high precision status:");
+  sub.setting_toggle("high precision watch", cs.high_precision_watch)
+      .hint("the watches' x, y, z, speeds and angles in full (9 digits: a place reads back)")
+      .log_label("high precision watch:");
 }
 
 void build_about(MenuBuilder& about) noexcept {

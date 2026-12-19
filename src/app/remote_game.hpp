@@ -7,8 +7,8 @@
 #include "core/types.hpp"
 #include "game/actors.hpp"
 
-// Game state read by remote scripts: the conditions of "wait until" / "repeat until" and the
-// per-frame "trace" line.
+// Game state read by remote scripts: the conditions of "wait until" / "repeat until" / "while" and
+// the per-frame "trace" line.
 namespace gz::app::remote {
 
 enum class Until : u8 {
@@ -28,7 +28,12 @@ enum class Until : u8 {
   Still,
   Value,
   Wheel,
+  Link,
 };
+
+// One of Link's own numbers, compared with a number (the readings status shows).
+enum class LinkField : u8 { X, Y, Z, Facing, Vy, Hs, Act, Ground };
+enum class Compare : u8 { Lt, Le, Gt, Ge, Eq };
 
 struct Condition {
   Until kind = Until::None;
@@ -38,6 +43,9 @@ struct Condition {
   Vec3 from{};             // moved: Link's position when the condition was parsed
   i32 still_for = 0;       // still: frames in a row with control and Link at rest
   i32 zr = 0;              // zr: the item wanted on ZR
+  LinkField field = LinkField::X;  // Link: which of Link's readings
+  Compare op = Compare::Eq;        // link: how it's compared
+  f32 value = 0.0f;                // link: what it's compared with
 };
 
 inline constexpr i32 kUntilDefaultFrames = 1800;

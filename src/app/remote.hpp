@@ -64,9 +64,10 @@ struct RemoteWait {
 //
 // A script is kept between frames: "wait <frames>", "wait until <condition>", "talk", "choose",
 // "pause", "step", "run" and the verbs that wait (place, spawn, title) leave the rest of the script
-// for later frames, and "repeat <n>" / "repeat until <condition>" ... "end" blocks loop. At most
-// kLinesPerTick lines run per call so a long script never stalls the game. While frame advance
-// holds the game, tick() is called with `held` set: only "step" and "run" let frames through.
+// for later frames, and "repeat <n>" / "repeat until <condition>" / "while <condition>" ... "end"
+// blocks loop. At most kLinesPerTick lines run per call so a long script never stalls the game.
+// While frame advance holds the game, tick() is called with `held` set: only "step" and "run" let
+// frames through.
 class RemoteController {
  public:
   static constexpr usize kScriptMax = 65536;
@@ -116,9 +117,10 @@ class RemoteController {
   struct RepeatFrame {
     u32 cursor = 0;
     u32 line_no = 0;
-    i32 left = 0;     // repeat: rounds still to go; repeat until: the most rounds
-    i32 rounds = 0;   // repeat until: rounds so far
-    bool until = false;
+    i32 left = 0;     // repeat: rounds still to go; repeat until / while: the most rounds
+    i32 rounds = 0;   // repeat until / while: rounds so far
+    bool until = false;  // repeat until / while (a condition checked at the end)
+    bool while_loop = false;  // while: the lines go on while the condition holds (repeat until: until it does)
   };
 
   // talk: A through the message windows; choose: the cursor to option `choose`, then A.
@@ -147,7 +149,7 @@ class RemoteController {
   bool waiting(bool held) noexcept;
   void game_frame() noexcept;
   void stop_script() noexcept;
-  // Handles "repeat" / "repeat until" / "end"; returns false for any other line.
+  // Handles "repeat" / "repeat until" / "while" / "end"; returns false for any other line.
   bool run_control_line(std::string_view verb, std::string_view args, StringSink& out,
                         bool& ok) noexcept;
   // The script verbs that wait or change how the script runs; each returns whether it worked.

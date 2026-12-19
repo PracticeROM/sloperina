@@ -688,21 +688,26 @@ bool RemoteController::dispatch_line(std::string_view raw, StringSink& out) noex
 bool RemoteController::run_control_line(std::string_view verb, std::string_view args,
                                         StringSink& out, bool& ok) noexcept {
   ok = true;
-  if (iequals(verb, "repeat") && starts_word(args, "until")) {
+  const bool while_loop = iequals(verb, "while");
+  if (while_loop || (iequals(verb, "repeat") && starts_word(args, "until"))) {
+    // while <condition> [max <rounds>] ... end: the lines between while the condition holds, or
+    // repeat until <condition> [max <rounds>] ... end: until it does
     std::string_view rest = args;
-    (void)take_word(rest);
+    if (!while_loop)
+      (void)take_word(rest);  // the word "until"
     i32 max = remote::kUntilDefaultRounds;
     if (repeat_depth_ >= kRepeatDepth) {
-      ok = reply_err(out, "repeat: more than ", kRepeatDepth, " inside one another");
+      ok = reply_err(out, while_loop ? "while" : "repeat", ": more than ", kRepeatDepth,
+                     " inside one another");
       return true;
     }
     if (!remote::parse_condition(rest, repeat_conds_[repeat_depth_], max)) {
-      out.cat("err: repeat until: ");
+      out.cat("err: ", while_loop ? "while: " : "repeat until: ");
       remote::condition_usage(out, "rounds (100 unless said)");
       ok = false;
       return true;
     }
-    repeats_[repeat_depth_++] = RepeatFrame{cursor_, line_no_, max, 0, true};
+    repeats_[repeat_depth_++] = RepeatFrame{cursor_, line_no_, max, 0, true, while_loop};
     return true;
   }
   if (iequals(verb, "repeat")) {
@@ -715,7 +720,7 @@ bool RemoteController::run_control_line(std::string_view verb, std::string_view 
       ok = reply_err(out, "repeat: more than ", kRepeatDepth, " inside one another");
       return true;
     }
-    repeats_[repeat_depth_++] = RepeatFrame{cursor_, line_no_, *n, 0, false};
+    repeats_[repeat_depth_++] = RepeatFrame{cursor_, line_no_, *n, 0, false, false};
     return true;
   }
   if (iequals(verb, "end")) {
@@ -725,12 +730,18 @@ bool RemoteController::run_control_line(std::string_view verb, std::string_view 
     }
     RepeatFrame& top = repeats_[repeat_depth_ - 1];
     if (top.until) {
+      // until: the loop goes on until the condition holds; while: until it stops
+      const bool holds = remote::condition_met(repeat_conds_[repeat_depth_ - 1]);
+      const bool done = top.while_loop ? !holds : holds;
       ++top.rounds;
-      if (remote::condition_met(repeat_conds_[repeat_depth_ - 1])) {
-        out.cat("until met after ", top.rounds, " rounds\n");
+      if (done) {
+        out.cat(top.while_loop ? "while: it stopped after " : "until met after ", top.rounds,
+                " rounds\n");
         --repeat_depth_;
       } else if (top.rounds >= top.left) {
-        ok = reply_err(out, "until: not met after ", top.rounds, " rounds");
+        ok = reply_err(out,
+                       top.while_loop ? "while: still holding after " : "until: not met after ",
+                       top.rounds, " rounds");
         --repeat_depth_;
       } else {
         cursor_ = top.cursor;
@@ -816,7 +827,7 @@ void RemoteController::emit_reply(bool ok, std::string_view reply) noexcept {
 }
 
 void RemoteController::trace_line() noexcept {
-  FixedString<256> text;
+  FixedString<320> text;
   auto sink = text.sink();
   remote::trace_text(sink);
   std::array<char, kResultMax> buf{};

@@ -3,9 +3,11 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 
 #include "app/remote_args.hpp"
 #include "app/remote_menu.hpp"
+#include "app/settings.hpp"
 #include "app/ui/menu.hpp"
 #include "features/scene/warp.hpp"
 #include "game/actors.hpp"
@@ -22,15 +24,30 @@ constexpr i32 kStillFrames = 8;
 
 constinit std::array<game::ActorNear, kNearSearch> g_near{};
 
-// "vy=6.125 hs=5.000", or "vy=- hs=-" where Link's velocity isn't known.
-FixedString<48> motion_text(const game::LinkState& s) noexcept {
-  std::array<char, 48> buf{};
-  if (s.has_velocity)
-    std::snprintf(buf.data(), buf.size(), "vy=%.3f hs=%.3f", static_cast<double>(s.velocity.y),
-                  static_cast<double>(std::hypot(s.velocity.x, s.velocity.z)));
+// One of Link's numbers as status and trace print it, as settings > high precision status says: on,
+// the game's own f32, all of it (9 significant digits read back as the very number the game holds,
+// so a tool can compare a place or a speed with the one it asked for); off, the 3 decimals (1 for
+// the facing) a script written against the old text expects. The watches have a setting of their
+// own (watches.cpp).
+void number_text(f64 value, bool facing, char* buf, usize cap) noexcept {
+  if (core_settings().high_precision_status)
+    std::snprintf(buf, cap, "%.9g", value);
   else
+    std::snprintf(buf, cap, facing ? "%.1f" : "%.3f", value);
+}
+
+// "vy=6.125 hs=5", or "vy=- hs=-" where Link's velocity isn't known.
+FixedString<64> motion_text(const game::LinkState& s) noexcept {
+  std::array<char, 64> buf{};
+  if (s.has_velocity) {
+    std::array<char, 32> vy{}, hs{};
+    number_text(static_cast<f64>(s.velocity.y), false, vy.data(), vy.size());
+    number_text(std::hypot(s.velocity.x, s.velocity.z), false, hs.data(), hs.size());
+    std::snprintf(buf.data(), buf.size(), "vy=%s hs=%s", vy.data(), hs.data());
+  } else {
     std::snprintf(buf.data(), buf.size(), "vy=- hs=-");
-  return FixedString<48>(std::string_view(buf.data()));
+  }
+  return FixedString<64>(std::string_view(buf.data()));
 }
 
 // A menu item's value ("10 (bug)", "on", "250") is the one wanted: the whole of it, its number,
@@ -73,6 +90,91 @@ bool starts_with_digit(std::string_view s) noexcept {
   return !s.empty() && ((s.front() >= '0' && s.front() <= '9') || s.front() == '.');
 }
 
+// A number condition's field: the word, or nullopt if it isn't one of Link's readings.
+std::optional<LinkField> link_field_of(std::string_view word) noexcept {
+  if (iequals(word, "x"))
+    return LinkField::X;
+  if (iequals(word, "y"))
+    return LinkField::Y;
+  if (iequals(word, "z"))
+    return LinkField::Z;
+  if (iequals(word, "facing"))
+    return LinkField::Facing;
+  if (iequals(word, "vy"))
+    return LinkField::Vy;
+  if (iequals(word, "hs"))
+    return LinkField::Hs;
+  if (iequals(word, "act"))
+    return LinkField::Act;
+  if (iequals(word, "ground"))
+    return LinkField::Ground;
+  return std::nullopt;
+}
+
+// A number condition's comparison: the word, or nullopt if it isn't one.
+std::optional<Compare> compare_of(std::string_view word) noexcept {
+  if (word == "<")
+    return Compare::Lt;
+  if (word == "<=")
+    return Compare::Le;
+  if (word == ">")
+    return Compare::Gt;
+  if (word == ">=")
+    return Compare::Ge;
+  if (word == "=")
+    return Compare::Eq;
+  return std::nullopt;
+}
+
+bool compare_met(f32 now, Compare op, f32 want) noexcept {
+  switch (op) {
+    case Compare::Lt: return now < want;
+    case Compare::Le: return now <= want;
+    case Compare::Gt: return now > want;
+    case Compare::Ge: return now >= want;
+    case Compare::Eq: return now == want;
+  }
+  return false;
+}
+
+// One of Link's readings for a number condition: false where the game doesn't give it (as status
+// shows it: -1, or the velocity unknown).
+bool link_field_now(LinkField field, f32& out) noexcept {
+  if (field == LinkField::X || field == LinkField::Y || field == LinkField::Z) {
+    const auto pos = game::link_drawn_pos();
+    if (!pos.has_value())
+      return false;
+    out = field == LinkField::X ? pos->x : (field == LinkField::Y ? pos->y : pos->z);
+    return true;
+  }
+  const auto s = game::read_link_state();
+  switch (field) {
+    case LinkField::Facing: out = s.facing; return true;  // degrees, 0 = +z (0 too where unknown)
+    case LinkField::Vy:
+      if (!s.has_velocity)
+        return false;
+      out = s.velocity.y;
+      return true;
+    case LinkField::Hs:
+      if (!s.has_velocity)
+        return false;
+      out = std::hypot(s.velocity.x, s.velocity.z);
+      return true;
+    case LinkField::Act:
+      if (s.action < 0)
+        return false;
+      out = static_cast<f32>(s.action);
+      return true;
+    case LinkField::Ground:
+      if (s.ground < 0)
+        return false;
+      out = static_cast<f32>(s.ground);
+      return true;
+    default:
+      return false;
+  }
+}
+
 }  // namespace
 
 bool nearest_named(std::string_view name, f32 radius, game::ActorNear* out) noexcept {
@@ -111,10 +213,23 @@ bool parse_condition(std::string_view args, Condition& c, i32& max) noexcept {
   std::string_view rest = trim_ascii(args);
   c = Condition{};
   c.metres = 10.0f;
-  c.kind = until_kind(next_token(rest));
+  const std::string_view what = next_token(rest);
+  c.kind = until_kind(what);
   if (auto pos = game::link_drawn_pos(); pos.has_value())
     c.from = *pos;
   rest = trim_ascii(rest);
+
+  if (const auto field = link_field_of(what); field.has_value()) {
+    // <field> <op> <number>: Link's own number, as status shows it (100.5, -20)
+    c.kind = Until::Link;
+    c.field = *field;
+    const auto op = compare_of(next_token(rest));
+    const auto value = parse_decimal(next_token(rest));
+    if (!op || !value)
+      return false;
+    c.op = *op;
+    c.value = static_cast<f32>(*value);
+  }
 
   switch (c.kind) {
     case Until::None:
@@ -218,6 +333,10 @@ bool condition_met(Condition& c) noexcept {
       auto sink = now.sink();
       return menu_path_value(c.arg.view(), sink) && value_is(now.view(), c.want.view());
     }
+    case Until::Link: {
+      f32 now = 0.0f;
+      return link_field_now(c.field, now) && compare_met(now, c.op, c.value);
+    }
     case Until::None: break;
   }
   return true;
@@ -227,20 +346,24 @@ void condition_usage(StringSink& out, std::string_view max_what) noexcept {
   out.append(
       "control, dialog, nodialog, choice, event, noevent, paused, unpaused, wheel (the item wheel "
       "open, taking the stick), moved [metres] (somewhere else, with control), still (control and "
-      "at rest for 8 frames), zr <item number>, value <menu path> = <value>, map <name> (loaded) "
-      "or actor <name> [within <metres>], then max <");
+      "at rest for 8 frames), zr <item number>, value <menu path> = <value>, map <name> (loaded), "
+      "actor <name> [within <metres>], or x, y, z, facing, vy, hs, act, ground with < <= > >= = "
+      "and a number (the readings status shows), then max <");
   out.cat(max_what, ">\n");
 }
 
 void trace_text(StringSink& out) noexcept {
   const auto pos = game::link_drawn_pos().value_or(Vec3{});
   const auto s = game::read_link_state();
+  std::array<char, 32> y{}, x{}, z{};
+  number_text(static_cast<f64>(pos.y), false, y.data(), y.size());
+  number_text(static_cast<f64>(pos.x), false, x.data(), x.size());
+  number_text(static_cast<f64>(pos.z), false, z.data(), z.size());
   const auto motion = motion_text(s);
   reply_printf(out, true,
-               "t y=%.3f %s x=%.3f z=%.3f hand=%d zr=%d paused=%d lock=%d ground=%d act=%d wpn=%d",
-               static_cast<double>(pos.y), motion.c_str(), static_cast<double>(pos.x),
-               static_cast<double>(pos.z), s.hand, s.zr, game_paused() ? 1 : 0, s.lock, s.ground,
-               s.action, s.weapon);
+               "t y=%s %s x=%s z=%s hand=%d zr=%d paused=%d lock=%d ground=%d act=%d wpn=%d",
+               y.data(), motion.c_str(), x.data(), z.data(), s.hand, s.zr, game_paused() ? 1 : 0,
+               s.lock, s.ground, s.action, s.weapon);
 }
 
 void status_text(StringSink& out, bool held) noexcept {
@@ -281,17 +404,21 @@ void status_text(StringSink& out, bool held) noexcept {
     screen = "-";
   static constexpr std::array<const char*, 3> kWheel{"closed", "opening", "open"};
   const i32 wheel = game::wheel_phase();
+  std::array<char, 32> x{}, y{}, z{}, facing{};
+  number_text(static_cast<f64>(pos.x), false, x.data(), x.size());
+  number_text(static_cast<f64>(pos.y), false, y.data(), y.size());
+  number_text(static_cast<f64>(pos.z), false, z.data(), z.size());
+  number_text(static_cast<f64>(s.facing), true, facing.data(), facing.size());
   // whole, as long as they are: a line too long for the reply loses its end
   reply_printf(out, true,
-               "screen=%.*s wheel=%s dialog=%s msg=%s event=%s frame=%u map=%s link=%s x=%.3f "
-               "y=%.3f z=%.3f facing=%.1f %s hand=%d zr=%d lock=%d ground=%d act=%d wpn=%d "
+               "screen=%.*s wheel=%s dialog=%s msg=%s event=%s frame=%u map=%s link=%s x=%s "
+               "y=%s z=%s facing=%s %s hand=%d zr=%d lock=%d ground=%d act=%d wpn=%d "
                "held=%d menu=%d game_paused=%d warp=%s",
                pf_len(screen), screen.data(), wheel >= 0 && wheel <= 2 ? kWheel[wheel] : "-",
                dialog.data(), d.msg.empty() ? "-" : d.msg.c_str(), event.c_str(),
                static_cast<unsigned>(game::frame_counter()), map.c_str(), at ? "yes" : "no",
-               static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z),
-               static_cast<double>(s.facing), motion.c_str(), s.hand, s.zr, s.lock, s.ground,
-               s.action, s.weapon, held ? 1 : 0, menu_system().is_open() ? 1 : 0,
+               x.data(), y.data(), z.data(), facing.data(), motion.c_str(), s.hand, s.zr, s.lock,
+               s.ground, s.action, s.weapon, held ? 1 : 0, menu_system().is_open() ? 1 : 0,
                game_paused() ? 1 : 0, warp.c_str());
 }
 
