@@ -222,6 +222,18 @@ void set_item(const TextPanel& panel, usize row, GRow& g) noexcept {
     g.kind = kLine;
 }
 
+void get_menu_position(MenuPosition position, i32& x, i32& y) noexcept {
+  switch (position) {
+    case MenuPosition::UnderDPad:   x =  35; y = 345; break;
+    case MenuPosition::UnderItem:   x = 965; y = 345; break;
+    case MenuPosition::TopLeft:     x =  20; y =  40; break;
+    case MenuPosition::TopRight:    x = 980; y =  40; break;
+    case MenuPosition::BottomLeft:  x =  20; y = 960; break;
+    case MenuPosition::BottomRight: x = 980; y = 960; break;
+    default:                        x = 500; y = 500; break;
+  }
+}
+
 // The numbers that form columns, by their first cell.
 bool is_numeric_run(const char* s, int n) noexcept {
   bool digit = false;
@@ -1611,10 +1623,13 @@ void draw_menu_moving(const TextPanel& panel, f32 x, f32 y, f32 w, f32 h, f32 va
 
 // The menu's rows (gz's grid: the title, a gap, items, a gap and the hint, each counted as the tallest
 // row) that fit between its top and the margin at this scale.
-i32 menu_rows_for(i32 area_h, f32 fp) noexcept {
+i32 menu_rows_for(i32 area_h, f32 fp, MenuPosition position) noexcept {
+  i32 x = 0, y = 0;
+  get_menu_position(position, x, y);
+  
   const i32 scale = static_cast<i32>(fp * static_cast<f32>(kScaleOne) + 0.5f);
-  const i32 menu_y = area_h * kMenuYPermille / 1000;
   const i32 margin = 8 * scale / kScaleOne;
+  const i32 menu_y = (position >= MenuPosition::NOT_CENTERED) ? (area_h * y / 1000) : (margin * 2);
   const i32 space = area_h - menu_y - margin;
   f32 f = static_cast<f32>(space) * kScaleOne / static_cast<f32>(scale) - 2.0f * kMenuPadFp - 2.0f * kMenuEdgeY -
           kRowFp[kGap].height - kGuideFp;
@@ -1683,12 +1698,22 @@ void emit_menu_panel_gpu(const TextPanel& panel, i32 tex_w, i32 tex_h) noexcept 
 
   // the box: at gz's place for the menu, kept inside the margin
   const i32 margin = 8 * g_scale / kScaleOne;
-  const i32 x = tex_w * kMenuXPermille / 1000, y = tex_h * kMenuYPermille / 1000;
+  i32 px = 0, py = 0;
+  get_menu_position(panel.menu_position, px, py);
+  i32 x = (tex_w * px / 1000);
+  i32 y = (tex_h * py / 1000);
+  
+  
+  // const i32 x = tex_w * kMenuXPermille / 1000, y = tex_h * kMenuYPermille / 1000;
   i32 w = size.w, h = size.h;
-  w = std::min(w, tex_w - x - margin);
-  h = std::min(h, tex_h - y - margin);
+  w = std::min(w, tex_w - margin);
+  h = std::min(h, tex_h - margin);
   if (w <= 0 || h <= 0)
     return;
+  x -= w * px / 1000;
+  if (panel.menu_position < MenuPosition::NOT_CENTERED) 
+    y -= h * py / 1000;
+    
   f32 bw = static_cast<f32>(w), bh = static_cast<f32>(h);
   const u64 now = platform::monotonic_ticks();
   menu_box_size(panel, bw, bh, now, bw, bh);
