@@ -319,6 +319,31 @@ int main() {
   out_has(" 3 ok check = off\n");
   assert(!magic);
 
+  // Menu rows in rebind commands, as "add menu rows" and L on their rows make them.
+  for (usize r = 0; r < kRowBindCount; ++r)
+    binds().set_row(r, kBindNone, {});
+  run_script("addrow Cheats / Infinite Magic\nrowbinds\nbindrow cheats/infinite magic = R + d-up\n"
+             "addrow cheats\naddrow cheats/nothing\nbindrow cheats/infinite magic = nonsense\n"
+             "bindrow cheats/infinite magic\nbindrow close = zl\naddrow cheats/infinite magic\n");
+  out_has(" 1 ok row 1 = unbound  cheats/infinite magic\n");
+  out_has(" 2 | row 1 = unbound  cheats/infinite magic\n");
+  out_has(" 2 ok 1 of 16 menu rows in rebind commands\n");
+  out_has(" 3 ok row 1 = R + d-up  cheats/infinite magic\n");
+  out_has(" 4 err addrow: a menu: name a row in it\n");
+  out_has(" 5 err addrow: no \"nothing\" in cheats\n");
+  out_has(" 6 err bindrow: buttons:");
+  out_has(" 7 err bindrow: bindrow <menu path> = <buttons> (or unbound)\n");
+  out_has(" 8 err bindrow: not in rebind commands (addrow adds it)\n");
+  out_has(" 9 ok row 1 = R + d-up  cheats/infinite magic\n");  // already there: as it was
+  assert(binds().row_bind(0) == *parse_bind("R + d-up") && binds().row_path(0) == "cheats/infinite magic");
+  run_script("bindrow cheats/infinite magic = unbound\ndroprow cheats/infinite magic\ndroprow cheats/infinite magic\n"
+             "rowbinds\n");
+  out_has(" 1 ok row 1 = unbound  cheats/infinite magic\n");
+  out_has(" 2 ok row 1 taken off\n");
+  out_has(" 3 err droprow: not in rebind commands\n");
+  out_has(" 4 ok 0 of 16 menu rows in rebind commands\n");
+  assert(binds().row_path(0).empty());
+
   // onerr stop: the first failing line ends the script (and what it waits for); onerr go: on.
   run_script("onerr STOP\necho a\nwait until\necho b\n");
   out_has(" 1 ok onerr STOP\n");

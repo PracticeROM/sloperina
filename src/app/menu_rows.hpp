@@ -1,0 +1,27 @@
+#pragma once
+
+#include "app/binds.hpp"
+#include "app/ui/menu.hpp"
+
+// Menu rows in settings > rebind commands: any row of the menu that does something, added there by
+// its path (app/menu_path.hpp) and given buttons like a command; with the menu closed they choose it.
+namespace gz::app {
+
+class MenuBuilder;
+
+// settings > rebind commands: the commands, then "add menu rows" and the rows added.
+void build_rebind_commands(MenuBuilder& rb) noexcept;
+// The rebind page built again if the menu rows changed since it was (added, taken off, rebound).
+void sync_rebind_page() noexcept;
+// Every frame before the menu takes its buttons: the page in step; adding ends back on it.
+void menu_rows_frame(MenuSystem& ms) noexcept;
+
+// The selected row added to rebind commands, or taken off it if it's there (a menu row's own bind row
+// there too).
+void toggle_menu_row(BindManager& bm, MenuSystem& ms) noexcept;
+// While adding menu rows, L on a row that isn't a menu or return adds it (or takes it off).
+bool picks_menu_row(const BindManager& bm, MenuSystem& ms) noexcept;
+// With the menu closed: the rows whose buttons were pressed this frame chosen, as L on them would.
+void run_menu_rows(const BindManager& bm) noexcept;
+
+}  // namespace gz::app

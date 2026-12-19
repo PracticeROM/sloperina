@@ -148,11 +148,56 @@ void test_legacy_migration_and_clamping() {
   assert(value_of(fs.read_text(kSettingsPath), "language") == "en");
 }
 
+// Menu rows in rebind commands: two lines a row in use (its buttons, its path), none for a free one; read
+// back as written.
+// A change to them saves with the menu open, as a bind's does.
+void test_row_binds_round_trip() {
+  test::FakeFileSystem fs;
+  assert(load_settings(fs).has_value());
+  for (usize r = 0; r < kRowBindCount; ++r)
+    binds().set_row(r, kBindNone, {});
+  binds().set_row(0, *parse_bind("R + d-up"), "cheats/infinite magic");
+  binds().set_row(3, *parse_bind("ZL"), "warps/places/overworld (child)/kokiri forest#2");
+  run_frames(fs, 120, true);
+  const auto text = fs.read_text(kSettingsPath);
+  assert(value_of(text, "row_bind_1") == "R + d-up");
+  assert(value_of(text, "row_bind_1_path") == "cheats/infinite magic");
+  assert(value_of(text, "row_bind_4") == "ZL");
+  assert(value_of(text, "row_bind_4_path") == "warps/places/overworld (child)/kokiri forest#2");
+  assert(!value_of(text, "row_bind_2").has_value() && !value_of(text, "row_bind_2_path").has_value());
+
+  for (usize r = 0; r < kRowBindCount; ++r)
+    binds().set_row(r, kBindNone, {});
+  assert(load_settings(fs).has_value());
+  assert(binds().row_bind(0) == *parse_bind("R + d-up"));
+  assert(binds().row_path(0) == "cheats/infinite magic");
+  assert(binds().row_bind(3) == *parse_bind("ZL"));
+  assert(binds().row_path(1).empty());
+
+  // freed: its lines go
+  binds().set_row(0, kBindNone, {});
+  run_frames(fs, 120, true);
+  assert(!value_of(fs.read_text(kSettingsPath), "row_bind_1").has_value());
+
+  // a path without buttons, or with buttons that don't parse: added, unbound; buttons alone: nothing
+  put(fs, kSettingsPath, "row_bind_2_path=cheats/x\nrow_bind_5=nonsense\nrow_bind_5_path=cheats/y\nrow_bind_9=L\n"
+                         "row_bind_7=L\nrow_bind_7_path= Cheats / Infinite  Magic\n");
+  for (usize r = 0; r < kRowBindCount; ++r)
+    binds().set_row(r, kBindNone, {});
+  assert(load_settings(fs).has_value());
+  assert(binds().row_path(1) == "cheats/x" && binds().row_bind(1) == kBindNone);  // added, unbound
+  assert(binds().row_path(4) == "cheats/y" && binds().row_bind(4) == kBindNone);
+  assert(binds().row_path(8).empty() && binds().row_bind(8) == kBindNone);  // buttons, no row
+  assert(binds().row_path(6) == "cheats/infinite magic");  // as the menu names it
+  binds().reset_defaults();
+}
+
 }  // namespace
 
 int main() {
   test_round_trip_and_debounce();
   test_legacy_migration_and_clamping();
+  test_row_binds_round_trip();
   std::printf("test_settings: all checks passed\n");
   return 0;
 }

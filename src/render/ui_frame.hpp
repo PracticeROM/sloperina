@@ -55,6 +55,7 @@ struct RowMeta {
   u8 indent = 0;
   bool selected = false;
   bool plain = false;       // For Line/Normal: normal white vs dim
+  bool dim = false;         // any row drawn dim (not when selected)
   bool is_choice = false;   // Draws < value > chevrons around value
   bool grid = false;        // Monospace grid alignment (memory viewer, OSK, watches)
   bool shifted = false;     // a line under a heading, indented as the items under it are

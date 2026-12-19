@@ -58,6 +58,7 @@ enum class Command : u8 {
   MenuLeft,
   MenuRight,
   MenuSelect,
+  BindRow,
   FrameAdvance,
   FrameRun,
   SavePos,
@@ -84,6 +85,13 @@ enum class Command : u8 {
 };
 
 inline constexpr usize kCommandCount = std::to_underlying(Command::Count);
+
+// Menu rows added to the rebind menu: each is a menu row, named by its path from the top menu
+// (app/menu_path.hpp), whose buttons choose it as select on it would, with the menu closed. Their
+// slots come after the commands' in BindManager.
+inline constexpr usize kRowBindCount = 16;
+inline constexpr usize kRowPathMax = 200;
+inline constexpr usize kBindSlotCount = kCommandCount + kRowBindCount;
 
 struct CommandMeta {
   Command id;
@@ -117,6 +125,8 @@ inline constexpr std::array<CommandMeta, kCommandCount> kCommandMeta = {{
      pack_bind(btn_idx::DRight)},
     {Command::MenuSelect, "bind_select", "menu select", CommandGroup::Menu, true, false,
      pack_bind(btn_idx::L)},
+    {Command::BindRow, "bind_menu_row", "add / remove the selected row", CommandGroup::Menu, false, false,
+     kBindNone},
     {Command::FrameAdvance, "bind_advance", "frame advance", CommandGroup::FrameAdvance, false,
      false, pack_bind(btn_idx::L)},
     {Command::FrameRun, "bind_run", "run again", CommandGroup::FrameAdvance, false, true,
@@ -182,6 +192,7 @@ class BindManager {
  public:
   constexpr BindManager() noexcept { reset_defaults(); }
 
+  // The commands' binds back to their defaults (the row binds stay).
   constexpr void reset_defaults() noexcept {
     for (usize i = 0; i < kCommandCount; ++i)
       cmds_[i] = CmdState{.bind = kCommandMeta[i].default_bind};
@@ -219,6 +230,24 @@ class BindManager {
     return binds_enabled_ && !at(cmd).disabled && m != 0 && (cur_held & m) == m;
   }
 
+  // Menu row `row` (< kRowBindCount): its buttons and the path of the row it runs (empty: a free
+  // slot, never with buttons).
+  u32 row_bind(usize row) const noexcept { return row < kRowBindCount ? cmds_[kCommandCount + row].bind : kBindNone; }
+  std::string_view row_path(usize row) const noexcept;
+  // Sets menu row `row` (buttons may be none: added, unbound); no path frees it.
+  void set_row(usize row, u32 bind, std::string_view path) noexcept;
+  bool row_triggered(usize row) const noexcept {
+    return row < kRowBindCount && cmds_[kCommandCount + row].pressed_now;
+  }
+  void set_rows_enabled(bool enabled) noexcept {
+    for (usize i = kCommandCount; i < kBindSlotCount; ++i)
+      cmds_[i].disabled = !enabled;
+  }
+  // The menu row of `path`, else a free one; -1 if every one is in use.
+  int row_for_path(std::string_view path) const noexcept;
+  // Changes with every change to the menu rows (to tell when to save them and show them again).
+  u32 rows_version() const noexcept { return rows_version_; }
+
   // The command as if its buttons were pressed now (for remote "fire"): pressed this frame, and
   // active and held for `hold_frames` frames more.
   void fire(Command cmd, u32 hold_frames = 0) noexcept {
@@ -246,9 +275,17 @@ class BindManager {
   void expand(std::string_view text, StringSink& out) const noexcept;
 
   // Interactive bind recorder for `settings > rebind commands`.
-  void start_record(Command cmd) noexcept;
+  void start_record(Command cmd) noexcept {
+    if (std::to_underlying(cmd) < kCommandCount)
+      start_record_slot(std::to_underlying(cmd));
+  }
+  // Records menu row `row`'s buttons (as a command's).
+  void start_record_row(usize row) noexcept;
   bool is_recording() const noexcept { return recording_ >= 0; }
   bool is_recording(Command cmd) const noexcept { return recording_ == static_cast<int>(cmd); }
+  bool is_recording_row(usize row) const noexcept {
+    return recording_ == static_cast<int>(kCommandCount + row);
+  }
   bool record_frame(u32 held_buttons, u32 pressed_buttons) noexcept;
   // Stops a recording with the bind as it was, saying nothing.
   void cancel_record() noexcept;
@@ -284,8 +321,11 @@ class BindManager {
 
   bool raw_press(Command cmd, u32 held_buttons, u32 pressed_buttons) const noexcept;
   bool finish_record(std::string_view how) noexcept;
+  void start_record_slot(usize slot) noexcept;
 
-  std::array<CmdState, kCommandCount> cmds_{};
+  // The commands' slots, then the row binds'.
+  std::array<CmdState, kBindSlotCount> cmds_{};
+  u32 rows_version_ = 0;
   u32 prev_held_ = 0;
   u32 held_now_ = 0;
   bool binds_enabled_ = true;

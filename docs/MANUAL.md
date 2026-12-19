@@ -861,7 +861,9 @@ order, and levitate's **up**, **down** and **hold height** work while their butt
 | Item | What it does |
 |---|---|
 | a command `< buttons >` | **L**, let go of everything, then press the new buttons in order and let go. The row shows what was recorded; then **L** keeps it, or **B** (or **R + D-pad left**) cancels and the old bind stays. Those are the menu's select and back as bound before the change, so rebinding select itself is confirmed with the old select. **L held** (half a second) at the start instead unbinds it. Nothing pressed for six seconds also leaves it as it was. The hint line says which step it's at; while recording, no command works (not even the menu's). |
-| **restore defaults** | Every command back to the buttons above. |
+| **add menu rows** | Adds menu rows here, below. |
+| a menu row `< buttons >` | As a command; **L held** on one that's unbound already takes it off. |
+| **restore defaults** | Every command back to the buttons above (the menu rows stay). |
 
 A change is saved to the settings file straight away, without waiting for the menu to close, so it's kept if the
 game is quit with the menu open.
@@ -872,6 +874,23 @@ the shortcuts while it's closed, frame advance's while it's on, levitate's while
 In the settings file each is `bind_<name>=<buttons>`, e.g. `bind_menu=R + rs-down` or `bind_ragdoll=unbound`. The
 button names: `A B X Y L R ZL ZR L3 R3 plus minus d-up d-down d-left d-right ls-up ls-down ls-left ls-right rs-up
 rs-down rs-left rs-right SL SR`.
+
+**Menu rows.** Any row of the menu that does something when chosen can be added here and given buttons like a
+command: an action (a warp, **reload map**, **save position**...), a checkbox (turned on and off), a switch (its
+next value), a number's **L**. **add menu rows** (under **menu rows**) starts adding: walk through the menu as ever
+(menus open, **B** and return go back) and **L** on a row adds it, or takes it off again if it's there. While
+adding, a row already added shows its bind after its name (`[R + d-up]`, `[unbound]`), rows that can't be added are dim, and
+the hint says what **L** does; coming back to **rebind commands** or closing the menu stops it. Added rows are
+listed under **menu rows** by their path, unbound to start with, and are rebound like any command; **L held** on
+one that's unbound already takes it off (so does **L** on its own row while adding). With the menu
+closed, their buttons choose the row as **L** on it would, with its usual notice. Up to 16 rows. **add / remove
+the selected row** (under **menu**, unbound to start with) adds or takes off the selected row without the walk. A
+row is kept by its path from the top menu, as remote control's `do` names it (`cheats/infinite magic`), so it's
+found again after an update moves it on its page; if it's gone or renamed, its buttons give a notice instead. Rows
+that need the menu (one that opens the keyboard or another page) can't run with it closed and say so. Their
+buttons work where the shortcuts do: with the menu closed, not in the free camera or the actor placer. Remote
+control does the same (`addrow`, `bindrow`, `droprow`, `rowbinds`). In the settings file each is two lines,
+`row_bind_<n>=<buttons>` and `row_bind_<n>_path=<path>`.
 
 #### 2.9.5 Remote control
 
@@ -890,6 +909,10 @@ order on the game's thread. What each line did is added to `sloperinaGZ/remote/o
 | `do <menu path>` | Chooses a menu item: an action runs, a checkbox flips, an option moves to its next choice, a **return** goes back a level in the menu on screen. |
 | `set <menu path> = <value>` | Sets a checkbox (`on` / `off`), an option (a choice's text or number) or a number. |
 | `get <menu path>` | The item's value. |
+| `addrow <menu path>` | Adds the row to **rebind commands**, unbound, as **add menu rows** does. |
+| `bindrow <menu path> = <buttons>` | An added row's buttons (`unbound` too), as **L** on it in **rebind commands**. |
+| `droprow <menu path>` | Takes the row off **rebind commands**. |
+| `rowbinds` | The rows in **rebind commands**: `row <n> = <buttons>  <path>`. |
 | `list [<menu path>]` | A menu's items: number, kind, name and value. Without a path, the top menu. |
 | `open [<menu path>]` | Opens the menu on the screen at that menu, or at that item of its menu with the cursor on it (without a path, the top menu): for a look at it, or a screenshot. |
 | `menu` | What the menu on screen shows: `menu closed`, or `menu open path=[<menu path>] cursor=@<item number> kind=<its kind> editing=<0\|1> line=[<its line>]`. For a tool that presses the menu's own buttons and wants to know where they took it. |

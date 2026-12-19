@@ -143,8 +143,28 @@ struct ButtonsData {
   bool press_repeat = false;
 };
 struct BackData {};
+inline constexpr u8 kNoMenuRow = 0xFF;
+// A bind's row in the rebind menu: a command's, or a menu row's added there.
 struct BindData {
   Command cmd = Command::Count;
+  u8 row = kNoMenuRow;  // a menu row (< kRowBindCount) in place of a command
+
+  bool valid() const noexcept { return row < kRowBindCount || cmd < Command::Count; }
+  u32 bind() const noexcept {
+    return row < kRowBindCount ? binds().row_bind(row) : cmd < Command::Count ? binds().bind(cmd) : kBindNone;
+  }
+  bool recording() const noexcept {
+    return row < kRowBindCount ? binds().is_recording_row(row) : cmd < Command::Count && binds().is_recording(cmd);
+  }
+  void record() const noexcept {
+    if (row < kRowBindCount)
+      binds().start_record_row(row);
+    else if (cmd < Command::Count)
+      binds().start_record(cmd);
+  }
+  bool required() const noexcept {
+    return row >= kRowBindCount && cmd < Command::Count && kCommandMeta[std::to_underlying(cmd)].required;
+  }
 };
 struct ChoiceData {
   i32* ptr = nullptr;
@@ -202,6 +222,7 @@ struct MenuItem {
   u8 gfx_icon = 0;
   bool grid = false;
   u8 squeeze_from = 0;
+  bool no_row_bind = false;  // a row bind can't run it (what it does needs the menu)
   render::GamePic icon = render::GamePic::None;
   MenuCursorFn cursor = nullptr;
   // d-up/down on the row: true if it used them (a list inside the row scrolled).
@@ -342,6 +363,10 @@ class MenuSystem {
   // their parents.
   std::span<const u16> page_stack() const noexcept { return stack_.span(); }
   bool editing() const noexcept { return bool(edit_fn_); }
+  // Adding menu rows to rebind commands (its "add menu rows"): L on a row that does something adds
+  // it there, or takes it off; menus still open. Ends with the menu, or back on rebind commands.
+  bool picking_row() const noexcept { return picking_row_; }
+  void set_picking_row(bool on) noexcept;
   // Opens the menu (where it was) and goes to the last page of `chain` (root first), as a remote
   // "open": return goes to that page's parent.
   void open_chain(std::span<const u16> chain) noexcept;
@@ -416,8 +441,13 @@ class MenuSystem {
   mutable u32 measured_age_ = 0;
   mutable u32 measured_key_ = 0;  // the breadcrumb's pages and the edit's hint measured with
   bool input_held_ = false;
+  bool picking_row_ = false;
 };
 
 MenuSystem& menu_system() noexcept;
+
+// The notice for a row just chosen: what a switch or option is now, or the action's name (none if the
+// action posted one itself since `notices_before`). `it` is a copy taken before the change.
+void log_menu_item(const MenuItem& it, u32 notices_before) noexcept;
 
 }  // namespace gz::app

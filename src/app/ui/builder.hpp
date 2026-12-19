@@ -202,6 +202,13 @@ class MenuBuilder {
     return *this;
   }
 
+  // Menu row `row`'s bind (settings > rebind commands), named by its path.
+  GZ_OUTLINE
+  MenuBuilder& row_bind_item(usize row) noexcept {
+    push(item(binds().row_path(row), BindData{.row = static_cast<u8>(row)}));
+    return *this;
+  }
+
   GZ_OUTLINE
   MenuBuilder& dynamic_value(std::string_view text, SmallFn<void(StringSink&)> format,
                              bool selectable = false, SmallAction<> on_activate = {},
@@ -291,6 +298,13 @@ class MenuBuilder {
   MenuBuilder& hint(std::string_view text) noexcept {
     if (MenuItem* it = last_item())
       it->hint = text;
+    return *this;
+  }
+
+  // The last row can't be given a row bind (its action needs the menu).
+  MenuBuilder& no_row_bind() noexcept {
+    if (MenuItem* it = last_item())
+      it->no_row_bind = true;
     return *this;
   }
 
