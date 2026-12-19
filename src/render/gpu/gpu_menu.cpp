@@ -205,7 +205,7 @@ void set_item(const TextPanel& panel, usize row, GRow& g) noexcept {
   }
   const std::string_view text(line.data(), n);
   const bool text_row = rm.kind == RowKind::Heading || rm.kind == RowKind::Line || rm.kind == RowKind::Normal;
-  u8 style = rm.selected ? kSelected : text_row && !rm.plain ? kDim : kNormal;
+  u8 style = rm.selected ? kSelected : (text_row && !rm.plain) || rm.dim ? kDim : kNormal;
   const int start = rm.cursor_start;  // in the whole line, its icon's cells included
   const bool part = rm.selected && start >= 0 && rm.cursor_len > 0 && start < static_cast<int>(n);
   put(g, col, text, part ? static_cast<u8>(kNormal) : style);
@@ -447,13 +447,13 @@ constexpr auto kButtons = std::to_array<ButtonWord>({
     {"RS", glyph::kRStick, 0},
 });
 
-// the button the word (less an opening bracket and a closing ':', ',', ')' or '.') names: its glyph, 0
+// the button the word (less an opening bracket and a closing ':', ',', ')', ']' or '.') names: its glyph, 0
 // if none (*other: a second one, as in "L/R"); *pre and *post: the characters around it
 u32 button_in(const char* w, int n, int* pre, int* post, u32* other) noexcept {
-  *pre = n > 0 && w[0] == '(';
+  *pre = n > 0 && (w[0] == '(' || w[0] == '[');
   *post = 0;
   while (n - *post > *pre && (w[n - 1 - *post] == ':' || w[n - 1 - *post] == ',' || w[n - 1 - *post] == ')' ||
-                              w[n - 1 - *post] == '.'))
+                              w[n - 1 - *post] == ']' || w[n - 1 - *post] == '.'))
     ++*post;
   const int len = n - *pre - *post;
   const std::string_view word(w + *pre, static_cast<usize>(std::max(0, len)));
@@ -474,6 +474,29 @@ i32 glyph_em(i32 em) noexcept { return static_cast<i32>(static_cast<f32>(em) * k
 
 // where the row's checkboxes, chevrons and symbols are centred, above the baseline: the capitals' middle
 f32 icon_mid(const MRow& r) noexcept { return cap_height(r.kind == kTitle ? FontFace::Bold : FontFace::Regular, r.em) / 2.0f; }
+
+// The word (w, n characters) is in the row's own text, inside "[...]": a bind shown after a label,
+// "[R + d-left + d-up]".
+bool in_brackets(const MRow& r, const char* w, int n) noexcept {
+  const char* row = row_ch(r);
+  const int size = static_cast<int>(r.g->ch.size());
+  if (w < row || w + n > row + size)
+    return false;
+  const int at = static_cast<int>(w - row);
+  bool opened = false;
+  for (int i = at - 1; i >= 0 && !opened; --i) {
+    if (row[i] == ']')
+      return false;
+    opened = row[i] == '[';
+  }
+  for (int i = at + n; opened && i < size && row[i] != '\0'; ++i) {
+    if (row[i] == '[')
+      return false;
+    if (row[i] == ']')
+      return true;
+  }
+  return false;
+}
 
 // a button glyph with its left edge at x, centred on the text's middle; returns its width
 f32 button_glyph(const MRow& r, u32 cp, f32 x, bool draw, u32 rgb) noexcept {
@@ -529,12 +552,12 @@ f32 text_word(const MRow& r, const char* w, int n, int c, int style, f32 x, bool
   if (r.kind == kHint) {
     glyph = button_in(w, n, &pre, &post, &other);
   } else if ((r.kind == kItem || r.kind == kLine) && !r.grid) {
-    // a button named in a label, "(R + d-up)", or a value that is one, "< L >"
+    // a button named in a label, "(R + d-up)" or "[R + d-left + d-up]", or a value that is one, "< L >"
     glyph = button_in(w, n, &pre, &post, &other);
     bool closes = false;
     for (int i = n - post; i < n; ++i)
-      closes |= w[i] == ')';
-    if (!pre && !closes && c < r.switch_from)
+      closes |= w[i] == ')' || w[i] == ']';
+    if (!pre && !closes && c < r.switch_from && !in_brackets(r, w, n))
       glyph = 0;
   }
   if (glyph) {

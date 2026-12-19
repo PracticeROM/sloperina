@@ -69,8 +69,11 @@ class MenuBuilder {
     const auto sub_id = sys_.create_page(title);
     if (!sub_id.has_value())
       return MenuBuilder(sys_, kNoPage);
-    if (push(item(title, SubmenuData{.target_page = *sub_id})))
+    if (push(item(title, SubmenuData{.target_page = *sub_id}))) {
       sys_.link_page(*sub_id, page_id_);
+      if (MenuPage* sub = sys_.page(*sub_id))
+        sub->key = last_item()->key;  // the page is the row that opens it
+    }
     return MenuBuilder(sys_, *sub_id);
   }
 
@@ -202,6 +205,13 @@ class MenuBuilder {
     return *this;
   }
 
+  // Menu row `row`'s bind (settings > rebind commands), named by its path.
+  GZ_OUTLINE
+  MenuBuilder& row_bind_item(usize row) noexcept {
+    push(item(binds().row_path(row), BindData{.row = static_cast<u8>(row)}));
+    return *this;
+  }
+
   GZ_OUTLINE
   MenuBuilder& dynamic_value(std::string_view text, SmallFn<void(StringSink&)> format,
                              bool selectable = false, SmallAction<> on_activate = {},
@@ -294,6 +304,13 @@ class MenuBuilder {
     return *this;
   }
 
+  // The last row can't be given a row bind (its action needs the menu).
+  MenuBuilder& no_row_bind() noexcept {
+    if (MenuItem* it = last_item())
+      it->no_row_bind = true;
+    return *this;
+  }
+
   // Moves the last row to the top of the page.
   MenuBuilder& to_front() noexcept {
     MenuPage* p = page();
@@ -303,6 +320,23 @@ class MenuBuilder {
     for (usize i = p->items.size() - 1; i > 0; --i)
       p->items[i] = p->items[i - 1];
     p->items[0] = moved;
+    return *this;
+  }
+
+  // Moves the last row to just after the row labelled `label` (none such: it stays last).
+  MenuBuilder& after(std::string_view label) noexcept {
+    MenuPage* p = page();
+    if (!p || p->items.size() < 2)
+      return *this;
+    usize at = p->items.size() - 1;
+    for (usize i = 0; i + 1 < p->items.size(); ++i) {
+      if (p->items[i].label == label)
+        at = i + 1;
+    }
+    const MenuItem moved = p->items.back();
+    for (usize i = p->items.size() - 1; i > at; --i)
+      p->items[i] = p->items[i - 1];
+    p->items[at] = moved;
     return *this;
   }
 
@@ -427,7 +461,15 @@ class MenuBuilder {
         platform::log_printf("menu pool full (%.*s)", static_cast<int>(p->title.size()), p->title.data());
       return false;
     }
-    return p->items.push_back(it);
+    MenuItem keyed = it;
+    const u64 page_key = page_id_ == sys_.root_page() ? kMenuRootKey : p->key;
+    if (page_key != 0 && !it.label.empty()) {
+      u32 nth = 1;
+      for (const MenuItem& other : p->items)
+        nth += other.label.size() == it.label.size() && other.label == it.label ? 1u : 0u;
+      keyed.key = menu_key(page_key, it.label, nth);
+    }
+    return p->items.push_back(keyed);
   }
 
   MenuItem* last_item() noexcept {

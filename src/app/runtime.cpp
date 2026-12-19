@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdio>
 #include <span>
+#include <variant>
 
 #include "app/runtime.hpp"
 
@@ -9,6 +10,8 @@
 #include "app/feature.hpp"
 #include "app/job_queue.hpp"
 #include "app/lang.hpp"
+#include "app/menu_path.hpp"
+#include "app/menu_rows.hpp"
 #include "app/remote.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
@@ -119,10 +122,6 @@ void log_hook(const char* err, const char* what) noexcept {
     platform::log_raw(err);
 }
 
-void reset_binds() noexcept {
-  binds().reset_defaults();
-  render::post_notice("commands: back to their defaults");
-}
 
 void reload_language() noexcept {
   render::set_notice_translator({
@@ -273,24 +272,12 @@ void build_frame_advance_settings(MenuBuilder& fa) noexcept {
       .end_group();
 }
 
-void build_rebind_commands(MenuBuilder& rb) noexcept {
-  for (usize g = 0; g < kCommandGroupCount; ++g) {
-    rb.heading(kCommandGroupNames[g]);
-    for (const CommandMeta& meta : kCommandMeta) {
-      if (std::to_underlying(meta.group) == g)
-        rb.bind_item(meta.id);
-    }
-  }
-  rb.end_group()
-      .action("restore defaults", reset_binds)
-      .hint("L: every command back to its default (gz's buttons)");
-}
-
 void build_settings(MenuBuilder& sub) noexcept {
   auto& cs = core_settings();
   sub.submenu("menu settings", build_menu_settings)
       .submenu("frame advance", build_frame_advance_settings)
       .submenu("rebind commands", build_rebind_commands);
+  add_menu_rows_item(sub);
   sub.setting_toggle("remote control", cs.remote_control)
       .hint("run the scripts a tool writes to sloperinaGZ/remote/cmd.txt on the SD card (tools/remote.py)")
       .log_label("remote control:");
@@ -376,10 +363,12 @@ void command_context(BindManager& bm, bool open) noexcept {
   bm.set_enabled(Command::FrameRun, cs.frame_advance && !placing);
   bm.set_enabled(Command::Levitate, features::levitate_feature().enabled && !open && !placing);
   bm.set_enabled(Command::Freecam, !open);  // its own bind turns it off again
+  bm.set_rows_enabled(!open && !placing);
 }
 
 // Opens, closes and drives the menu (or the on-screen keyboard).
 void menu_controls(BindManager& bm, MenuSystem& ms, const platform::NpadInput& inp) noexcept {
+  menu_rows_frame(ms);
   bool toggled = false;
   if (!bm.is_recording() && bm.triggered(Command::MenuOpen)) {
     ms.toggle_open();  // the open command toggles it
@@ -387,8 +376,13 @@ void menu_controls(BindManager& bm, MenuSystem& ms, const platform::NpadInput& i
   }
   if (ui::osk().active())
     (void)ui::osk().update_binds(bm);
+  else if (ms.is_open() && !toggled && !bm.is_recording() && !ms.editing() &&
+           (bm.triggered(Command::BindRow) || picks_menu_row(bm, ms)))
+    toggle_menu_row(bm, ms);
   else if (ms.is_open() && !toggled)
     ms.handle_binds(bm, inp.held(), inp.pressed());
+  else if (!toggled)
+    run_menu_rows(bm);
 }
 
 void close_menu(MenuSystem& ms) noexcept {

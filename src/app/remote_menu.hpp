@@ -18,8 +18,4 @@ std::span<const RemoteVerb> menu_verbs() noexcept;
 // The value of the item at `path` as get gives it; false if the path names no item.
 bool menu_path_value(std::string_view path, StringSink& out) noexcept;
 
-// A label as a path names it: lower case, single spaces, no "(... {key} ...)" groups and only
-// printable ASCII.
-void plain_name(std::string_view in, StringSink& out) noexcept;
-
 }  // namespace gz::app::remote

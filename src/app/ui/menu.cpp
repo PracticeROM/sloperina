@@ -4,6 +4,7 @@
 
 #include "app/binds.hpp"
 #include "app/lang.hpp"
+#include "app/menu_path.hpp"
 #include "app/settings.hpp"
 #include "app/ui/builder.hpp"
 #include "app/ui/osk.hpp"
@@ -65,8 +66,11 @@ std::string_view default_hint_for(const MenuItem& it) noexcept {
                           return "d-left/right or L: change";
                         },
                         [](const BindData& bd) -> std::string_view {
-                          if (bd.cmd < Command::Count &&
-                              kCommandMeta[static_cast<usize>(bd.cmd)].required) {
+                          if (bd.row < kRowBindCount) {
+                            return "L: rebind (press the new buttons in order, let go, then L to keep "
+                                   "it)   L held: unbound; unbound already: taken off rebind commands";
+                          }
+                          if (bd.required()) {
                             return "L: rebind (press the new buttons in order, let go, then L to "
                                    "keep it; needed: can't be unbound)";
                           }
@@ -179,6 +183,35 @@ FixedString<N> expand_tr(std::string_view raw) noexcept {
   auto sink = out.sink();
   binds().expand(tr(raw), sink);
   return out;
+}
+
+// Adding menu rows: the hint of row `it`, whose menu row is `slot` (-1: not added).
+template <usize N>
+FixedString<N> pick_hint(const MenuItem& it, int slot) noexcept {
+  if (std::holds_alternative<SubmenuData>(it.data))
+    return expand_tr<N>("L: open (adding menu rows)");
+  if (std::holds_alternative<BackData>(it.data) || std::holds_alternative<BindData>(it.data))
+    return expand_tr<N>(default_hint_for(it));
+  if (!menu_item_runnable(it).empty())
+    return expand_tr<N>("can't be added to rebind commands");
+  return expand_tr<N>(slot < 0 ? "L: add to rebind commands" : "L: take off rebind commands");
+}
+
+// The menu row added for row `it`; -1 if none is.
+int row_slot_of(const MenuItem& it) noexcept { return binds().row_of_key(it.key); }
+
+// After an added row's name while adding: its bind, "[R + d-up]" or "[unbound]".
+FixedString<64> added_mark(int slot) noexcept {
+  FixedString<64> out;
+  if (slot >= 0)
+    out.cat("  [", format_bind(binds().row_bind(static_cast<usize>(slot))).view(), "]");
+  return out;
+}
+
+// Dim while adding: a row L would choose that can't be added.
+bool dim_when_picking(const MenuItem& it) noexcept {
+  return !std::holds_alternative<SubmenuData>(it.data) && !std::holds_alternative<BackData>(it.data) &&
+         !menu_item_runnable(it).empty();
 }
 
 // Item count excluding footer rows (a footer as big as the page is none).
@@ -476,6 +509,7 @@ void MenuSystem::reset() noexcept {
   stack_.clear();
   current_ = 0;
   open_ = false;
+  picking_row_ = false;
   select_held_ = false;
   select_used_as_mod_ = false;
   stop_edit();
@@ -601,8 +635,8 @@ void MenuSystem::item_line(const MenuItem& it, StringSink& out) noexcept {
                  },
                  [&](const BindData& bd) noexcept {
                    out.append(label.view());
-                   if (bd.cmd < Command::Count)
-                     out.cat("  < ", format_bind(binds().bind(bd.cmd)).view(), " >");
+                   if (bd.valid())
+                     out.cat("  < ", format_bind(bd.bind()).view(), " >");
                  },
                  [&](const auto&) noexcept { out.append(label.view()); },
              },
@@ -621,6 +655,8 @@ MenuSystem::Measured MenuSystem::measure(const MenuPage& p) const noexcept {
     item_line(it, sink);
     usize w = kItemCol + static_cast<usize>(it.indent) * kMenuIndent + label_pad(p, i) + line.size() +
               number_reserve(it);
+    if (picking_row_)
+      w += added_mark(row_slot_of(it)).size();
     if (const auto* ch = std::get_if<ChoiceData>(&it.data)) {  // room for its longest choice
       usize longest = 0;
       for (const auto opt : ch->options)
@@ -642,7 +678,10 @@ MenuSystem::Measured MenuSystem::measure(const MenuPage& p) const noexcept {
   // The rows of the biggest hint any item of the page can show, so the panel keeps one size.
   usize hint_w = 0;
   for (const MenuItem& it : p.items) {
-    measure_hint(expand_tr<256>(default_hint_for(it)).view(), me.wrap_w, me.hint_rows, hint_w);
+    if (picking_row_)
+      measure_hint(pick_hint<256>(it, row_slot_of(it)).view(), me.wrap_w, me.hint_rows, hint_w);
+    else
+      measure_hint(expand_tr<256>(default_hint_for(it)).view(), me.wrap_w, me.hint_rows, hint_w);
     measure_hint(expand_tr<256>(it.edit_hint).view(), me.wrap_w, me.hint_rows, hint_w);
     if (const auto* b = std::get_if<ButtonsData>(&it.data))
       for (usize k = 0; k < b->n_parts && k < b->part_hints.size() && k < kMaxPartHints; ++k)
@@ -738,6 +777,8 @@ const MenuSystem::Measured& MenuSystem::measured(const MenuPage& p) const noexce
   key = (key ^ (edit_fn_ ? 1u : 0u)) * 16777619u;
   key = (key ^ static_cast<u32>(reinterpret_cast<uptr>(edit_hint_.data()))) * 16777619u;
   key = (key ^ static_cast<u32>(edit_hint_.size())) * 16777619u;
+  key = (key ^ (picking_row_ ? 1u : 0u)) * 16777619u;
+  key = (key ^ binds().rows_version()) * 16777619u;
   const bool same = measured_n_ != 0 && measured_for_ == &p && measured_n_ == p.items.size() + 1 &&
                     measured_key_ == key;
   if (same && !input_held_ && measured_age_ < 30)
@@ -848,12 +889,19 @@ void MenuSystem::rebuild_chain() noexcept {
     stack_.push_back(up[--n]);
 }
 
+void MenuSystem::set_picking_row(bool on) noexcept {
+  picking_row_ = on;
+}
+
 void MenuSystem::set_open(bool o) noexcept {
   open_ = o;
   select_held_ = false;
   select_used_as_mod_ = false;
   if (!open_) {
     stop_edit();
+    picking_row_ = false;
+    if (binds().is_recording())  // nothing reads its buttons with the menu closed
+      binds().cancel_record();
     // the keyboard counts as one of the menu's pages: it goes with the menu, and comes back with it
     if (ui::osk().active())
       ui::osk().suspend(true);
@@ -1063,20 +1111,15 @@ void MenuSystem::activate_item() noexcept {
                      b.press(b.part < b.n_parts ? b.part : 0);
                  },
                  [this](const BackData&) noexcept { go_back(); },
-                 [](const BindData& bd) noexcept {
-                   if (bd.cmd < Command::Count)
-                     binds().start_record(bd.cmd);
-                 },
+                 [](const BindData& bd) noexcept { bd.record(); },
                  [](const auto&) noexcept {},
              },
              it.data);
 }
 
-namespace {
-
 // The log: what a switch or checkbox is now, or the action taken (unless it posted a notice
 // itself). `it` is a copy taken before the change (the page may be rebuilt by it).
-void log_item(const MenuItem& it, u32 notices_before) noexcept {
+void log_menu_item(const MenuItem& it, u32 notices_before) noexcept {
   const bool logged_itself = render::notice_count() != notices_before;
   const bool not_logged = it.log_label.data() != nullptr && it.log_label.empty();
   if (logged_itself || it.label.empty() || not_logged)
@@ -1105,8 +1148,6 @@ void log_item(const MenuItem& it, u32 notices_before) noexcept {
              it.data);
 }
 
-}  // namespace
-
 // Numbers aren't logged (scrolling would fill the log); the rest is, as commands are.
 void MenuSystem::change(int delta, bool big) noexcept {
   MenuPage* p = page(current_page());
@@ -1116,7 +1157,7 @@ void MenuSystem::change(int delta, bool big) noexcept {
   const u32 notices = render::notice_count();
   adjust_item(delta, big);
   if (!is_number(before))
-    log_item(before, notices);
+    log_menu_item(before, notices);
 }
 
 void MenuSystem::activate() noexcept {
@@ -1126,7 +1167,7 @@ void MenuSystem::activate() noexcept {
   const MenuItem before = p->items[p->cursor];
   const u32 notices = render::notice_count();
   activate_item();
-  log_item(before, notices);
+  log_menu_item(before, notices);
 }
 
 void MenuSystem::go_back() noexcept {
@@ -1312,6 +1353,7 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
 
   // The hint: the bind recorder's, the edit's, a page of text's, or the selected item's.
   std::string_view hint;
+  const MenuItem* hint_row = nullptr;  // the selected row, for its hint while adding
   if (bm.is_recording())
     hint = bm.record_hint();
   else if (edit_fn_ && !edit_hint_.empty())
@@ -1319,8 +1361,10 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
   else if (p.scroll_text)
     hint = "d-up/down: scroll   L: return";
   else if (p.cursor < p.items.size())
-    hint = default_hint_for(p.items[p.cursor]);
-  const auto hint_text = expand_tr<256>(hint);
+    hint = default_hint_for(*(hint_row = &p.items[p.cursor]));
+  auto hint_text = expand_tr<256>(hint);
+  if (hint_row && picking_row_)
+    hint_text = pick_hint<256>(*hint_row, row_slot_of(*hint_row));
 
   // While editing alone, out of the way of what's being moved: the menu's own title and the hint.
   if (edit_alone_) {
@@ -1364,7 +1408,9 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
       return;
     const MenuItem& it = p.items[i];
     const bool sel = (i == p.cursor) && is_selectable(it);
-    const auto lbl = expand_tr<128>(it.label);
+    auto lbl = expand_tr<128>(it.label);
+    if (picking_row_)  // an added row: its bind after its name
+      lbl.append(added_mark(row_slot_of(it)).view());
 
     auto& rm = out.row_meta[row];
     rm.icon = effective_icon(it);
@@ -1444,12 +1490,11 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
               }
             },
             [&](const BindData& bd) noexcept {
-              if (bd.cmd >= Command::Count) {
+              if (!bd.valid()) {
                 out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view());
                 return;
               }
-              FixedString<64> btxt =
-                  bm.is_recording(bd.cmd) ? bm.record_text() : format_bind(bm.bind(bd.cmd));
+              FixedString<64> btxt = bd.recording() ? bm.record_text() : format_bind(bd.bind());
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), btxt.view());
               out.row_meta[row].is_choice = true;  // "< bind >"
             },
@@ -1506,6 +1551,8 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
             },
         },
         it.data);
+    if (picking_row_ && is_selectable(it) && dim_when_picking(it))
+      rm.dim = true;
     // Only part of the line shows the cursor while selected.
     const auto* dv = std::get_if<DynamicValueData>(&it.data);
     i16 start = 0;
