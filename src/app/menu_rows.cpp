@@ -33,7 +33,7 @@ void fill_rebind_commands(MenuBuilder& rb) noexcept {
     if (bm.row_path(r).empty())
       continue;
     if (!heading)
-      rb.heading("menu rows");  // added with settings > add menu rows
+      rb.heading("menu rows");  // added with settings > add menu rows to rebind
     heading = true;
     rb.row_bind_item(r);
   }
@@ -47,7 +47,7 @@ void fill_rebind_commands(MenuBuilder& rb) noexcept {
 
 void add_menu_rows_item(MenuBuilder& settings) noexcept {
   settings
-      .action("add menu rows", []() noexcept {
+      .action("add menu rows to rebind", []() noexcept {
         auto& ms = menu_system();
         ms.set_picking_row(true);
         ms.goto_page(ms.root_page());

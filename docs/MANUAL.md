@@ -763,7 +763,7 @@ second. It starts fresh each time the game starts. Send it along when you report
 ### 2.9 Settings
 
 The settings menu lists its menus: **menu settings**, **input display**, **levitate**, **frame advance** and **rebind
-commands**, then **add menu rows** ([2.9.4](#294-rebind-commands)), and has the **remote control** switch ([2.9.5](#295-remote-control)).
+commands**, then **add menu rows to rebind** ([2.9.4](#294-rebind-commands)), and has the **remote control** switch ([2.9.5](#295-remote-control)).
 
 **menu settings**: **language** ([6](#6-languages)), **size** (auto, small 2x, medium 2.5x, large 3x: the menu, watches
 and log), **background opacity** (0 to 100%, 100% at first; below 100% the game shows through, slightly behind) and
@@ -876,7 +876,7 @@ rs-down rs-left rs-right SL SR`.
 
 **Menu rows.** Any row of the menu that does something when chosen can be added here and given buttons like a
 command: an action (a warp, **reload map**, **save position**...), a checkbox (turned on and off), a switch (its
-next value), a number's **L**. **settings > add menu rows**, right after **rebind commands**, starts adding: walk
+next value), a number's **L**. **settings > add menu rows to rebind**, right after **rebind commands**, starts adding: walk
 through the menu as ever (menus open, **B** and return go back) and **L** on a row adds it, or takes it off again if it's there. While
 adding, a row already added shows its bind after its name (`[R + d-up]`, `[unbound]`), rows that can't be added are dim, and
 the hint says what **L** does; coming back to **rebind commands** or closing the menu stops it. Added rows are
@@ -908,7 +908,7 @@ order on the game's thread. What each line did is added to `sloperinaGZ/remote/o
 | `do <menu path>` | Chooses a menu item: an action runs, a checkbox flips, an option moves to its next choice, a **return** goes back a level in the menu on screen. |
 | `set <menu path> = <value>` | Sets a checkbox (`on` / `off`), an option (a choice's text or number) or a number. |
 | `get <menu path>` | The item's value. |
-| `addrow <menu path>` | Adds the row to **rebind commands**, unbound, as **add menu rows** does. |
+| `addrow <menu path>` | Adds the row to **rebind commands**, unbound, as **add menu rows to rebind** does. |
 | `bindrow <menu path> = <buttons>` | An added row's buttons (`unbound` too), as **L** on it in **rebind commands**. |
 | `droprow <menu path>` | Takes the row off **rebind commands**. |
 | `rowbinds` | The rows in **rebind commands**: `row <n> = <buttons>  <path>`. |

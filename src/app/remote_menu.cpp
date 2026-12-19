@@ -540,7 +540,7 @@ void row_line(usize r, StringSink& out) noexcept {
   out.cat("row ", r + 1, " = ", format_bind(binds().row_bind(r), false).view(), "  ", binds().row_path(r), '\n');
 }
 
-// addrow <path>: the row added to rebind commands (unbound), as "add menu rows" does.
+// addrow <path>: the row added to rebind commands (unbound), as "add menu rows to rebind" does.
 bool verb_addrow(std::string_view args, StringSink& out) noexcept {
   FixedString<kRowPathMax> path;
   if (!addable_path("addrow", args, path, out))

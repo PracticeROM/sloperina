@@ -363,8 +363,9 @@ class MenuSystem {
   // their parents.
   std::span<const u16> page_stack() const noexcept { return stack_.span(); }
   bool editing() const noexcept { return bool(edit_fn_); }
-  // Adding menu rows to rebind commands (its "add menu rows"): L on a row that does something adds
-  // it there, or takes it off; menus still open. Ends with the menu, or back on rebind commands.
+  // Adding menu rows to rebind commands (settings > add menu rows to rebind): L on a row that does
+  // something adds it there, or takes it off; menus still open. Ends with the menu, or back on
+  // rebind commands.
   bool picking_row() const noexcept { return picking_row_; }
   void set_picking_row(bool on) noexcept;
   // Opens the menu (where it was) and goes to the last page of `chain` (root first), as a remote

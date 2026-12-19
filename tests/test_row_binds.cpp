@@ -350,13 +350,13 @@ void test_rebind_page() {
   toggle_menu_row(binds(), ms);
   assert(binds().row_path(2).empty() && count_rows(is_row) == 0);
 
-  // "add menu rows" needs the menu: chosen with it closed, it's put back
+  // "add menu rows to rebind" needs the menu: chosen with it closed, it's put back
   ms.set_open(false);
   FixedString<200> problem;
   auto ps = problem.sink();
-  assert(!run_menu_path("add menu rows", ps));
+  assert(!run_menu_path("add menu rows to rebind", ps));
   MenuTarget t;
-  MenuItem* add = resolve_menu_item("add menu rows", t, ps);
+  MenuItem* add = resolve_menu_item("add menu rows to rebind", t, ps);
   assert(add);
   const MenuPage* top = ms.page(ms.root_page());
   assert(t.index >= 1 && top->items[static_cast<usize>(t.index) - 1].label == "rebind commands");

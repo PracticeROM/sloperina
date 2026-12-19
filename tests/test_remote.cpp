@@ -319,7 +319,7 @@ int main() {
   out_has(" 3 ok check = off\n");
   assert(!magic);
 
-  // Menu rows in rebind commands, as "add menu rows" and L on their rows make them.
+  // Menu rows in rebind commands, as "add menu rows to rebind" and L on their rows make them.
   for (usize r = 0; r < kRowBindCount; ++r)
     binds().set_row(r, kBindNone, {});
   run_script("addrow Cheats / Infinite Magic\nrowbinds\nbindrow cheats/infinite magic = R + d-up\n"
