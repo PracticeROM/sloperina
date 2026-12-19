@@ -1009,8 +1009,18 @@ bool DrownViewFeature::remote_drown(std::string_view args, StringSink& out) noex
 
 std::span<const app::FeatureVerb> DrownViewFeature::remote_verbs() const noexcept {
   static constexpr std::array kVerbs{
-      app::feature_verb("drown", &DrownViewFeature::remote_drown),
-      app::feature_verb("aidump", &DrownViewFeature::remote_aidump)};
+      app::feature_verb(
+          "drown", &DrownViewFeature::remote_drown, "drown <name | 0xactor> [show]",
+          "Puts the drown timer watches on the first animal of that name, or the actor at that "
+          "address (as **drown timer watches** does, without adding them to the list), and "
+          "says what it is (**cucco**, **dog**, **horse** or **doesn't drown**), what its "
+          "drown state, drown timer, fade timer and respawn in watches read now and where it "
+          "comes back. **show** flips its **respawn point** too."),
+      app::feature_verb(
+          "aidump", &DrownViewFeature::remote_aidump, "aidump <name>",
+          "To the log (`sloperinaGZ/log.txt`), for each actor of that name: its drowning "
+          "module's controller, unit and counters (their node indices and frames left), its "
+          "home, its WarpPos and where it comes back.")};
   return kVerbs;
 }
 

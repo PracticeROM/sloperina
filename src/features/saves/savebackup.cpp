@@ -1787,7 +1787,12 @@ bool SaveBackupFeature::remote_savebackup(std::string_view args, StringSink& out
 
 std::span<const app::FeatureVerb> SaveBackupFeature::remote_verbs() const noexcept {
   static constexpr std::array kVerbs{
-      app::feature_verb("savebackup", &SaveBackupFeature::remote_savebackup)};
+      app::feature_verb(
+          "savebackup", &SaveBackupFeature::remote_savebackup, "savebackup mirror|archive",
+          "Copies the game's save folder, as the game last saved it, to the SD card now: "
+          "`mirror` makes a dated copy in `sloperinaGZ/save-backups/` as an automatic backup "
+          "does (the oldest past 100 are deleted); `archive` adds the next numbered archive, "
+          "named `remote`, where **archive now** puts them.")};
   return kVerbs;
 }
 

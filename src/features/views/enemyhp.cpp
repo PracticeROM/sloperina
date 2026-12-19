@@ -241,7 +241,10 @@ bool EnemyHpFeature::remote_enemyhp(std::string_view args, StringSink& out) noex
 }
 
 std::span<const app::FeatureVerb> EnemyHpFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("enemyhp", &EnemyHpFeature::remote_enemyhp)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "enemyhp", &EnemyHpFeature::remote_enemyhp, "enemyhp [on|off|xray]",
+          "Enemy health bars on or off, flipped when no word is given; `xray` flips showing "
+          "them through walls.")};
   return kVerbs;
 }
 

@@ -45,14 +45,15 @@ make test
 `make test` checks the layer boundaries (`make check-layers`: no `features/` include of `platform/got.hpp`,
 `svc.hpp` or `nn_sdk.hpp`, no lower layer including a higher one), checks that `lang/template.json` is what
 `tools/lang_template.py` makes of the sources (`make check-lang`: it fails on a file the tool can't parse, and on
-a template not regenerated after a menu text changed), compiles every Switch-only unit on the host with
+a template not regenerated after a menu text changed), checks that `docs/REMOTE.md` is what `src/host/remote_doc.cpp`
+prints from the remote verbs' tables (`make check-remote-doc`; `make remote-doc` writes it), compiles every Switch-only unit on the host with
 `-fsyntax-only`, then builds and runs each `tests/test_*.cpp` against `obj/host_lib/libhost.a` (every unit that
 isn't Switch-only, plus the fakes in `tests/fakes/`: file system, memory, input, svc). The tests compile with
 `-std=c++23 -Wall -Wextra -Werror`.
 
 They need GCC 14 or newer. The devkitA64 image's host GCC is older, so `./docker-make test` runs them in a pinned
 `gcc:14` image, as CI does. Run it on its own (not with `dist` in the same command); after switching host compilers,
-delete `obj/host_lib`, `obj/host_syntax` and `obj/tests`, which Make doesn't rebuild for a new compiler.
+delete `obj/host`, `obj/host_lib`, `obj/host_syntax` and `obj/tests`, which Make doesn't rebuild for a new compiler.
 
 The suites are the `tests/test_*.cpp` files, one suite a file, each named for what it checks (the list:
 [ARCHITECTURE.md](ARCHITECTURE.md#2-codebase-layout), `tests/`). They model the game; none of them runs it.

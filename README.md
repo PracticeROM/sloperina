@@ -12,6 +12,7 @@ Source: [github.com/PracticeROM/sloperina](https://github.com/PracticeROM/sloper
 [practicerom.com/oothd](https://practicerom.com/oothd).
 
 - [`docs/USAGE.md`](docs/USAGE.md): how to use it (quick start). [`docs/MANUAL.md`](docs/MANUAL.md): every menu and option.
+- [`docs/REMOTE.md`](docs/REMOTE.md): every line a remote control script can hold.
 - [`INSTALLATION.md`](INSTALLATION.md): installing it (with the installer or by hand), updating, removing, languages.
 - [`docs/BUILDING.md`](docs/BUILDING.md): building and testing it, where things are, how it loads.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the code's layers and rules, and how a feature plugs in.

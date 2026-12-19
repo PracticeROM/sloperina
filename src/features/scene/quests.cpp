@@ -188,7 +188,11 @@ bool QuestsFeature::remote_quest(std::string_view args, StringSink& out) noexcep
 }
 
 std::span<const app::FeatureVerb> QuestsFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("quest", &QuestsFeature::remote_quest)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "quest", &QuestsFeature::remote_quest, "quest <index> <stage> | quest tutorials",
+          "Sets a story quest to a stage: the quest by its number in the tool's quest table "
+          "(from 0), the stage by the game's name for it, written as the game writes it. "
+          "`tutorials` marks the tutorials seen.")};
   return kVerbs;
 }
 

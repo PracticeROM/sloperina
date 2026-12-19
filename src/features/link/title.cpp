@@ -243,7 +243,14 @@ bool TitleFeature::remote_title(std::string_view args, StringSink& out) noexcept
 }
 
 std::span<const app::FeatureVerb> TitleFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("title", &TitleFeature::remote_title)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "title", &TitleFeature::remote_title, "title",
+          "Goes back to the game's title screen from whatever the game is doing (as **debug > "
+          "return to title screen**), also with the game held (it's let go). `ok` once Link is "
+          "gone and the game is at (or fading to) its title screen; `err` with the reason if "
+          "it couldn't start (already at the title screen) or the game didn't leave play "
+          "within a minute. Whatever isn't saved is lost, as with the pause screen's Return to "
+          "Title.")};
   return kVerbs;
 }
 

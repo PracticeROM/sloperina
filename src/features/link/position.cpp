@@ -454,8 +454,16 @@ bool PositionFeature::remote_pos(std::string_view args, StringSink& out) noexcep
 
 std::span<const app::FeatureVerb> PositionFeature::remote_verbs() const noexcept {
   static constexpr std::array kVerbs{
-      app::feature_verb("pos", &PositionFeature::remote_pos),
-      app::feature_verb("place", &PositionFeature::remote_place)};
+      app::feature_verb(
+          "pos", &PositionFeature::remote_pos, "pos save|load",
+          "Saves Link's position, or loads the saved one."),
+      app::feature_verb(
+          "place", &PositionFeature::remote_place, "place <x> <y> <z> [facing] | place near <actor> [metres]",
+          "Puts Link on that spot of this map as **load position** does, and goes on once he's "
+          "there and load position has let go of him (it loads the position again while it "
+          "only found him; an error after 120 frames). With a facing (degrees, 0 = +z) he is "
+          "turned to it; without, he faces as he did. `near` puts him that far (1.2 m unless "
+          "said) from the nearest actor of that name, on the side he's on, facing it.")};
   return kVerbs;
 }
 

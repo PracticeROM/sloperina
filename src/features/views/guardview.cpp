@@ -745,7 +745,9 @@ bool GuardViewFeature::remote_guardview(std::string_view args, StringSink& out) 
 }
 
 std::span<const app::FeatureVerb> GuardViewFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("guardview", &GuardViewFeature::remote_guardview)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "guardview", &GuardViewFeature::remote_guardview, "guardview [on|off]",
+          "The guards' sight and path view on or off; flips it when neither is given.")};
   return kVerbs;
 }
 

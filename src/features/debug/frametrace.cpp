@@ -244,8 +244,17 @@ bool FrameTraceFeature::remote_rtlist(std::string_view /*args*/, StringSink& out
 
 std::span<const app::FeatureVerb> FrameTraceFeature::remote_verbs() const noexcept {
   static constexpr std::array kVerbs{
-      app::feature_verb("frametrace", &FrameTraceFeature::remote_frametrace),
-      app::feature_verb("rtlist", &FrameTraceFeature::remote_rtlist)};
+      app::feature_verb(
+          "frametrace", &FrameTraceFeature::remote_frametrace, "frametrace",
+          "The next frame's render target binds, command buffer ends and queue submits are "
+          "written to `sloperinaGZ/dump/frametrace.txt`. For work on the renderer. Only in a "
+          "module built with `OPTIONS=FRAMETRACE_HOOKS=1`: otherwise it answers and does "
+          "nothing."),
+      app::feature_verb(
+          "rtlist", &FrameTraceFeature::remote_rtlist, "rtlist",
+          "The render targets the game bound in the last frame seen: each texture's address, "
+          "size and format and how many times it was bound. Only in a module built with "
+          "`OPTIONS=FRAMETRACE_HOOKS=1`: otherwise it answers and does nothing.")};
   return kVerbs;
 }
 

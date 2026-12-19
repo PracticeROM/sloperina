@@ -450,8 +450,14 @@ bool AgeFeature::remote_reload(std::string_view args, StringSink& out) noexcept 
 
 std::span<const app::FeatureVerb> AgeFeature::remote_verbs() const noexcept {
   static constexpr std::array kVerbs{
-      app::feature_verb("age", &AgeFeature::remote_age),
-      app::feature_verb("reload", &AgeFeature::remote_reload)};
+      app::feature_verb(
+          "age", &AgeFeature::remote_age, "age child|adult | age override off|child|adult",
+          "`child` / `adult` sets the game's own age field; `override` sets **warps > override "
+          "age**."),
+      app::feature_verb(
+          "reload", &AgeFeature::remote_reload, "reload",
+          "Reloads the map. If the game refuses the warp, it is armed instead: the next exit "
+          "Link takes reloads the map.")};
   return kVerbs;
 }
 

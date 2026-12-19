@@ -169,7 +169,10 @@ bool TimeOfDayFeature::remote_time(std::string_view args, StringSink& out) noexc
 }
 
 std::span<const app::FeatureVerb> TimeOfDayFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("time", &TimeOfDayFeature::remote_time)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "time", &TimeOfDayFeature::remote_time, "time <seconds>|freeze",
+          "Sets the time of day, in seconds since midnight (0 to 86399); `freeze` stops the "
+          "clock or lets it run again.")};
   return kVerbs;
 }
 

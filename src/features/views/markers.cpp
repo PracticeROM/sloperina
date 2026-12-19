@@ -800,7 +800,10 @@ bool MarkersFeature::remote_markers(std::string_view args, StringSink& out) noex
 }
 
 std::span<const app::FeatureVerb> MarkersFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("markers", &MarkersFeature::remote_markers)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "markers", &MarkersFeature::remote_markers, "markers count|clear|save|load",
+          "The coordinate markers: how many there are, all of them removed, or "
+          "`sloperinaGZ/markers.txt` written or read.")};
   return kVerbs;
 }
 

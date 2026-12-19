@@ -1335,7 +1335,9 @@ bool VoidMapFeature::remote_voidmap(std::string_view args, StringSink& out) noex
 }
 
 std::span<const app::FeatureVerb> VoidMapFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("voidmap", &VoidMapFeature::remote_voidmap)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "voidmap", &VoidMapFeature::remote_voidmap, "voidmap [on|off]",
+          "The void-out map on or off; flips it when neither is given.")};
   return kVerbs;
 }
 

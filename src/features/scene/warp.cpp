@@ -308,7 +308,12 @@ bool WarpFeature::remote_warp(std::string_view args, StringSink& out) noexcept {
 }
 
 std::span<const app::FeatureVerb> WarpFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("warp", &WarpFeature::remote_warp)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "warp", &WarpFeature::remote_warp, "warp <map> <spawn> | warp cancel | warp status",
+          "Warps to a map of the warp list at one of its spawns, by the game's names for them "
+          "(the map as `status` shows it, `LostWood_Child`; the spawn isn't checked). If the "
+          "game refuses the warp it is armed instead: the next exit Link takes leads there. "
+          "`cancel` stops a warp that is waiting; `status` gives the warp's state.")};
   return kVerbs;
 }
 

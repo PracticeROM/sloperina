@@ -482,7 +482,9 @@ bool MemViewFeature::remote_memview(std::string_view /*args*/, StringSink& out) 
 }
 
 std::span<const app::FeatureVerb> MemViewFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("memview", &MemViewFeature::remote_memview)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "memview", &MemViewFeature::remote_memview, "memview",
+          "The address the memory viewer is at.")};
   return kVerbs;
 }
 

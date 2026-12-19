@@ -1580,10 +1580,20 @@ bool InventoryFeature::remote_button(std::string_view args, StringSink& out) noe
 
 std::span<const app::FeatureVerb> InventoryFeature::remote_verbs() const noexcept {
   static constexpr std::array kVerbs{
-      app::feature_verb("give", &InventoryFeature::remote_give),
-      app::feature_verb("remove", &InventoryFeature::remote_remove),
-      app::feature_verb("equip", &InventoryFeature::remote_equip),
-      app::feature_verb("button", &InventoryFeature::remote_button)};
+      app::feature_verb(
+          "give", &InventoryFeature::remote_give, "give <item>",
+          "Adds an item to Link's pouch, by the game's name for it."),
+      app::feature_verb(
+          "remove", &InventoryFeature::remote_remove, "remove <item>",
+          "Takes an item out of Link's pouch, by the game's name for it."),
+      app::feature_verb(
+          "equip", &InventoryFeature::remote_equip, "equip shield <actor>",
+          "Puts that shield on Link at once (`Weapon_Shield_Deku`, `Weapon_Shield_Hylian`, "
+          "`Weapon_Shield_Mirror`). For debugging."),
+      app::feature_verb(
+          "button", &InventoryFeature::remote_button, "button <0..3> [<item>]",
+          "What is on that item button (the hash of the item's name, hex), or puts an item on "
+          "it by the game's name for it.")};
   return kVerbs;
 }
 

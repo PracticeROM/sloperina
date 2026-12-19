@@ -4,6 +4,7 @@
 #include <string_view>
 #include <type_traits>
 
+#include "app/verb_doc.hpp"
 #include "core/string.hpp"
 #include "core/types.hpp"
 
@@ -49,15 +50,19 @@ class Feature {
 struct FeatureVerb {
   std::string_view name;
   bool (Feature::*run)(std::string_view args, StringSink& out) noexcept;
+  [[no_unique_address]] VerbDoc doc;
 };
 
-// A FeatureVerb named `name` that calls `run` on a feature of type F.
+// A FeatureVerb named `name` that calls `run` on a feature of type F, with its row of
+// docs/REMOTE.md (`make remote-doc` after changing one).
 template <typename F>
   requires std::is_base_of_v<Feature, F>
 consteval FeatureVerb feature_verb(std::string_view name,
                                    [[maybe_unused]] bool (F::*run)(std::string_view,
-                                                                   StringSink&) noexcept) {
-  return {name, static_cast<bool (Feature::*)(std::string_view, StringSink&) noexcept>(run)};
+                                                                   StringSink&) noexcept,
+                                   std::string_view usage, std::string_view what) {
+  return {name, static_cast<bool (Feature::*)(std::string_view, StringSink&) noexcept>(run),
+          VerbDoc{usage, what}};
 }
 
 // Provided by src/features/registry.cpp (or empty default in minimal builds).

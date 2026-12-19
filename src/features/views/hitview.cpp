@@ -1236,9 +1236,17 @@ bool HitViewFeature::remote_hitlist(std::string_view args, StringSink& out) noex
 
 std::span<const app::FeatureVerb> HitViewFeature::remote_verbs() const noexcept {
   static constexpr std::array kVerbs{
-      app::feature_verb("hitview", &HitViewFeature::remote_hitview),
-      app::feature_verb("hitparts", &HitViewFeature::remote_hitparts),
-      app::feature_verb("hitlist", &HitViewFeature::remote_hitlist)};
+      app::feature_verb(
+          "hitview", &HitViewFeature::remote_hitview, "hitview [on|off]",
+          "The hitbox view on or off; flips it when neither is given."),
+      app::feature_verb(
+          "hitparts", &HitViewFeature::remote_hitparts, "hitparts <actor name>",
+          "For each actor of that name: its address and the kinds of hitbox it has (attack, "
+          "bump, invincible, hurt, pickup)."),
+      app::feature_verb(
+          "hitlist", &HitViewFeature::remote_hitlist, "hitlist [name]",
+          "The bodies the hitbox view draws now, a line each; with a name, every body of those "
+          "actors. Then how many.")};
   return kVerbs;
 }
 

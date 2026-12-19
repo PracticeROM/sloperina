@@ -61,6 +61,7 @@ LOOKUPS = {"tr": 0, "trf": 1, "translate": 0, "translate_fmt": 0, "post_notice":
 ASSIGNING = ("store", "exchange")  # std::atomic's: an assignment to the object they're called on
 NOT_A_CALL = {"string_view", "data", "c_str", "view", "to_array"}  # a conversion: the value goes on past it
 LOG = {"log", "log_raw", "log_printf"}  # the log (platform/log.hpp, and a test seam's ops->log): read by no lookup
+SCRIPT_ONLY = {"feature_verb"}  # a remote verb's name and its docs/REMOTE.md text: English, read by no lookup
 PAIRS = {"(": ")", "[": "]", "{": "}"}
 ASM = {"static_assert", "__asm__", "asm", "volatile"}
 KEYWORDS = {"if", "for", "while", "switch", "return", "sizeof", "alignof", "decltype", "noexcept", "catch",
@@ -504,7 +505,7 @@ class Tree:
         """Does argument `arg` of a call of `name` reach a lookup?"""
         if name in LOOKUPS:
             return LOOKUPS[name] == arg
-        if name in LOG:
+        if name in LOG or name in SCRIPT_ONLY:
             return False
         return self.cached(("call", name, arg), lambda: self._reaches(name, arg))
 

@@ -1296,8 +1296,14 @@ bool InteractViewFeature::remote_interactview(std::string_view args, StringSink&
 
 std::span<const app::FeatureVerb> InteractViewFeature::remote_verbs() const noexcept {
   static constexpr std::array kVerbs{
-      app::feature_verb("doortimer", &InteractViewFeature::remote_doortimer),
-      app::feature_verb("interactview", &InteractViewFeature::remote_interactview)};
+      app::feature_verb(
+          "doortimer", &InteractViewFeature::remote_doortimer, "doortimer <name>",
+          "Puts the door close watch on the first door of that name (as **close timer watch** "
+          "does, without adding the watch to the list) and says what it reads now: the frames "
+          "left, or **closed**."),
+      app::feature_verb(
+          "interactview", &InteractViewFeature::remote_interactview, "interactview [on|off]",
+          "The interaction range view on or off; flips it when neither is given.")};
   return kVerbs;
 }
 
