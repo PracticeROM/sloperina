@@ -917,7 +917,9 @@ bool FlagLogFeature::remote_flaglog(std::string_view args, StringSink& out) noex
 }
 
 std::span<const app::FeatureVerb> FlagLogFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("flaglog", &FlagLogFeature::remote_flaglog)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "flaglog", &FlagLogFeature::remote_flaglog, "flaglog [on|off]",
+          "The flag log on or off; flips it when neither is given.")};
   return kVerbs;
 }
 

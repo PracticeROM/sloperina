@@ -85,7 +85,10 @@ bool LockFeature::remote_lock(std::string_view args, StringSink& out) noexcept {
 }
 
 std::span<const app::FeatureVerb> LockFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("lock", &LockFeature::remote_lock)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "lock", &LockFeature::remote_lock, "lock x|y|z|novoid|clear",
+          "Flips the lock on one of Link's coordinates, or **no void outs**; `clear` lets go "
+          "of the three coordinate locks.")};
   return kVerbs;
 }
 

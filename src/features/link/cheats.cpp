@@ -251,7 +251,12 @@ bool CheatsFeature::remote_cheat(std::string_view args, StringSink& out) noexcep
 }
 
 std::span<const app::FeatureVerb> CheatsFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("cheat", &CheatsFeature::remote_cheat)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "cheat", &CheatsFeature::remote_cheat, "cheat <name> [on|off]",
+          "One cheat on or off, flipped when neither is given. The name is the cheat's "
+          "settings key without `cheat_`: `energy`, `rupees`, `magic`, `sticks`, `nuts`, "
+          "`seeds`, `bombs`, `arrows`, `bombchus`, `beans`, `speed2x`, `wtw`, `scrub_seeds`, "
+          "`mute_bgm`.")};
   return kVerbs;
 }
 

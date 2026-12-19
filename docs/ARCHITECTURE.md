@@ -188,6 +188,7 @@ src/
 │   ├── lang.hpp / .cpp           # Translation lookup table (sd:/sloperinaGZ/lang/)
 │   ├── remote.hpp / .cpp         # Dual-protocol file-driven script runner + per-feature command router
 │   ├── remote_args.hpp           # ArgReader (word/dec/hex/real), reply_err, RemoteVerb tables & find_verb/run_verb
+│   ├── verb_doc.hpp              # VerbDoc: a script line's text for docs/REMOTE.md, kept in host builds only
 │   ├── remote_game.hpp / .cpp    # Game-state remote commands (wait, until, trace, pause/step)
 │   ├── remote_menu.hpp / .cpp    # Menu navigation & inspection remote commands
 │   └── remote_debug.hpp / .cpp   # Memory/actor/debug inspection remote commands
@@ -252,7 +253,8 @@ src/
 │   └── zstd_shim.h
 │
 └── host/                         # Layer 6: Host build utilities
-    └── mkips.cpp                 # IPS32 patch generator (reads game/builds.hpp directly; no awk script!)
+    ├── mkips.cpp                 # IPS32 patch generator (reads game/builds.hpp directly; no awk script!)
+    └── remote_doc.cpp            # Prints docs/REMOTE.md from the verb tables (make remote-doc)
 
 tests/                            # Real C++23 host unit tests (14 suites linking core/ + game/ + app/ + features/)
 ├── fakes/                        # fake_fs.hpp, fake_got.hpp, fake_log.hpp, fake_svc.hpp, host_sdfs_stub.cpp, host_stubs.cpp
@@ -336,7 +338,7 @@ This is the core of making features cleanly "bolt on":
    - `on_ui_frame(UiFrame&)` — optional HUD widget snapshot submission (watches, input display, etc.)
    - `on_menu(MenuBuilder&)` — registers menu items into the 10 pre-registered root tabs
    - `on_settings(SettingsVisitor&)` — single bidirectional visitor (including C++23 `std::is_enum_v` overload) handling **both** INI load and INI save
-   - `remote_verbs()` — the feature's remote-control verbs: a `std::span<const FeatureVerb>` of `{name, member function}` (built with `feature_verb()`), each called with the verb's arguments
+   - `remote_verbs()` — the feature's remote-control verbs: a `std::span<const FeatureVerb>` of `{name, member function}` (built with `feature_verb()`, which also takes the verb's row of `docs/REMOTE.md`), each called with the verb's arguments
 
 2. **Declarative Menu Builder (`app/ui/builder.hpp`, `app/ui/menu.hpp`):**
    Uses `SmallFn<Sig, 24>` zero-heap closures, a trivially-copyable `std::variant` `MenuItemPayload`, and fluent builders:
@@ -352,7 +354,7 @@ This is the core of making features cleanly "bolt on":
 
 ### 3.6 Layer 6 (`host/` & `tests/`) — Host Tools & Real Unit Testing
 - **`host/mkips.cpp`:** Includes `game/builds.hpp` and `game/patch_abi.hpp` directly. Because `builds.hpp` validates offsets with `consteval`, `mkips` needs no external `awk` step.
-- **Host Unit Tests (`tests/`):** 14 C++23 test suites compiled with host `g++ -std=c++23 -Wall -Wextra -Werror` and linked against `obj/host_lib/libhost.a` (built from all non-Switch-only units derived via `filter-out $(NSO_ONLY_SRCS)` plus `tests/fakes/*.cpp`; `platform/fs.cpp` is built for the host and linked only into `test_fs_adapter`). `make test` also runs `check-layers`, `check-lang` (`lang/template.json` must be what `tools/lang_template.py` makes of the sources) and host `-fsyntax-only` checks of every Switch-only unit; `make test-asan` runs the suites again under AddressSanitizer and UndefinedBehaviorSanitizer.
+- **Host Unit Tests (`tests/`):** 14 C++23 test suites compiled with host `g++ -std=c++23 -Wall -Wextra -Werror` and linked against `obj/host_lib/libhost.a` (built from all non-Switch-only units derived via `filter-out $(NSO_ONLY_SRCS)` plus `tests/fakes/*.cpp`; `platform/fs.cpp` is built for the host and linked only into `test_fs_adapter`). `make test` also runs `check-layers`, `check-lang` (`lang/template.json` must be what `tools/lang_template.py` makes of the sources), `check-remote-doc` (`docs/REMOTE.md` must be what `host/remote_doc.cpp` prints: every entry of a verb table carries a `VerbDoc`, its usage and what it does, which only a host build keeps, so the module has none of the text; `make remote-doc` writes the file) and host `-fsyntax-only` checks of every Switch-only unit; `make test-asan` runs the suites again under AddressSanitizer and UndefinedBehaviorSanitizer.
 - **Goldens (`tests/golden/`):** running `test_memfile_szm_golden` with `GZ_GOLDEN_WRITE=1` writes its golden `.szm` files from this build instead of comparing, then fails. Rewrite them from the repository's top with GCC 14 or newer (`docker run --rm -u "$(id -u):$(id -g)" -v "$PWD":/src -w /src gcc:14 sh -c '…'` gives the same compiler as `./docker-make test`, which passes no environment through): `make obj/tests/test_memfile_szm_golden`, then `GZ_GOLDEN_WRITE=1 obj/tests/test_memfile_szm_golden`. Check `git diff tests/golden/`, then `make test` must pass.
 
 ---

@@ -888,7 +888,9 @@ bool LevitateFeature::remote_levitate(std::string_view args, StringSink& out) no
 }
 
 std::span<const app::FeatureVerb> LevitateFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("levitate", &LevitateFeature::remote_levitate)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "levitate", &LevitateFeature::remote_levitate, "levitate [on|off]",
+          "`on` enables levitation and lifts Link, `off` drops him; without a word it flips.")};
   return kVerbs;
 }
 

@@ -1332,7 +1332,11 @@ bool PlacerFeature::remote_placer(std::string_view args, StringSink& out) noexce
 }
 
 std::span<const app::FeatureVerb> PlacerFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("placer", &PlacerFeature::remote_placer)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "placer", &PlacerFeature::remote_placer, "placer [off | explore | look | <actor>]",
+          "The actor placer: `explore` and `look` start those modes, an actor's name starts "
+          "placing that actor (only the names the game has), `off` stops it. Without a word it "
+          "says `off` or `active`.")};
   return kVerbs;
 }
 

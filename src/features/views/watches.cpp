@@ -2022,9 +2022,16 @@ bool WatchesFeature::remote_timer(std::string_view args, StringSink& out) noexce
 
 std::span<const app::FeatureVerb> WatchesFeature::remote_verbs() const noexcept {
   static constexpr std::array kVerbs{
-      app::feature_verb("watch", &WatchesFeature::remote_watch),
-      app::feature_verb("watches", &WatchesFeature::remote_watches),
-      app::feature_verb("timer", &WatchesFeature::remote_timer)};
+      app::feature_verb(
+          "watch", &WatchesFeature::remote_watch, "watch",
+          "The map, Link's position and his health in one line: `map=<name> pos=(<x>,<y>,<z>) "
+          "hp=<now>/<most>`."),
+      app::feature_verb(
+          "watches", &WatchesFeature::remote_watches, "watches [on|off]",
+          "The watches on screen on or off; flips it when neither is given."),
+      app::feature_verb(
+          "timer", &WatchesFeature::remote_timer, "timer [start|stop|reset]",
+          "The watches' timer; without a word it starts or stops. Says `running` or `stopped`.")};
   return kVerbs;
 }
 

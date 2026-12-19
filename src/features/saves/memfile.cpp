@@ -1976,7 +1976,13 @@ bool MemfileFeature::remote_memfile(std::string_view args, StringSink& out) noex
 }
 
 std::span<const app::FeatureVerb> MemfileFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("memfile", &MemfileFeature::remote_memfile)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "memfile", &MemfileFeature::remote_memfile,
+          "memfile save|load|clear [slot] | memfile slot [n] | memfile status | memfile fast [on|off]",
+          "Memfiles. `save`, `load` and `clear` act on a slot (1 to 5; the chosen slot unless "
+          "said); `slot` says or sets the chosen slot; `status` says what a save or load is "
+          "doing (`idle` when there is nothing to say); `fast` says or sets **fast same-map**. "
+          "`save` and `load` answer once started, not once done.")};
   return kVerbs;
 }
 

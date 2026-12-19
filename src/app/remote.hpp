@@ -2,10 +2,13 @@
 
 #include <array>
 #include <optional>
+#include <span>
 #include <string_view>
 
 #include "app/binds.hpp"
 #include "app/remote_game.hpp"
+#include "app/verb_doc.hpp"
+#include "core/fn_ref.hpp"
 #include "core/string.hpp"
 #include "core/types.hpp"
 #include "platform/fs.hpp"
@@ -60,6 +63,12 @@ struct RemoteWait {
   std::string_view held_name{};
 };
 
+// A line of docs/REMOTE.md: a script line's name and its text.
+struct VerbDocRow {
+  std::string_view name;
+  VerbDoc doc;
+};
+
 // File-driven remote control script runner with per-feature command routing.
 //
 // A script is kept between frames: "wait <frames>", "wait until <condition>", "talk", "choose",
@@ -112,7 +121,16 @@ class RemoteController {
   // A camera tool has the world stopped instead of the game being held: "pause" is done.
   void paused_by_tool() noexcept;
 
+#ifdef GZ_REMOTE_DOCS
+  // Every script line, in the order dispatch_line looks the verbs up, with the group it belongs
+  // to: "flow", "game", "menu", "debug", or the name of the feature that answers it.
+  static void for_each_verb_doc(FnRef<void(std::string_view group, const VerbDocRow&)> fn) noexcept;
+#endif
+
  private:
+  struct MemberVerb;
+  static std::span<const MemberVerb> controller_verbs() noexcept;
+
   struct RepeatFrame {
     u32 cursor = 0;
     u32 line_no = 0;

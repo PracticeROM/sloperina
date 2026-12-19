@@ -705,7 +705,14 @@ bool ActorsMenuFeature::remote_spawn(std::string_view args, StringSink& out) noe
 }
 
 std::span<const app::FeatureVerb> ActorsMenuFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("spawn", &ActorsMenuFeature::remote_spawn)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "spawn", &ActorsMenuFeature::remote_spawn, "spawn <actor> [metres]",
+          "The game makes that actor that far in front of Link (2 m unless said), facing him, "
+          "as **debug > actors > quick spawn** does; the line ends once it's running in the "
+          "scene (`ok spawn <actor>: made after <n> frames`), or with `err` if the game "
+          "refused it or it didn't appear within 600 frames. Only the names the game has "
+          "(those in quick spawn's **all** lists, and the animals), in any case "
+          "(`Enemy_Wolfos`).")};
   return kVerbs;
 }
 

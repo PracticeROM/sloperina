@@ -100,8 +100,13 @@ bool EventSkipFeature::remote_eventskip(std::string_view args, StringSink& out) 
 
 std::span<const app::FeatureVerb> EventSkipFeature::remote_verbs() const noexcept {
   static constexpr std::array kVerbs{
-      app::feature_verb("eventskip", &EventSkipFeature::remote_eventskip),
-      app::feature_verb("skip", &EventSkipFeature::remote_eventskip)};
+      app::feature_verb(
+          "eventskip", &EventSkipFeature::remote_eventskip, "eventskip",
+          "Ends the cutscene, dialogue or chest sequence that is playing; says `no event` when "
+          "there is none."),
+      app::feature_verb(
+          "skip", &EventSkipFeature::remote_eventskip, "skip",
+          "The same as `eventskip`.")};
   return kVerbs;
 }
 

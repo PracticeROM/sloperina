@@ -143,7 +143,9 @@ bool TPoseFeature::remote_tpose(std::string_view args, StringSink& out) noexcept
 }
 
 std::span<const app::FeatureVerb> TPoseFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("tpose", &TPoseFeature::remote_tpose)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "tpose", &TPoseFeature::remote_tpose, "tpose [on|off]",
+          "**bomb t-pose** on or off; flips it when neither is given.")};
   return kVerbs;
 }
 

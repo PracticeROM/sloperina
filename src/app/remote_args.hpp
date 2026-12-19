@@ -4,6 +4,7 @@
 #include <span>
 #include <string_view>
 
+#include "app/verb_doc.hpp"
 #include "core/string.hpp"
 #include "core/types.hpp"
 
@@ -117,10 +118,12 @@ bool reply_printf(StringSink& out, bool ok, const char* fmt, ...) noexcept
 // A string_view's length for printf's "%.*s".
 constexpr int pf_len(std::string_view s) noexcept { return static_cast<int>(s.size()); }
 
-// A remote script verb answered by a free function, which returns false when the verb failed.
+// A remote script verb answered by a free function, which returns false when the verb failed,
+// with its row of docs/REMOTE.md (`make remote-doc` after changing one).
 struct RemoteVerb {
   std::string_view name;
   bool (*run)(std::string_view args, StringSink& out) noexcept;
+  [[no_unique_address]] VerbDoc doc;
 };
 
 // The verb in `verbs` named `cmd` (in any case); nullptr when there is none.

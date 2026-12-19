@@ -784,12 +784,28 @@ bool verb_menu(std::string_view /*args*/, StringSink& out) noexcept {
 
 std::span<const RemoteVerb> menu_verbs() noexcept {
   static constexpr std::array<RemoteVerb, 6> kVerbs{{
-    {"do", verb_do},
-    {"set", verb_set},
-    {"get", verb_get},
-    {"list", verb_list},
-    {"open", verb_open},
-    {"menu", verb_menu},
+    {"do", verb_do,
+      {"do <menu path>",
+       "Chooses a menu item: an action runs, a checkbox flips, an option moves to its next "
+       "choice, a **return** goes back a level in the menu on screen."}},
+    {"set", verb_set,
+      {"set <menu path> = <value>",
+       "Sets a checkbox (`on` / `off`), an option (a choice's text or number) or a number."}},
+    {"get", verb_get,
+      {"get <menu path>",
+       "The item's value."}},
+    {"list", verb_list,
+      {"list [<menu path>]",
+       "A menu's items: number, kind, name and value. Without a path, the top menu."}},
+    {"open", verb_open,
+      {"open [<menu path>]",
+       "Opens the menu on the screen at that menu, or at that item of its menu with the cursor "
+       "on it (without a path, the top menu): for a look at it, or a screenshot."}},
+    {"menu", verb_menu,
+      {"menu",
+       "What the menu on screen shows: `menu closed`, or `menu open path=[<menu path>] "
+       "cursor=@<item number> kind=<its kind> editing=<0|1> line=[<its line>]`. For a tool "
+       "that presses the menu's own buttons and wants to know where they took it."}},
   }};
   return kVerbs;
 }

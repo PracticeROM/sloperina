@@ -384,7 +384,9 @@ bool RagdollFeature::remote_ragdoll(std::string_view args, StringSink& out) noex
 }
 
 std::span<const app::FeatureVerb> RagdollFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("ragdoll", &RagdollFeature::remote_ragdoll)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "ragdoll", &RagdollFeature::remote_ragdoll, "ragdoll",
+          "Starts Link's ragdoll.")};
   return kVerbs;
 }
 

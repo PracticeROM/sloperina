@@ -2,6 +2,8 @@
 
 #include <string_view>
 
+#include "app/verb_doc.hpp"
+#include "core/fn_ref.hpp"
 #include "core/math.hpp"
 #include "core/string.hpp"
 #include "core/types.hpp"
@@ -49,6 +51,10 @@ bool parse_condition(std::string_view args, Condition& c, i32& max) noexcept;
 bool condition_met(Condition& c) noexcept;
 // The condition list for a usage error, ending "then max <`max_what`>".
 void condition_usage(StringSink& out, std::string_view max_what) noexcept;
+#ifdef GZ_REMOTE_DOCS
+// Each condition's row of docs/REMOTE.md.
+void for_each_condition_doc(FnRef<void(const VerbDoc&)> fn) noexcept;
+#endif
 
 // In a map and playing: no menu or load screen, Link's main action not 0.
 bool in_play() noexcept;

@@ -249,7 +249,10 @@ bool LankFeature::remote_lank(std::string_view args, StringSink& out) noexcept {
 }
 
 std::span<const app::FeatureVerb> LankFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("lank", &LankFeature::remote_lank)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "lank", &LankFeature::remote_lank, "lank off|lank|lonk",
+          "Lank / lonk mode, applied at once: `lank` or `lonk` chooses that mode (or turns it "
+          "off when it is the one chosen); `off` turns it off.")};
   return kVerbs;
 }
 

@@ -340,7 +340,9 @@ bool FreecamFeature::remote_freecam(std::string_view args, StringSink& out) noex
 }
 
 std::span<const app::FeatureVerb> FreecamFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("freecam", &FreecamFeature::remote_freecam)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "freecam", &FreecamFeature::remote_freecam, "freecam [on|off]",
+          "The free camera on or off; flips it when neither is given.")};
   return kVerbs;
 }
 

@@ -5,7 +5,7 @@
 #   files/lang/template.json                     the translation template
 #   files/atmosphere/, files/exefs/              the same files laid out for copying by hand
 #   files/console/exefs/                        the module named subsdk1 and both patches
-#   README.md, INSTALLATION.md, USAGE.md, MANUAL.md, CONTRIBUTORS.md, THANKS.md, LICENSE (if there is one)
+#   README.md, INSTALLATION.md, USAGE.md, MANUAL.md, REMOTE.md, CONTRIBUTORS.md, THANKS.md, LICENSE (if there is one)
 set -e
 cd "$(dirname "$0")/.."
 ./docker-make dist
@@ -19,10 +19,10 @@ cp -r dist/atmosphere "$OUT/files/"
 cp -r dist/console "$OUT/files/"
 mkdir -p "$OUT/files/exefs" && cp dist/exefs/* "$OUT/files/exefs/"
 cp scripts/install.bat scripts/install.ps1 scripts/install.sh "$OUT/"
-cp README.md INSTALLATION.md CONTRIBUTORS.md THANKS.md docs/USAGE.md docs/MANUAL.md "$OUT/"
+cp README.md INSTALLATION.md CONTRIBUTORS.md THANKS.md docs/USAGE.md docs/MANUAL.md docs/REMOTE.md "$OUT/"
 [ -f LICENSE ] && cp LICENSE "$OUT/"
 # links in the copied documents point next to them in the release
-sed -i 's#](docs/USAGE.md)#](USAGE.md)#g; s#](docs/MANUAL.md)#](MANUAL.md)#g; s#](\.\./INSTALLATION.md#](INSTALLATION.md#g' \
+sed -i 's#](docs/USAGE.md)#](USAGE.md)#g; s#](docs/MANUAL.md)#](MANUAL.md)#g; s#](docs/REMOTE.md)#](REMOTE.md)#g; s#](\.\./INSTALLATION.md#](INSTALLATION.md#g' \
   "$OUT"/*.md
 python3 - "$OUT" <<'PY'
 import os, sys, zipfile

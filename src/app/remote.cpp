@@ -628,16 +628,159 @@ bool verb_actors(std::string_view args, StringSink& out) noexcept {
 }
 
 constexpr std::array<RemoteVerb, 7> kVerbs{{
-    {"echo", verb_echo},
-    {"pausetype", verb_pausetype},
-    {"texdump", verb_texdump},
-    {"event", verb_event},
-    {"flag", verb_flag},
-    {"str", verb_str},
-    {"actors", verb_actors},
+    {"echo", verb_echo,
+      {"echo <text>",
+       "Puts the text in `out.txt` (a marker)."}},
+    {"pausetype", verb_pausetype,
+      {"pausetype [<name or hex id> <+n|-n> | <name> masks <hex> <hex> <hex>]",
+       "The game's pause types. With a type's name or hex id and `+n` or `-n`, that type's "
+       "request count is changed; with `masks`, what the type stops is set to those three "
+       "masks (the reply gives the old ones). For research into the game's pauses."}},
+    {"texdump", verb_texdump,
+      {"texdump <hex texture> [bytes a pixel]",
+       "Copies that texture's rows at the next presented frame and writes them, after a "
+       "16-byte header (width, height, format, rows), to `sloperinaGZ/dump/texture.bin`. The "
+       "bytes a pixel are used only for a format the renderer doesn't know. For work on the "
+       "renderer."}},
+    {"event", verb_event,
+      {"event <name> [here | actor <name> | at <x> <y> <z> [facing]]",
+       "Starts a game event by its name (a row of the game's `RSDB/EventSetting` table, e.g. "
+       "`Item_Bottle_TutorialEvent_Animal_Insect_GetEvent`), as the game's own event request "
+       "does. The starter, whose place an event like that one puts its actors at, is Link "
+       "(`here`), the nearest actor of that name, or a spot; without one it's the world's "
+       "origin."}},
+    {"flag", verb_flag,
+      {"flag <field> [value]",
+       "Reads a saved Bool or Int field (by its name, e.g. "
+       "`Market_Item_Bottle_TutorialEvent_Started`, or a `0x` hash), or sets it."}},
+    {"str", verb_str,
+      {"str <field> [value]",
+       "The same for a String field; `-` sets it empty."}},
+    {"actors", verb_actors,
+      {"actors [metres]",
+       "The running actors within that distance of Link (6 unless said), nearest first, at "
+       "most 24, by the game's names, with where each is (`x y z`) and its address (for "
+       "`drown` and `peek`; spawned actors that `actor` doesn't list are here too)."}},
 }};
 
 }  // namespace
+
+// A verb the controller answers itself, with its row of docs/REMOTE.md.
+struct RemoteController::MemberVerb {
+  std::string_view name;
+  bool (RemoteController::*run)(std::string_view, StringSink&) noexcept;
+  [[no_unique_address]] VerbDoc doc;
+};
+
+std::span<const RemoteController::MemberVerb> RemoteController::controller_verbs() noexcept {
+  static constexpr std::array<MemberVerb, 11> kControllerVerbs{{
+      {"onerr", &RemoteController::verb_onerr,
+        {"onerr stop|go",
+         "`stop`: the script ends at the first line that fails (with what that line was "
+         "waiting for), and `out.txt` says `end (onerr stop)`. `go` (each script's start): it "
+         "carries on."}},
+      {"status", &RemoteController::verb_status,
+        {"status",
+         "The menu screen that's up (`screen`: `None` in play, `Loading`, `ItemMenu`, "
+         "`GameOver`...), the item wheel (`wheel`: `closed`, `opening`, `open`), the message "
+         "window (`dialog`: `closed`, `typing`, `waiting` for A, `turning` the page, `choices` "
+         "appearing, `choice:<n>` with the cursor on option n) and its message (`msg`, e.g. "
+         "`Npc_Hylia_Soldier_008_Child:Talk_03`), the event that's running (`event`, its "
+         "current flow), the game's frame counter, the map, where Link is and which way he "
+         "faces (`facing`, degrees), how he moves (`vy`, `hs`: his speed up and across), what "
+         "he holds and has on ZR (`hand`, `zr`), whether ZL has a target (`lock`: 2 yes, 3 "
+         "no), whether he's on the ground, his main and weapon action ids (`act`, `wpn`), "
+         "whether the menu and the game's pause screen are open, whether the game is held, and "
+         "the warp's state. `vy` and `hs` are the velocity as the game last set it, so they "
+         "can keep a value while Link stands still (after a landing, for one)."}},
+      {"wait", &RemoteController::verb_wait,
+        {"wait <frames>",
+         "The next line runs that many frames later."}},
+      {"pause", &RemoteController::verb_pause,
+        {"pause",
+         "Holds the game as frame advance does (frame advance needn't be on)."}},
+      {"step", &RemoteController::verb_step,
+        {"step [frames]",
+         "Lets that many frames through (one unless said), then holds the game again. Pauses "
+         "first if the game was running."}},
+      {"run", &RemoteController::verb_run,
+        {"run",
+         "Lets the game run again."}},
+      {"talk", &RemoteController::verb_talk,
+        {"talk [max <frames>]",
+         "Presses A through the message windows while the text types or waits, until the talk "
+         "is over (no event and no window for 10 frames) or a choice comes up (a choice that's "
+         "up when it starts doesn't count). An error after `max` frames (1,800 unless said)."}},
+      {"choose", &RemoteController::verb_choose,
+        {"choose <n>",
+         "At a choice, moves the cursor to option n (0 = the first) and takes it."}},
+      {"trace", &RemoteController::verb_trace,
+        {"trace <frames>|off",
+         "A line for each of the next frames, without holding the script up: `<line> t y= vy= "
+         "hs= x= z= hand= zr= paused= lock= ground= act= wpn=`. `off` ends it."}},
+      {"input", &RemoteController::verb_input,
+        {"input <buttons> [ls <x> <y>] [rs <x> <y>] [for <frames>]",
+         "Buttons and sticks for the game, on top of the controller's: names with `+` between "
+         "(`A+ZL`, at most four), a number (`0x41`) or `-` for none; a stick is -32767 to "
+         "32767 each way. For one frame unless said; `for 0` lasts until the next `input`; "
+         "`input off` ends it. The menu's shortcuts don't see these buttons: use `fire` for "
+         "those."}},
+      {"fire", &RemoteController::verb_fire,
+        {"fire <command> [frames]",
+         "A command of **rebind commands**, by its name in the settings file (`savepos`, "
+         "`loadpos`, `ragdoll`, `levitate`, `timer`...), as if its buttons were pressed now; "
+         "held for that many frames more (`rise`, `sink`, `hover`)."}},
+  }};
+  return kControllerVerbs;
+}
+
+#ifdef GZ_REMOTE_DOCS
+namespace {
+
+// The lines run_control_line and the script's head take before any verb table is looked at. Nothing
+// ties this list to that code: a control word added there needs its row here.
+constexpr std::array<VerbDocRow, 4> kControlDocs{{
+    {"id",
+     {"id <word>",
+      "The word after the frame on this script's lines in `out.txt` (otherwise `-`), to tell them "
+      "from another's. Put it on the first line: a later one tags only the lines after it."}},
+    {"wait until",
+     {"wait until <condition> [max <frames>]",
+      "The next line runs once the condition holds (Conditions, below); an error after `max` "
+      "frames (1,800 unless said). Held frames don't count: held by frame advance's buttons it "
+      "waits on, and goes on when the game runs; held by the script's own `pause` or `step` "
+      "(nothing else would let it go) it ends with an error (`talk`, `choose` and `place` too)."}},
+    {"repeat",
+     {"repeat <n> ... end",
+      "Runs the lines between that many times (up to four inside one another): with `wait` and "
+      "`input`, a sequence of any length. `end` is a line of its own."}},
+    {"repeat until",
+     {"repeat until <condition> [max <rounds>] ... end",
+      "Runs the lines between until the condition holds at the `end` (so at least once); an "
+      "error after `max` rounds (100 unless said)."}},
+}};
+
+}  // namespace
+
+void RemoteController::for_each_verb_doc(FnRef<void(std::string_view, const VerbDocRow&)> fn) noexcept {
+  for (const VerbDocRow& row : kControlDocs)
+    fn("flow", row);
+  for (const MemberVerb& v : controller_verbs())
+    fn("flow", {v.name, v.doc});
+  for (const RemoteVerb& v : kVerbs)
+    fn("game", {v.name, v.doc});
+  for (const RemoteVerb& v : remote::menu_verbs())
+    fn("menu", {v.name, v.doc});
+  for (const RemoteVerb& v : remote::debug_verbs())
+    fn("debug", {v.name, v.doc});
+  for (Feature* f : feature_registry()) {
+    if (!f)
+      continue;
+    for (const FeatureVerb& v : f->remote_verbs())
+      fn(f->name(), {v.name, v.doc});
+  }
+}
+#endif
 
 bool RemoteController::dispatch_line(std::string_view raw, StringSink& out) noexcept {
   std::string_view args = trim_end(skip_spaces(raw));
@@ -646,26 +789,7 @@ bool RemoteController::dispatch_line(std::string_view raw, StringSink& out) noex
   const std::string_view cmd = take_word(args);
   args = trim_end(skip_spaces(args));
 
-  using ControllerVerb = bool (RemoteController::*)(std::string_view, StringSink&) noexcept;
-  struct MemberVerb {
-    std::string_view name;
-    ControllerVerb run;
-  };
-  static constexpr std::array<MemberVerb, 11> kControllerVerbs{{
-      {"onerr", &RemoteController::verb_onerr},
-      {"status", &RemoteController::verb_status},
-      {"wait", &RemoteController::verb_wait},
-      {"pause", &RemoteController::verb_pause},
-      {"step", &RemoteController::verb_step},
-      {"run", &RemoteController::verb_run},
-      {"talk", &RemoteController::verb_talk},
-      {"choose", &RemoteController::verb_choose},
-      {"trace", &RemoteController::verb_trace},
-      {"input", &RemoteController::verb_input},
-      {"fire", &RemoteController::verb_fire},
-  }};
-
-  if (const MemberVerb* v = find_verb(std::span<const MemberVerb>(kControllerVerbs), cmd))
+  if (const MemberVerb* v = find_verb(controller_verbs(), cmd))
     return (this->*v->run)(args, out);
   for (const auto verbs : {std::span<const RemoteVerb>(kVerbs), remote::menu_verbs(),
                            remote::debug_verbs()}) {

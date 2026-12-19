@@ -461,7 +461,11 @@ bool HsStoreFeature::remote_hsstore(std::string_view /*args*/, StringSink& out) 
 }
 
 std::span<const app::FeatureVerb> HsStoreFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("hsstore", &HsStoreFeature::remote_hsstore)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "hsstore", &HsStoreFeature::remote_hsstore, "hsstore",
+          "Hookshot storage as the tool reads it: `active` (the hook is out), `stored` "
+          "(storage is held), the hook's state number and its aim point. `hsstore=N/A` when it "
+          "can't be read.")};
   return kVerbs;
 }
 

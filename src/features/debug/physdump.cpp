@@ -239,7 +239,10 @@ bool PhysDumpFeature::remote_physdump(std::string_view args, StringSink& out) no
 }
 
 std::span<const app::FeatureVerb> PhysDumpFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("physdump", &PhysDumpFeature::remote_physdump)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "physdump", &PhysDumpFeature::remote_physdump, "physdump [name]",
+          "Writes the records of both physics worlds to `sloperinaGZ/dump/<name>.phd` (`phys` "
+          "unless said) and says how many records and bytes.")};
   return kVerbs;
 }
 

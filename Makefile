@@ -3,6 +3,7 @@
 #   make            build bin/subsdk9 and one bin/<build id>.ips per supported game
 #   make patches    build only the IPS patches (host mkips)
 #   make test       syntax-check Switch-only units on host, then compile and run host unit tests
+#   make remote-doc write docs/REMOTE.md from the verb tables (make test checks it is up to date)
 #   make test-asan  the host unit tests again, built with AddressSanitizer and UndefinedBehaviorSanitizer
 #   make dist       stage install trees in dist/ (atmosphere/, lichii/, exefs/, console/)
 #   make clean
@@ -59,7 +60,8 @@ LDLIBS                = -lgcc
 # -ffp-contract=off: a*b+c stays two roundings at every -O level and on every host (GCC fuses it into one fma
 # on aarch64 at -O2 only), so the suites' hashes of drawn geometry are the same under test-asan's -O1 and on x86.
 HOST_FPFLAGS          = -ffp-contract=off
-HOST_CXXFLAGS         = -std=c++23 -O2 -MMD -MP -fno-math-errno $(HOST_FPFLAGS) -Wall -Wextra -Werror -Wno-unused-parameter -I$(SRCDIR)
+# GZ_REMOTE_DOCS: the verb tables keep their docs/REMOTE.md text (app/verb_doc.hpp); the module build drops it.
+HOST_CXXFLAGS         = -std=c++23 -O2 -MMD -MP -fno-math-errno $(HOST_FPFLAGS) -Wall -Wextra -Werror -Wno-unused-parameter -DGZ_REMOTE_DOCS -I$(SRCDIR)
 # Host unit tests: their objects live under HOST_OBJDIR, built with HOST_SANFLAGS added (test-asan sets both).
 HOST_OBJDIR          ?= $(OBJDIR)
 HOST_SANFLAGS        ?=
@@ -215,7 +217,25 @@ check-lang:
 	  echo "lang/template.json differs from what the sources make: run python3 tools/lang_template.py"; \
 	  diff lang/template.json $(OBJDIR)/lang/template.json | head -40; exit 1; }
 
-test: check-layers check-lang $(NSO_SYNTAX_STAMPS) test-run
+# docs/REMOTE.md is what src/host/remote_doc.cpp prints from the verb tables: a script line added or
+# changed without `make remote-doc` fails here.
+REMOTE_DOC_BIN        = $(HOST_OBJDIR)/host/remote_doc
+$(REMOTE_DOC_BIN): $(HOSTDIR)/remote_doc.cpp $(HOST_LIB_ARCHIVE)
+	@mkdir -p $(dir $@)
+	$(HOSTCXX) $(HOST_TEST_CXXFLAGS) -I$(TESTDIR) -o $@ $< $(HOST_LIB_ARCHIVE)
+
+# Run on its own, not with check-remote-doc or test in the same command.
+remote-doc: $(REMOTE_DOC_BIN)
+	$(REMOTE_DOC_BIN) > $(REMOTE_DOC_BIN).md
+	cp $(REMOTE_DOC_BIN).md docs/REMOTE.md
+
+check-remote-doc: $(REMOTE_DOC_BIN)
+	@$(REMOTE_DOC_BIN) > $(REMOTE_DOC_BIN).md
+	@cmp -s $(REMOTE_DOC_BIN).md docs/REMOTE.md || { \
+	  echo "docs/REMOTE.md differs from what the verb tables make: run make remote-doc"; \
+	  diff docs/REMOTE.md $(REMOTE_DOC_BIN).md | head -40; exit 1; }
+
+test: check-layers check-lang check-remote-doc $(NSO_SYNTAX_STAMPS) test-run
 
 # Builds and runs every suite (TEST_BINS), stopping at the first that fails.
 test-run: $(TEST_BINS)
@@ -252,7 +272,7 @@ dist: all
 clean:
 	rm -rf $(OBJDIR) $(BINDIR) $(DISTDIR)
 
-.PHONY: all patches test test-run test-asan syntax-check check-layers check-lang dist clean FORCE
+.PHONY: all patches test test-run test-asan syntax-check check-layers check-lang check-remote-doc remote-doc dist clean FORCE
 
 -include $(OBJS:.o=.d) $(HOST_LIB_OBJS:.o=.d) $(HOST_SEAM_OBJS:.o=.d) $(TEST_BINS:=.d) $(NSO_SYNTAX_STAMPS:.ok=.d) \
-         $(OBJDIR)/host/mkips.d
+         $(OBJDIR)/host/mkips.d $(REMOTE_DOC_BIN).d

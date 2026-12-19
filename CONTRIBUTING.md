@@ -30,7 +30,9 @@ lives and how the module loads; [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) t
 4. Check the log for errors.
 
 After changing the JSON data in `data/`, run `python3 tools/gendata.py` (writes `src/game/generated/`). After changing menu
-text, run `python3 tools/lang_template.py` (writes `lang/template.json`).
+text, run `python3 tools/lang_template.py` (writes `lang/template.json`). After adding or changing a remote
+control script line (its usage and description are beside it in its verb table), run `./docker-make remote-doc`
+(writes `docs/REMOTE.md`).
 
 ## Docs
 

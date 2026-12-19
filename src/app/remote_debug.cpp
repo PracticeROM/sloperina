@@ -278,14 +278,41 @@ bool run_rtbinds(std::string_view /*args*/, StringSink& out) noexcept {
 
 std::span<const RemoteVerb> debug_verbs() noexcept {
   static constexpr std::array<RemoteVerb, 8> kVerbs{{
-    {"actor", run_actor},
-    {"attention", run_attention},
-    {"findref", run_findref},
-    {"peek", run_peek},
-    {"nohit", run_nohit},
-    {"guardbits", run_guardbits},
-    {"hudtest", run_hudtest},
-    {"rtbinds", run_rtbinds},
+    {"actor", run_actor,
+      {"actor <name>",
+       "Each actor of that name: its address, its layout instance id and how many paths it "
+       "walks (the **path** option)."}},
+    {"attention", run_attention,
+      {"attention",
+       "Link's address, his attention object and what its do-action slot holds: addresses for "
+       "a debugger's watchpoint."}},
+    {"findref", run_findref,
+      {"findref <hex>",
+       "For finding what the game keeps: where Link's components (two pointers deep) hold that "
+       "value, or for an actor's address also its components, attention sender and id."}},
+    {"peek", run_peek,
+      {"peek <hex address> [bytes]",
+       "Memory at that address (rounded down to 8), as 8-byte words, 64 bytes or up to 256: "
+       "for finding where the game keeps something."}},
+    {"nohit", run_nohit,
+      {"nohit <hex owner> <0|1>",
+       "Sets or clears ForceNoHit on the character body with that owner (its address): with it "
+       "set the body hits nothing."}},
+    {"guardbits", run_guardbits,
+      {"guardbits <actor name>",
+       "For each actor of that name: its action flags (bit 5 is guarding), which of its "
+       "animation slots hold a guard event, its facing and its life."}},
+    {"hudtest", run_hudtest,
+      {"hudtest <hex target> <hex cmd> <nth bind> | hudtest off",
+       "A renderer test: in each presented frame the top left quarter of that render target is "
+       "cleared to magenta at its nth bind on that command buffer (`0`: on any). `off` stops "
+       "it. For work on what the tool draws under the game's HUD. Only in a module built with "
+       "`OPTIONS=FRAMETRACE_HOOKS=1`: otherwise it answers and does nothing."}},
+    {"rtbinds", run_rtbinds,
+      {"rtbinds",
+       "Each command buffer seen binding render targets, and its current run of binds of the "
+       "HUD's picture (the numbers `hudtest` takes). Only in a module built with "
+       "`OPTIONS=FRAMETRACE_HOOKS=1`: otherwise it answers and does nothing."}},
   }};
   return kVerbs;
 }

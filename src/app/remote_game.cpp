@@ -50,19 +50,44 @@ bool value_is(std::string_view now, std::string_view want) noexcept {
   return false;
 }
 
+// The conditions of "wait until" and "repeat until", with their rows of docs/REMOTE.md.
+struct UntilName {
+  std::string_view name;
+  Until kind;
+  [[no_unique_address]] VerbDoc doc;
+};
+constexpr std::array<UntilName, 15> kUntilNames{{
+    {"control", Until::Control,
+     {"control", "The game in play: no event, no message window, not paused."}},
+    {"still", Until::Still,
+     {"still",
+      "`control`, and Link at rest for 8 frames: after a warp he slides in, and the item wheel "
+      "won't open until he has stopped."}},
+    {"moved", Until::Moved,
+     {"moved [metres]",
+      "`control`, and Link more than that far (1 m unless said) from where the wait began: a "
+      "warp or a teleport has landed."}},
+    {"map", Until::Map, {"map <name>", "That map, loaded and in play."}},
+    {"dialog", Until::Dialog, {"dialog", "A message window is open."}},
+    {"nodialog", Until::NoDialog, {"nodialog", "No message window is open."}},
+    {"choice", Until::Choice, {"choice", "The message window is at a choice."}},
+    {"event", Until::Event, {"event", "An event is running."}},
+    {"noevent", Until::NoEvent, {"noevent", "No event is running."}},
+    {"paused", Until::Paused, {"paused", "The game is paused (`game_paused=1` in `status`)."}},
+    {"unpaused", Until::Unpaused, {"unpaused", "The game is not paused."}},
+    {"wheel", Until::Wheel, {"wheel", "The item wheel is open and taking the stick."}},
+    {"zr", Until::Zr, {"zr <item number>", "That item is on ZR (`status` shows the number)."}},
+    {"actor", Until::Actor,
+     {"actor <name> [within <metres>]",
+      "An actor of that name is running within that distance of Link (10 m unless said)."}},
+    {"value", Until::Value,
+     {"value <menu path> = <value>",
+      "The menu item's value as `get` shows it: the whole of it, its number, or the name in its "
+      "brackets (`bug` for `10 (bug)`)."}},
+}};
+
 Until until_kind(std::string_view w) noexcept {
-  struct Name {
-    std::string_view name;
-    Until kind;
-  };
-  static constexpr std::array<Name, 15> kNames{{
-      {"control", Until::Control}, {"dialog", Until::Dialog},     {"nodialog", Until::NoDialog},
-      {"choice", Until::Choice},   {"event", Until::Event},       {"noevent", Until::NoEvent},
-      {"paused", Until::Paused},   {"unpaused", Until::Unpaused}, {"map", Until::Map},
-      {"moved", Until::Moved},     {"zr", Until::Zr},             {"still", Until::Still},
-      {"actor", Until::Actor},     {"value", Until::Value},       {"wheel", Until::Wheel},
-  }};
-  for (const auto& n : kNames) {
+  for (const auto& n : kUntilNames) {
     if (iequals(w, n.name))
       return n.kind;
   }
@@ -231,6 +256,13 @@ void condition_usage(StringSink& out, std::string_view max_what) noexcept {
       "or actor <name> [within <metres>], then max <");
   out.cat(max_what, ">\n");
 }
+
+#ifdef GZ_REMOTE_DOCS
+void for_each_condition_doc(FnRef<void(const VerbDoc&)> fn) noexcept {
+  for (const UntilName& n : kUntilNames)
+    fn(n.doc);
+}
+#endif
 
 void trace_text(StringSink& out) noexcept {
   const auto pos = game::link_drawn_pos().value_or(Vec3{});

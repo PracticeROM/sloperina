@@ -6,6 +6,8 @@
 #                            image's host GCC is too old for them)
 #   ./docker-make test-asan  the host tests under AddressSanitizer and UndefinedBehaviorSanitizer (gcc:14)
 #   ./docker-make check-lang whether lang/template.json is what tools/lang_template.py makes (gcc:14)
+#   ./docker-make remote-doc write docs/REMOTE.md from the verb tables (gcc:14)
+#   ./docker-make check-remote-doc  whether docs/REMOTE.md is what they make (gcc:14; a run of its own)
 #   ./docker-make clean      on its own, not with another goal
 set -e
 cd "$(dirname "$0")"
@@ -19,7 +21,7 @@ goals=0
 for a in "$@"; do
   case $a in
     -*|*=*|[0-9]*) continue ;;
-    test|test-run|test-asan|syntax-check|check-lang) host=1 ;;
+    test|test-run|test-asan|syntax-check|check-lang|check-remote-doc|remote-doc) host=1 ;;
     clean) clean=1 ;;
     check-layers) ;;
     *) module=1 ;;
@@ -32,7 +34,7 @@ if [ $clean = 1 ] && [ $goals -gt 1 ]; then
 fi
 if [ $host = 1 ]; then
   if [ $module = 1 ]; then
-    echo "docker-make: run test, test-asan, syntax-check and check-lang on their own: they use another image" >&2
+    echo "docker-make: run test, test-asan, syntax-check, check-lang, check-remote-doc and remote-doc on their own: they use another image" >&2
     exit 2
   fi
   IMAGE=$HOST_IMAGE

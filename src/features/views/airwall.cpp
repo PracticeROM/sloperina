@@ -608,7 +608,10 @@ bool AirwallFeature::remote_airwalls(std::string_view args, StringSink& out) noe
 }
 
 std::span<const app::FeatureVerb> AirwallFeature::remote_verbs() const noexcept {
-  static constexpr std::array kVerbs{app::feature_verb("airwalls", &AirwallFeature::remote_airwalls)};
+  static constexpr std::array kVerbs{app::feature_verb(
+          "airwalls", &AirwallFeature::remote_airwalls, "airwalls [on|off|xray]",
+          "The air wall view on or off, flipped when no word is given; `xray` flips drawing it "
+          "through walls.")};
   return kVerbs;
 }
 
