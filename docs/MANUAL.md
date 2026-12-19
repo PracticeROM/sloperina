@@ -763,7 +763,7 @@ second. It starts fresh each time the game starts. Send it along when you report
 ### 2.9 Settings
 
 The settings menu lists its menus: **menu settings**, **input display**, **levitate**, **frame advance** and **rebind
-commands**, and has the **remote control** switch ([2.9.5](#295-remote-control)).
+commands**, then **add menu rows** ([2.9.4](#294-rebind-commands)), and has the **remote control** switch ([2.9.5](#295-remote-control)).
 
 **menu settings**: **language** ([6](#6-languages)), **size** (auto, small 2x, medium 2.5x, large 3x: the menu, watches
 and log), **background opacity** (0 to 100%, 100% at first; below 100% the game shows through, slightly behind) and
@@ -861,7 +861,6 @@ order, and levitate's **up**, **down** and **hold height** work while their butt
 | Item | What it does |
 |---|---|
 | a command `< buttons >` | **L**, let go of everything, then press the new buttons in order and let go. The row shows what was recorded; then **L** keeps it, or **B** (or **R + D-pad left**) cancels and the old bind stays. Those are the menu's select and back as bound before the change, so rebinding select itself is confirmed with the old select. **L held** (half a second) at the start instead unbinds it. Nothing pressed for six seconds also leaves it as it was. The hint line says which step it's at; while recording, no command works (not even the menu's). |
-| **add menu rows** | Adds menu rows here, below. |
 | a menu row `< buttons >` | As a command; **L held** on one that's unbound already takes it off. |
 | **restore defaults** | Every command back to the buttons above (the menu rows stay). |
 
@@ -877,8 +876,8 @@ rs-down rs-left rs-right SL SR`.
 
 **Menu rows.** Any row of the menu that does something when chosen can be added here and given buttons like a
 command: an action (a warp, **reload map**, **save position**...), a checkbox (turned on and off), a switch (its
-next value), a number's **L**. **add menu rows** (under **menu rows**) starts adding: walk through the menu as ever
-(menus open, **B** and return go back) and **L** on a row adds it, or takes it off again if it's there. While
+next value), a number's **L**. **settings > add menu rows**, right after **rebind commands**, starts adding: walk
+through the menu as ever (menus open, **B** and return go back) and **L** on a row adds it, or takes it off again if it's there. While
 adding, a row already added shows its bind after its name (`[R + d-up]`, `[unbound]`), rows that can't be added are dim, and
 the hint says what **L** does; coming back to **rebind commands** or closing the menu stops it. Added rows are
 listed under **menu rows** by their path, unbound to start with, and are rebound like any command; **L held** on

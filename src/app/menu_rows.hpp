@@ -9,8 +9,10 @@ namespace gz::app {
 
 class MenuBuilder;
 
-// settings > rebind commands: the commands, then "add menu rows" and the rows added.
+// settings > rebind commands: the commands, then the menu rows added.
 void build_rebind_commands(MenuBuilder& rb) noexcept;
+// settings > add menu rows, the row after rebind commands: walk through the menu adding rows to it.
+void add_menu_rows_item(MenuBuilder& settings) noexcept;
 // The rebind page built again if the menu rows changed since it was (added, taken off, rebound).
 void sync_rebind_page() noexcept;
 // Every frame before the menu takes its buttons: the page in step; adding ends back on it.

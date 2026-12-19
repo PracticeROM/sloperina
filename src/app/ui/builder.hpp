@@ -320,6 +320,23 @@ class MenuBuilder {
     return *this;
   }
 
+  // Moves the last row to just after the row labelled `label` (none such: it stays last).
+  MenuBuilder& after(std::string_view label) noexcept {
+    MenuPage* p = page();
+    if (!p || p->items.size() < 2)
+      return *this;
+    usize at = p->items.size() - 1;
+    for (usize i = 0; i + 1 < p->items.size(); ++i) {
+      if (p->items[i].label == label)
+        at = i + 1;
+    }
+    const MenuItem moved = p->items.back();
+    for (usize i = p->items.size() - 1; i > at; --i)
+      p->items[i] = p->items[i - 1];
+    p->items[at] = moved;
+    return *this;
+  }
+
   MenuBuilder& indent(u8 level) noexcept {
     if (MenuItem* it = last_item())
       it->indent = level;

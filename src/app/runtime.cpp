@@ -277,6 +277,7 @@ void build_settings(MenuBuilder& sub) noexcept {
   sub.submenu("menu settings", build_menu_settings)
       .submenu("frame advance", build_frame_advance_settings)
       .submenu("rebind commands", build_rebind_commands);
+  add_menu_rows_item(sub);
   sub.setting_toggle("remote control", cs.remote_control)
       .hint("run the scripts a tool writes to sloperinaGZ/remote/cmd.txt on the SD card (tools/remote.py)")
       .log_label("remote control:");

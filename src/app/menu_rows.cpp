@@ -27,19 +27,15 @@ void fill_rebind_commands(MenuBuilder& rb) noexcept {
         rb.bind_item(meta.id);
     }
   }
-  rb.heading("menu rows")
-      .action("add menu rows", []() noexcept {
-        auto& ms = menu_system();
-        ms.set_picking_row(true);
-        ms.goto_page(ms.root_page());
-        render::post_notice("adding menu rows: L on a row adds it to rebind commands");
-      })
-      .hint("walk through the menu: L on a row adds it here, or takes it off again (B and return as ever)")
-      .no_row_bind();
   const auto& bm = binds();
+  bool heading = false;
   for (usize r = 0; r < kRowBindCount; ++r) {
-    if (!bm.row_path(r).empty())
-      rb.row_bind_item(r);
+    if (bm.row_path(r).empty())
+      continue;
+    if (!heading)
+      rb.heading("menu rows");  // added with settings > add menu rows
+    heading = true;
+    rb.row_bind_item(r);
   }
   rb.end_group()
       .action("restore defaults", reset_binds)
@@ -48,6 +44,19 @@ void fill_rebind_commands(MenuBuilder& rb) noexcept {
 }
 
 }  // namespace
+
+void add_menu_rows_item(MenuBuilder& settings) noexcept {
+  settings
+      .action("add menu rows", []() noexcept {
+        auto& ms = menu_system();
+        ms.set_picking_row(true);
+        ms.goto_page(ms.root_page());
+        render::post_notice("adding menu rows: L on a row adds it to rebind commands");
+      })
+      .hint("walk through the menu: L on a row adds it to rebind commands, or takes it off again (B and return as ever)")
+      .no_row_bind()
+      .after("rebind commands");
+}
 
 void build_rebind_commands(MenuBuilder& rb) noexcept {
   g_rebind_page = rb.page_id();

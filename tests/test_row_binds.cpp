@@ -54,6 +54,8 @@ void build_menu() {
     g_rebind = rb.page_id();
     build_rebind_commands(rb);
   });
+  root.action("later row", []() noexcept {});
+  add_menu_rows_item(root);  // right after rebind commands
   root.back("close");
   ms.finalize_pages();
 }
@@ -352,10 +354,12 @@ void test_rebind_page() {
   ms.set_open(false);
   FixedString<200> problem;
   auto ps = problem.sink();
-  assert(!run_menu_path("rebind commands/add menu rows", ps));
+  assert(!run_menu_path("add menu rows", ps));
   MenuTarget t;
-  MenuItem* add = resolve_menu_item("rebind commands/add menu rows", t, ps);
+  MenuItem* add = resolve_menu_item("add menu rows", t, ps);
   assert(add);
+  const MenuPage* top = ms.page(ms.root_page());
+  assert(t.index >= 1 && top->items[static_cast<usize>(t.index) - 1].label == "rebind commands");
   MenuItem copy = *add;
   assert(!choose_menu_item(copy).empty() && !ms.picking_row() && !ms.is_open());
   clear_rows();
