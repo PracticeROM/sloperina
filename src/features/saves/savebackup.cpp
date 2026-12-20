@@ -20,6 +20,7 @@
 #include "game/gamedata.hpp"
 #include "game/pouch.hpp"
 #include "game/save_commit.hpp"
+#include "game/safety_mgr.hpp"
 #include "platform/fs.hpp"
 #include "platform/input.hpp"
 #include "platform/log.hpp"
@@ -1754,6 +1755,13 @@ void SaveBackupFeature::on_menu(app::MenuBuilder& root) noexcept {
           .dynamic_value("", [this](StringSink& out) noexcept { format_status(out); })
           .footer_rows(1)
           .on_enter([this]() noexcept { (void)next_number(platform::sd_fs()); });
+        sub
+          .heading("safety manager")
+          .action("end safety state", []() noexcept { (void)game::clear_safety_state(false); })
+          .hint("tell the safety manager end the safety state, reenabling warping and saving")
+          .action("force reenable saving", []() noexcept { (void)game::clear_safety_state(true); })
+          .hint("clear the current safety setting and flags, forcefully reenabling warping and saving")
+        ;
     });
   });
 }

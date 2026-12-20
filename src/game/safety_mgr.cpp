@@ -14,6 +14,12 @@ constexpr u32 kSafetyEntryHint = 28;
 constexpr u32 kMgrFlagsOff = 0x50;
 constexpr u32 kMgrNameHashOff = 0x54;
 
+// We want to use the game's own method to turn off the safety, but I don't know where
+// that is right now. So USE_STOP_SAFETY is not defined atm. --tustin2121 2026-12-19
+#ifdef USE_STOP_SAFETY
+constexpr u32 kMgrStopSafetyVtableSlotOff = 6u * sizeof(uptr); // TODO This isn't right
+#endif
+
 // The safety settings the game names (their hashes are computed at compile time).
 constexpr auto kSafetySettings = make_named_hashes(std::to_array<std::string_view>({
     "Common_DisableWarp",
@@ -133,6 +139,28 @@ std::optional<SafetyAddresses> safety_addresses() noexcept {
       .flags_addr = mgr + kMgrFlagsOff,
       .name_hash_addr = mgr + kMgrNameHashOff,
   };
+}
+
+bool clear_safety_state(bool force) noexcept {
+  const auto& env = active_env();
+  if (!env)
+    return false;
+  const uptr mgr_addr = find_safety_mgr(*env.mem, env.main_base, *env.build);
+  if (!mgr_addr)
+    return false;
+#ifdef USE_STOP_SAFETY
+  if (!force) {
+    const auto stop_safety = env.virtual_fn<void(uptr)>(mgr_addr, kMgrStopSafetyVtableSlotOff);
+    if (!stop_safety)
+      return false;
+    stop_safety(mgr_addr);
+    return true;
+  }
+#endif
+  const platform::GamePtr<void> mgr(env.mem, mgr_addr);
+  const bool flags_cleared = mgr.at_offset<u16>(kMgrFlagsOff).write(u16{0}).has_value();
+  const bool name_cleared = mgr.at_offset<u32>(kMgrNameHashOff).write(0u).has_value();
+  return flags_cleared && name_cleared;
 }
 
 std::string_view safety_setting_name(u32 name_hash) noexcept {

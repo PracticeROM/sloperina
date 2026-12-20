@@ -47,6 +47,9 @@ std::optional<SafetyState> read_safety_state(platform::IMemory& mem, uptr main_b
 // Returns addresses of flags (+0x50) and name_hash (+0x54) for debug > memory.
 std::optional<SafetyAddresses> safety_addresses() noexcept;
 
+// Stops safety through GameSafetyMgr by default; force clears the flags and setting name hash.
+bool clear_safety_state(bool force = false) noexcept;
+
 // Looks up one of the 28 RSDB GameSafetySetting names by MurmurHash3_32 hash.
 std::string_view safety_setting_name(u32 name_hash) noexcept;
 
