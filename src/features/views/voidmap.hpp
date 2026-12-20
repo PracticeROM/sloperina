@@ -8,7 +8,7 @@ class StringSink;
 
 namespace gz::features {
 
-// Where Link voids out (FINDINGS 9.8): the game's ground map round Link, its deadly cells, the
+// Where Link voids out (findings/ground-and-voids.md): the game's ground map round Link, its deadly cells, the
 // 8 unit fence Link has to stay in once there's no mapped ground under him and where that fence
 // moves, the map's outer box and the placed void areas.
 class VoidMapFeature final : public app::Feature {

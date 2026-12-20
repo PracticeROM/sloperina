@@ -50,7 +50,8 @@ typedef struct { DATA_STR label; uint32_t hash; } number_t;
 
 typedef struct { field_t own; uint32_t available, contents; } bottle_t;
 
-/* hash: the stage's GameData field (Step_<name>); key: the quest's name in the ChallengeMgr (<name>, FINDINGS 9.13) */
+/* hash: the stage's GameData field (Step_<name>); key: the quest's name in the ChallengeMgr (<name>,
+ * findings/events-and-quests.md) */
 typedef struct { DATA_STR label; uint32_t hash, key; uint8_t n_stages; uint16_t first_stage; } quest_t;
 
 /* warps */

@@ -25,7 +25,7 @@ read from the files: "sized" areas get it added in game (views/interactview.cpp)
 growth (-AttentionMin + Offset, AttentionMax + Offset), with ModelMin / ModelMax added in when forced.
 Its margin, once it has Link's attention: Margin* with ForceEditMargin, else AutoMarginLockOn for a lock-on client and
 AutoMarginDefault (0.1) for the rest. All read from the game's checks (main+0x2C565D0 box, main+0x2C54430 fan, 1.1.1)
-and measured round a shopkeeper (FINDINGS 9.37).
+and measured round a shopkeeper (findings/actors.md).
 Set OOTMENU_NUP to the dump's path (see nupfs.py). Needs zstandard. Takes some minutes (every actor pack).
 """
 import json
@@ -153,7 +153,7 @@ def area(check, lock_on):
 
 # A swinging door's AI (Door.root, FieldDoor.event, PrivateDoorForNpc_Single in AI.Global) closes it through
 # _LocalModule_e4e2d47532fa: SelectorDoorCanClose (DoorRadius 2.0, CloseWaitFrame 135, the same in all three). It's held
-# open while any actor it perceives is within DoorRadius and on its -X side (main+0x5E58A0, FINDINGS 9.38).
+# open while any actor it perceives is within DoorRadius and on its -X side (main+0x5E58A0, findings/actors.md).
 DOOR_AIS = ("Door.root.ain", "PrivateDoorForNpc_Single.root.ain", "FieldDoor.event.root.ain")
 DOOR_RADIUS, DOOR_WAIT_FRAMES = 2.0, 135
 

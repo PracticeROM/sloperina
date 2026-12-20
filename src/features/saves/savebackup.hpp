@@ -71,7 +71,7 @@ struct CaptionReloadOps {
 
 extern const CaptionReloadOps kLiveCaptionOps;
 
-// The game's Load list after a restore (FINDINGS 9.11). The game reads the saves' captions
+// The game's Load list after a restore (findings/gamedata.md). The game reads the saves' captions
 // (location, date, picture) into its CaptionMgr once, at start-up; its Load list shows those. After
 // a restore they're emptied here and read again: only the changed slots' entries when that's
 // known, else all of them through the game's request. Only with no save being copied, the captions

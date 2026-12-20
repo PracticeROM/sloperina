@@ -423,7 +423,8 @@ def write_story(out, story):
     out.write("const quest_t data_quests[] = {")
     first = 0
     for hash_hex, quest in quests:
-        key = murmur3(quest["name"].removeprefix("Step_"))  # the ChallengeMgr's name for the quest (FINDINGS 9.13)
+        # the ChallengeMgr's name for the quest (findings/events-and-quests.md)
+        key = murmur3(quest["name"].removeprefix("Step_"))
         out.write(f"  {{ {c_string(quest_label(quest['name']))}, {int(hash_hex, 16):#010x}, {key:#010x}, "
                   f"{len(quest['stages'])}, {first} }},")
         first += len(quest["stages"])

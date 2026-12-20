@@ -1,6 +1,6 @@
 # Working on sloperinaGZ
 
-Read [`docs/FINDINGS.md`](docs/FINDINGS.md) first: it covers how the game works, every problem already solved and
+Read [`docs/FINDINGS.md`](docs/FINDINGS.md) first: it and the files it lists in `docs/findings/` cover how the game works, every problem already solved and
 the approaches that are known not to work. [`docs/BUILDING.md`](docs/BUILDING.md) covers the build, the tests, where a feature
 lives and how the module loads; [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) the code's layers and rules.
 
@@ -34,6 +34,6 @@ text, run `python3 tools/lang_template.py` (writes `lang/template.json`).
 
 ## Docs
 
-- Add every verified finding to `docs/FINDINGS.md`: symptom, cause, fix, how it was found, and anything that was
-  tried and didn't work (§6).
+- Add every verified finding to the file of its topic in `docs/findings/` (`docs/FINDINGS.md` lists them): symptom,
+  cause, fix, how it was found, and anything that was tried and didn't work.
 - `python3 tools/build_docs.py` regenerates the field / quest / tutorial reference in `docs/reference/`.

@@ -9,7 +9,7 @@ Each field is keyed by the MurmurHash3 (seed 0) of its name. <b>Name</b> is the 
 hashing strings found in the game's scripts, or in the game's memory while it runs (hover a name to see which);
 <b>editor title</b> comes from the onif save editor where known. <b>Saved</b> and <b>area change</b> come from each
 field's object in memory: whether the game keeps the field in the save slot (or another save file), and whether
-entering another area clears it (inferred, see FINDINGS §1). <b>Progress only</b> keeps the fields that are saved
+entering another area clears it (inferred, see docs/findings/gamedata.md). <b>Progress only</b> keeps the fields that are saved
 and kept across areas. Fields with 64-bit keys (Bool64bitKey) aren't listed.</p>
 <div class="controls">
   <input id="q" type="search" placeholder="search name, title or hash (e.g. ocarina, StoneOfForest, 76b18200)" autofocus>

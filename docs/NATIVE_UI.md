@@ -162,7 +162,7 @@ font (`1`) were removed from the menu in 0.0.6.1: a saved `1` loads as the game'
   hookshot, big sword, gauntlets, scale, magic meter, mask slot, amiibo mask) shows the chosen one's
   (`ChoiceData::choice_icons`; "none" the first's, or nothing where its entry is 0, as the masks' are). Each picture's covered part (its alpha) is fitted inside its row, within the cursor's line; it's drawn a few times a fraction
   of a pixel apart, each at 1/k (their average), so it doesn't break up into noise.
-- Memory. The game's heap is small (FINDINGS.md 9.6), and making the pictures needs the most of it:
+- Memory. The game's heap is small ([camera-and-rendering.md](findings/camera-and-rendering.md#the-scenes-depth)), and making the pictures needs the most of it:
   - Decoding `Common.bntx` takes its 8 MiB window, 1 MiB more to slide it back and 0.6 MiB for the decoder at
     the start, then the header (0.7 MiB) until its records are read, then the 4.6 MB of pictures it keeps
     instead. The decoder's few allocations a block (literals, sequences, Huffman and FSE tables) come from
@@ -216,7 +216,7 @@ font (`1`) were removed from the menu in 0.0.6.1: a saved `1` loads as the game'
   the walls and enemies and projects them with the game's camera. Each frame's lines and bars go to the render
   thread in a triple buffer (`render/overlay3d.hpp`'s list, as the panels' frame goes): the render thread takes the
   latest once a present. Without the GPU UI the lines and bars are drawn as cleared rectangles (below).
-- Hidden behind Link and the scenery (`render/scene_depth.cpp`; FINDINGS.md 9.6 has the depth): each gameplay frame the
+- Hidden behind Link and the scenery (`render/scene_depth.cpp`; [camera-and-rendering.md](findings/camera-and-rendering.md#the-scenes-depth) has the depth): each gameplay frame the
   game copies its scene depth (Depth32F at the render resolution) right after its depth pre-pass, and our
   `nvnCommandBufferCopyTextureToTexture` adds to its command buffer, right after that copy (on the console
   the game puts HUD targets over the depth's memory before the present):

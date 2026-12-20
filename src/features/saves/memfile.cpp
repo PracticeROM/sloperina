@@ -165,7 +165,7 @@ constexpr u32 kProbeFltMax = 0x7F7FFFFFu;
 constexpr u32 kPlayerGndFlags = 0x13D0u;
 constexpr u32 kPlayerGndFar = 0x2000000u;
 
-// --- Main.module's ResetGimmick transition (FINDINGS 9.19) ---------------------------------------
+// --- Main.module's ResetGimmick transition (findings/maps-and-warps.md) --------------------------
 
 constexpr u32 kMainAinbSize = 11395u;
 constexpr u32 kMainAinbResetTo = 0x1204u;  // s32 node index: 15 in the file, 23 patched

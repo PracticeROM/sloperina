@@ -390,7 +390,7 @@ void scan() noexcept {
       add_found(c.actor);
 }
 
-// --- a door's close countdown (FINDINGS 9.38) -----------------------------------------------------
+// --- a door's close countdown (findings/actors.md) ------------------------------------------------
 // A SelectorDoorCanClose node keeps a float at node+0x20: CloseWaitFrame (135) while anyone holds
 // the door open, counted down once nobody does; the door closes at 0. A door has two: one in its
 // own AI (a module made the first time the door opens, then kept) and one in the event Link's

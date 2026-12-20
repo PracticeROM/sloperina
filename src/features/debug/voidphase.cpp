@@ -22,7 +22,7 @@ constexpr i32 kRearm = 30;
 constexpr std::array<std::string_view, 12> kNames{"off", "0", "1", "2", "3", "4",
                                                   "5",   "6", "7", "8", "9", "cycle"};
 
-// Probe C's phase at [[Link+0x270]+kCompProbe]+kProbeCPhase, both builds (FINDINGS 9.8, 9.25). The game
+// Probe C's phase at [[Link+0x270]+kCompProbe]+kProbeCPhase, both builds (findings/ground-and-voids.md). The game
 // counts it on (phase < 9 ? phase + 1 : 0) before the probe fires, so it's written one behind. It only
 // counts on while probe C has a remembered point; without one the game sets it to 0 and fires all 64
 // rays.

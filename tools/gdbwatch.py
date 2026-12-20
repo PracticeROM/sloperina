@@ -6,7 +6,7 @@ and start the game: it waits for a debugger. On Windows (the stub listens on Win
     py tools\\gdbwatch.py go                                   let it run, and detach
     py tools\\gdbwatch.py watch <addr> [--size 8] [--hits 5] [--seconds 60]
         a write watchpoint: each write prints the writing thread's pc, lr, x0..x7 and its frame-pointer chain
-        (main offsets), then the game carries on; detaches cleanly at the end (FINDINGS 9.37)
+        (main offsets), then the game carries on; detaches cleanly at the end (findings/actors.md)
     py tools\\gdbwatch.py break <main offset> [...] [--hits 5] [--seconds 60]
         breakpoints on main's code, the same print
     py tools\\gdbwatch.py read <addr> <size>                  memory, as hex

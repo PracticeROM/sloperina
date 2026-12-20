@@ -8,7 +8,7 @@ namespace gz::game::off {
 
 // Actor -> component table pointer; components are pointers at these offsets in that table.
 inline constexpr u32 kActorComponents = 0x270;
-inline constexpr u32 kCompBase = 0x2B8;    // life / hit / fall (FINDINGS: "Life")
+inline constexpr u32 kCompBase = 0x2B8;    // life / hit / fall (findings/actors.md)
 inline constexpr u32 kCompPlayer = 0x358;  // player: restart point, JS height, Nayru, ground flags
 inline constexpr u32 kCompProbe = 0x460;   // ground-map probe
 
@@ -24,7 +24,7 @@ inline constexpr u32 kBaseHitLevel = 0x2D1;  // u8 requested hit reaction (2 = s
 // Player component fields.
 inline constexpr u32 kPlayerJsHeight = 0x18E8;  // f32
 
-// Ground-map probe component fields (FINDINGS 9.8).
+// Ground-map probe component fields (findings/ground-and-voids.md).
 inline constexpr u32 kProbeCPoint = 0xBA0;  // Vec3 last contact point
 inline constexpr u32 kProbeCHit = 0xBBC;    // u8 contact flag
 inline constexpr u32 kProbeCPhase = 0x1160;  // s32 ray phase 0..9: which of the 64 rays run
@@ -43,7 +43,7 @@ inline constexpr u32 kPlayerCameraState = 0x5B8;
 inline constexpr u32 kUiScreenName = 0x178;
 // UI screen -> phase value.
 inline constexpr u32 kUiScreenPhase = 0x1A4;
-// Message window (UI screen "MessageDialog_00") fields (FINDINGS 9.48).
+// Message window (UI screen "MessageDialog_00") fields (findings/items-and-ui.md).
 inline constexpr u32 kMsgDlgState = 0x2F8;    // u32: 12 closed, 2 typing, 3 waiting, 6 turning, 5/4 choice
 inline constexpr u32 kMsgDlgCursor = 0x1AC;   // u32: choice cursor in the low byte
 inline constexpr u32 kMsgDlgMessage = 0x4B8;  // char*: "EventFlowMsg/<file>:<label>"
