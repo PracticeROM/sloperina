@@ -39,13 +39,15 @@ enum class CommandGroup : u8 {
 
 inline constexpr usize kCommandGroupCount = std::to_underlying(CommandGroup::Count);
 
+// The category each group is listed under in the rebind menu: the top menu's row of that name, if there
+// is one.
 inline constexpr std::array<std::string_view, kCommandGroupCount> kCommandGroupNames = {{
     "menu",
     "frame advance",
     "link",
     "scene",
-    "memfiles",
-    "watches and timer",
+    "save / memfile management",
+    "watches",
     "debug",
 }};
 
@@ -84,6 +86,14 @@ enum class Command : u8 {
 };
 
 inline constexpr usize kCommandCount = std::to_underlying(Command::Count);
+
+// Menu rows given buttons in the rebind menu: each slot holds a menu row (its key and its path from
+// the top menu, app/menu_path.hpp) whose buttons choose it as select on it would, with the menu
+// closed. A slot is in use only while its row has buttons (or they're being recorded). The slots
+// come after the commands' in BindManager.
+inline constexpr usize kRowBindCount = 32;
+inline constexpr usize kRowPathMax = 200;
+inline constexpr usize kBindSlotCount = kCommandCount + kRowBindCount;
 
 struct CommandMeta {
   Command id;
@@ -182,6 +192,7 @@ class BindManager {
  public:
   constexpr BindManager() noexcept { reset_defaults(); }
 
+  // The commands' binds back to their defaults (the row binds stay).
   constexpr void reset_defaults() noexcept {
     for (usize i = 0; i < kCommandCount; ++i)
       cmds_[i] = CmdState{.bind = kCommandMeta[i].default_bind};
@@ -219,6 +230,32 @@ class BindManager {
     return binds_enabled_ && !at(cmd).disabled && m != 0 && (cur_held & m) == m;
   }
 
+  // Row slot `row` (< kRowBindCount): its buttons and the path of the row it runs (empty: a free
+  // slot).
+  u32 row_bind(usize row) const noexcept { return row < kRowBindCount ? cmds_[kCommandCount + row].bind : kBindNone; }
+  std::string_view row_path(usize row) const noexcept;
+  // The key of menu row `row`'s row (MenuItem::key); 0 while not known (a path typed by hand, not found
+  // yet).
+  u64 row_key(usize row) const noexcept;
+  // Sets row slot `row`; no buttons or no path frees it (none is kept while its buttons are recorded).
+  // `key` is its row's.
+  void set_row(usize row, u32 bind, std::string_view path, u64 key = 0) noexcept;
+  // The key of a row found again for menu row `row` (its path typed by hand).
+  void set_row_key(usize row, u64 key) noexcept;
+  bool row_triggered(usize row) const noexcept {
+    return row < kRowBindCount && cmds_[kCommandCount + row].pressed_now;
+  }
+  void set_rows_enabled(bool enabled) noexcept {
+    for (usize i = kCommandCount; i < kBindSlotCount; ++i)
+      cmds_[i].disabled = !enabled;
+  }
+  // The row slot holding the row with key `key`, else -1.
+  int row_of_key(u64 key) const noexcept;
+  // A free row slot; -1 if every one is in use.
+  int free_row() const noexcept;
+  // Changes with every change to the row slots (to tell when to save them).
+  u32 rows_version() const noexcept { return rows_version_; }
+
   // The command as if its buttons were pressed now (for remote "fire"): pressed this frame, and
   // active and held for `hold_frames` frames more.
   void fire(Command cmd, u32 hold_frames = 0) noexcept {
@@ -246,11 +283,22 @@ class BindManager {
   void expand(std::string_view text, StringSink& out) const noexcept;
 
   // Interactive bind recorder for `settings > rebind commands`.
-  void start_record(Command cmd) noexcept;
+  void start_record(Command cmd) noexcept {
+    if (std::to_underlying(cmd) < kCommandCount)
+      start_record_slot(std::to_underlying(cmd));
+  }
+  // Records row slot `row`'s buttons (as a command's); the slot is freed if it ends with none.
+  void start_record_row(usize row) noexcept;
+  // Takes a free row slot for the row with path `path` and key `key` and records its buttons (the
+  // slot is freed again if it ends with none). The slot, or -1 if every one is in use.
+  int start_record_new_row(std::string_view path, u64 key) noexcept;
   bool is_recording() const noexcept { return recording_ >= 0; }
   bool is_recording(Command cmd) const noexcept { return recording_ == static_cast<int>(cmd); }
+  bool is_recording_row(usize row) const noexcept {
+    return recording_ == static_cast<int>(kCommandCount + row);
+  }
   bool record_frame(u32 held_buttons, u32 pressed_buttons) noexcept;
-  // Stops a recording with the bind as it was, saying nothing.
+  // Stops a recording with the bind as it was, saying nothing (a row slot left without buttons freed).
   void cancel_record() noexcept;
   FixedString<64> record_text() const noexcept;
   std::string_view record_hint() const noexcept;
@@ -284,8 +332,13 @@ class BindManager {
 
   bool raw_press(Command cmd, u32 held_buttons, u32 pressed_buttons) const noexcept;
   bool finish_record(std::string_view how) noexcept;
+  // The row slot being recorded freed if it has no buttons.
+  void free_unbound_row() noexcept;
+  void start_record_slot(usize slot) noexcept;
 
-  std::array<CmdState, kCommandCount> cmds_{};
+  // The commands' slots, then the row binds'.
+  std::array<CmdState, kBindSlotCount> cmds_{};
+  u32 rows_version_ = 0;
   u32 prev_held_ = 0;
   u32 held_now_ = 0;
   bool binds_enabled_ = true;

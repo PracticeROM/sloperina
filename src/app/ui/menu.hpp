@@ -26,6 +26,18 @@ inline constexpr usize kMenuChunkItems = 8;
 inline constexpr usize kMenuChunks = 384;
 inline constexpr usize kMaxMenuDepth = 16;
 inline constexpr u16 kNoMenuPage = 0xFFFFu;
+// Menu keys (MenuItem::key, MenuPage::key): FNV-1a over the labels from the top menu.
+inline constexpr u64 kMenuRootKey = 0xcbf29ce484222325ull;
+constexpr u64 menu_key(u64 parent, std::string_view label, u32 nth = 1) noexcept {
+  u64 h = parent;
+  for (const char c : label)
+    h = (h ^ static_cast<u8>(c)) * 0x100000001b3ull;
+  h = (h ^ 0x2Fu) * 0x100000001b3ull;  // a '/' between the parts
+  for (u32 n = nth; n > 1; n >>= 8)
+    h = (h ^ (n & 0xFFu)) * 0x100000001b3ull;
+  return h == 0 ? 1 : h;
+}
+
 // A number whose value isn't known: shown "-", left/right do nothing.
 inline constexpr i32 kNumUnknown = INT32_MIN;
 
@@ -81,7 +93,8 @@ using SmallAction = SmallFn<void(), MaxSize>;
 static_assert(std::is_trivially_copyable_v<SmallAction<>>);
 
 struct LabelData {
-  bool plain = false;  // true = normal white, false = dim
+  bool plain = false;    // true = normal white, false = dim
+  bool shifted = false;  // indented as the items under its heading are (a sub-group's name)
 };
 struct HeadingData {};
 struct SubmenuData {
@@ -143,8 +156,42 @@ struct ButtonsData {
   bool press_repeat = false;
 };
 struct BackData {};
+inline constexpr u8 kNoMenuRow = 0xFF;
+// Records buttons for the menu row with key `key` (the rebind menu, app/rebind_menu.cpp): in its row
+// slot, or a free one taken for it.
+void record_menu_row(u64 key) noexcept;
+// A bind's row in the rebind menu: a command's, a menu row's (by its key) or a row slot's.
 struct BindData {
   Command cmd = Command::Count;
+  u8 row = kNoMenuRow;  // a row slot (< kRowBindCount): one whose row isn't in the menu now
+  u64 key = 0;          // a menu row (MenuItem::key), in its slot if it has buttons
+
+  bool valid() const noexcept { return row < kRowBindCount || cmd < Command::Count || key != 0; }
+  // The row slot it shows; -1 for none (a command, or a menu row without buttons).
+  int slot() const noexcept {
+    return row < kRowBindCount ? static_cast<int>(row) : cmd < Command::Count ? -1 : binds().row_of_key(key);
+  }
+  u32 bind() const noexcept {
+    if (cmd < Command::Count)
+      return binds().bind(cmd);
+    const int s = slot();
+    return s >= 0 ? binds().row_bind(static_cast<usize>(s)) : kBindNone;
+  }
+  bool recording() const noexcept {
+    if (cmd < Command::Count)
+      return binds().is_recording(cmd);
+    const int s = slot();
+    return s >= 0 && binds().is_recording_row(static_cast<usize>(s));
+  }
+  void record() const noexcept {
+    if (cmd < Command::Count)
+      binds().start_record(cmd);
+    else if (row < kRowBindCount)
+      binds().start_record_row(row);
+    else if (key != 0)
+      record_menu_row(key);
+  }
+  bool required() const noexcept { return cmd < Command::Count && kCommandMeta[std::to_underlying(cmd)].required; }
 };
 struct ChoiceData {
   i32* ptr = nullptr;
@@ -202,9 +249,14 @@ struct MenuItem {
   u8 gfx_icon = 0;
   bool grid = false;
   u8 squeeze_from = 0;
+  bool no_row_bind = false;  // a row bind can't run it (what it does needs the menu)
+  // Which row this is, the same at every boot: its page's key with its label and which of that label
+  // on the page it is (MenuBuilder sets it). 0: none (a page no row of the top menu opens).
+  u64 key = 0;
   render::GamePic icon = render::GamePic::None;
   MenuCursorFn cursor = nullptr;
-  // d-up/down on the row: true if it used them (a list inside the row scrolled).
+  // d-up/down on the row (-1, 1) and d-left/right (-2, 2): true if it used them (a list inside the page
+  // scrolled).
   SmallFn<bool(int), 16> on_move{};
   MenuItemPayload data = LabelData{};
 };
@@ -258,6 +310,9 @@ struct MenuPage {
   // The page return goes to, plus one (0: none, return closes the menu): the last page that added a
   // row opening it (`linked`), else the page it was last opened from.
   u16 parent_plus1 = 0;
+  // Which page this is: the key of the row that opens it from the top menu (the top menu's is
+  // kMenuRootKey); 0 for a page no such row opens.
+  u64 key = 0;
   bool linked = false;
   u16 parent() const noexcept { return parent_plus1 ? static_cast<u16>(parent_plus1 - 1u) : kNoMenuPage; }
   void set_parent(u16 id) noexcept { parent_plus1 = id == kNoMenuPage ? u16{0} : static_cast<u16>(id + 1u); }
@@ -279,6 +334,8 @@ struct MenuPage {
   i32 inner_top = 0;
   std::string_view inner_widest{};
   u8 inner_indent = 0;
+  // While the page fits on screen, only the list inside has a scroll bar (the rebind menu's lists).
+  bool inner_bar_only = false;
 };
 
 // Modal per-frame input handler for a row being edited in place; returns false to stop editing.
@@ -342,6 +399,8 @@ class MenuSystem {
   // their parents.
   std::span<const u16> page_stack() const noexcept { return stack_.span(); }
   bool editing() const noexcept { return bool(edit_fn_); }
+  // How many of the page's rows fit on screen at once (the rows that scroll, as drawn now).
+  usize rows_shown(const MenuPage& p) const noexcept { return compute_scroll_layout(p).avail; }
   // Opens the menu (where it was) and goes to the last page of `chain` (root first), as a remote
   // "open": return goes to that page's parent.
   void open_chain(std::span<const u16> chain) noexcept;
@@ -419,5 +478,13 @@ class MenuSystem {
 };
 
 MenuSystem& menu_system() noexcept;
+
+// Changes whenever a page is made or its rows are (to tell when lists of the menu's rows are out of
+// date).
+u32 menu_version() noexcept;
+
+// The notice for a row just chosen: what a switch or option is now, or the action's name (none if the
+// action posted one itself since `notices_before`). `it` is a copy taken before the change.
+void log_menu_item(const MenuItem& it, u32 notices_before) noexcept;
 
 }  // namespace gz::app

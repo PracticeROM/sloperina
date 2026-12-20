@@ -864,18 +864,34 @@ stay the game's. Settings from before the commands with frame advance on **R** b
 
 #### 2.9.4 Rebind commands
 
-gz's **commands** menu, here **rebind commands**: each of sloperinaGZ's controls and the buttons it's bound to, under **menu**, **frame
-advance**, **link**, **scene**, **memfiles**, **watches and timer** and **debug**. The **scene** commands, **reload map** ([2.1.2](#212-scene-interaction)) and **end
-cutscene** ([2.3](#23-scene)), the memfile commands and **debug**'s **return to title screen** ([2.8](#28-debug)) start out unbound. A bind is up to four buttons pressed in that order (**R**, then
-**right stick down**); letting go of one ends it, and pressing another button partway through cancels it. When one
-bind is part of another that's also held (**R + D-pad left** holds **D-pad left**), only the bigger one counts, so
-**R + A + D-pad right** resets jump height without also hiding the watches. **run again** takes its buttons in any
-order, and levitate's **up**, **down** and **hold height** work while their buttons are held, in any order.
+gz's **commands** menu, here **rebind commands**: everything that can be given buttons, each with the buttons it's
+bound to. That's sloperinaGZ's own controls and every row of the menu that does something when chosen (an action such
+as a warp, a checkbox, a switch, a number's **L**). The page has these rows:
+
+- **existing binds**: everything that has buttons now, and **restore defaults**.
+- **search**: everything with the text typed in its name, its category or the menus it's in.
+- The whole list, grouped by category: **menu** and **frame advance** first, then the top menu's own menus in their
+  order (**link**, **warps**, **scene**...), each control under the one it belongs to. In a category, its own menu's
+  rows come first, then a sub-group for each menu below it, by that menu's name (**memfiles**), or with the menu above
+  it for one further down (**overworld (child): kokiri forest**). Sub-groups and the rows in each are sorted A to Z.
+
+Lists that don't fit scroll: **D-pad up/down** past the last row shown moves the list on, and **D-pad left/right** go
+to the previous or next category. A menu row that is the same thing as one of the controls is listed once, as the
+control: one named like it (**scene > reload map**, **debug > free camera** for **free camera on/off**) or with its
+buttons in its name (**link > position > save position**). The **scene** controls, **reload map** ([2.1.2](#212-scene-interaction)) and **end
+cutscene** ([2.3](#23-scene)), the memfile controls and **debug**'s **return to title screen** ([2.8](#28-debug)) start out unbound, as do
+all the menu's rows.
+
+A bind is up to four buttons pressed in that order (**R**, then **right stick down**). Letting go of one ends it, and
+pressing another button partway through cancels it. When one bind is part of another that's also held (**R + D-pad
+left** holds **D-pad left**), only the bigger one counts, so **R + A + D-pad right** resets jump height without also
+hiding the watches. **run again** takes its buttons in any order, and levitate's **up**, **down** and **hold height**
+work while their buttons are held, in any order.
 
 | Item | What it does |
 |---|---|
-| a command `< buttons >` | **L**, let go of everything, then press the new buttons in order and let go. The row shows what was recorded; then **L** keeps it, or **B** (or **R + D-pad left**) cancels and the old bind stays. Those are the menu's select and back as bound before the change, so rebinding select itself is confirmed with the old select. **L held** (half a second) at the start instead unbinds it. Nothing pressed for six seconds also leaves it as it was. The hint line says which step it's at; while recording, no command works (not even the menu's). |
-| **restore defaults** | Every command back to the buttons above. |
+| a line `< buttons >` | **L**, let go of everything, then press the new buttons in order and let go. The row shows what was recorded; then **L** keeps it, or **B** (or **R + D-pad left**) cancels and the old bind stays. Those are the menu's select and back as bound before the change, so rebinding select itself is confirmed with the old select. **L held** (half a second) at the start instead unbinds it. Nothing pressed for six seconds also leaves it as it was. The hint line says which step it's at; while recording, no command works (not even the menu's). In **existing binds**, a line unbound there stays until the page is left, so it can be bound again. |
+| **restore defaults** | Every control back to the buttons above (the menu rows keep theirs). |
 
 A change is saved to the settings file straight away, without waiting for the menu to close, so it's kept if the
 game is quit with the menu open.
@@ -886,6 +902,15 @@ the shortcuts while it's closed, frame advance's while it's on, levitate's while
 In the settings file each is `bind_<name>=<buttons>`, e.g. `bind_menu=R + rs-down` or `bind_ragdoll=unbound`. The
 button names: `A B X Y L R ZL ZR L3 R3 plus minus d-up d-down d-left d-right ls-up ls-down ls-left ls-right rs-up
 rs-down rs-left rs-right SL SR`.
+
+**Menu rows.** With the menu closed, a menu row's buttons choose it as **L** on it would, with its usual notice. Up
+to 32 menu rows can have buttons at once. A row is kept by its path from the top menu, as remote control's `do` names
+it (`cheats/infinite magic`), so it's found again after an update moves it on its page. If it's gone or renamed, its
+buttons give a notice instead, and it's listed under **not in the menu now** at the end of the list, to be unbound.
+Rows that need the menu (one that opens the keyboard or another page) can't run with it closed and say so. Their
+buttons work where the shortcuts do: with the menu closed, not in the free camera or the actor placer. In the settings
+file each is `row_bind_<n>=<buttons>`, `row_bind_<n>_path=<path>` (shown in the log) and `row_bind_<n>_row=<key>`,
+which row it is. A row written by hand without a key is found by its path.
 
 #### 2.9.5 Remote control
 
@@ -904,6 +929,9 @@ order on the game's thread. What each line did is added to `sloperinaGZ/remote/o
 | `do <menu path>` | Chooses a menu item: an action runs, a checkbox flips, an option moves to its next choice, a **return** goes back a level in the menu on screen. |
 | `set <menu path> = <value>` | Sets a checkbox (`on` / `off`), an option (a choice's text or number) or a number. |
 | `get <menu path>` | The item's value. |
+| `bind <command or menu path> = <buttons>` | A control's buttons (by its name in the settings file, as `fire` takes it) or a menu row's, as **L** on it in **rebind commands**; `unbound` for none. |
+| `binds` | What **existing binds** lists: `<category>: <name> = <buttons>  <command or menu path>`. |
+| `bindable [<text>]` | What **search** lists for the text (without one, everything), in the same form, with each row's whole path. `binds` and `bindable` give at most 120 lines. |
 | `list [<menu path>]` | A menu's items: number, kind, name and value. Without a path, the top menu. |
 | `open [<menu path>]` | Opens the menu on the screen at that menu, or at that item of its menu with the cursor on it (without a path, the top menu): for a look at it, or a screenshot. |
 | `menu` | What the menu on screen shows: `menu closed`, or `menu open path=[<menu path>] cursor=@<item number> kind=<its kind> editing=<0\|1> line=[<its line>]`. For a tool that presses the menu's own buttons and wants to know where they took it. |

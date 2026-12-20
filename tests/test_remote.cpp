@@ -462,6 +462,32 @@ int main() {
   out_has(" 3 ok check = off\n");
   assert(!magic);
 
+  // Binds, as rebind commands lists and sets them: existing binds, search, a command's or a menu row's.
+  for (usize r = 0; r < kRowBindCount; ++r)
+    binds().set_row(r, kBindNone, {});
+  binds().reset_defaults();
+  run_script("bind Cheats / Infinite Magic = R + d-up\nbinds\nbindable MAGIC\nbind savepos = zl\nbind menu = unbound\n"
+             "bind cheats = L\nbind cheats/nothing = L\nbind cheats/infinite magic = nonsense\n"
+             "bind cheats/infinite magic\n");
+  out_has(" 1 ok cheats/infinite magic = R + d-up\n");
+  out_has(" 2 | menu: show/hide menu = R + rs-down  menu\n");
+  out_has(" 2 | cheats: infinite magic = R + d-up  cheats/infinite magic\n");
+  out_has(" 3 | cheats: infinite magic = R + d-up  cheats/infinite magic\n");
+  out_has(" 3 ok 1 line\n");
+  out_has(" 4 ok savepos = ZL\n");
+  out_has(" 5 err bind: needed: it can't be unbound\n");
+  out_has(" 6 err bind: a menu: name a row in it\n");
+  out_has(" 7 err bind: no \"nothing\" in cheats\n");
+  out_has(" 8 err bind: buttons:");
+  out_has(" 9 err bind: bind <command or menu path> = <buttons> (or unbound)\n");
+  assert(binds().row_bind(0) == *parse_bind("R + d-up") && binds().row_path(0) == "cheats/infinite magic");
+  assert(binds().bind(Command::SavePos) == *parse_bind("ZL"));
+  run_script("bind cheats/infinite magic = unbound\nbinds\n");
+  out_has(" 1 ok cheats/infinite magic = unbound\n");
+  assert(out_lacks("infinite magic = R"));
+  assert(binds().row_path(0).empty());
+  binds().reset_defaults();
+
   // onerr stop: the first failing line ends the script (and what it waits for); onerr go: on.
   run_script("onerr STOP\necho a\nwait until\necho b\n");
   out_has(" 1 ok onerr STOP\n");

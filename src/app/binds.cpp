@@ -16,6 +16,9 @@ constexpr i32 kClearFrames = 30;
 constexpr i32 kGiveUpFrames = 360;
 
 constinit BindManager g_binds{};
+// The menu rows' paths: zeros, in .bss (BindManager's other values aren't, and keep it in .data).
+constinit std::array<FixedString<kRowPathMax>, kRowBindCount> g_row_paths{};
+constinit std::array<u64, kRowBindCount> g_row_keys{};
 
 }  // namespace
 
@@ -81,10 +84,10 @@ void BindManager::update(u32 held_buttons) noexcept {
 
 void BindManager::update(u32 held_buttons, u32 pressed_buttons, u32 released_buttons) noexcept {
   held_now_ = held_buttons;
-  std::array<bool, kCommandCount> active_now{};
-  std::array<u32, kCommandCount> masks{};
+  std::array<bool, kBindSlotCount> active_now{};
+  std::array<u32, kBindSlotCount> masks{};
 
-  for (usize i = 0; i < kCommandCount; ++i) {
+  for (usize i = 0; i < kBindSlotCount; ++i) {
     CmdState& c = cmds_[i];
     const u32 b = c.bind;
     masks[i] = bind_to_mask(b);
@@ -95,7 +98,7 @@ void BindManager::update(u32 held_buttons, u32 pressed_buttons, u32 released_but
       cs = 0;
       continue;
     }
-    if (kCommandMeta[i].any_order) {
+    if (i < kCommandCount && kCommandMeta[i].any_order) {
       const bool all = (held_buttons & masks[i]) == masks[i];
       active_now[i] = all && (c.active_frames > 0 || (pressed_buttons & masks[i]) != 0);
       cs = active_now[i] ? 1u : 0u;
@@ -133,8 +136,8 @@ void BindManager::update(u32 held_buttons, u32 pressed_buttons, u32 released_but
   }
 
   // Subset suppression: a bind whose buttons are a strict subset of another active bind gives way.
-  for (usize i = 0; i < kCommandCount; ++i) {
-    for (usize k = 0; active_now[i] && k < kCommandCount; ++k) {
+  for (usize i = 0; i < kBindSlotCount; ++i) {
+    for (usize k = 0; active_now[i] && k < kBindSlotCount; ++k) {
       if (k != i && active_now[k] && masks[i] != masks[k] && (masks[i] & masks[k]) == masks[i]) {
         cmds_[i].component_state = 0;
         active_now[i] = false;
@@ -143,7 +146,7 @@ void BindManager::update(u32 held_buttons, u32 pressed_buttons, u32 released_but
     }
   }
 
-  for (usize i = 0; i < kCommandCount; ++i) {
+  for (usize i = 0; i < kBindSlotCount; ++i) {
     CmdState& c = cmds_[i];
     // Its buttons still down: something ended it, not letting go.
     if (!active_now[i] && c.active_frames > 0 && c.component_state == 0 && masks[i] != 0 &&
@@ -163,8 +166,83 @@ bool BindManager::raw_press(Command cmd, u32 held_buttons, u32 pressed_buttons) 
   return m != 0 && (held_buttons & m) == m && (pressed_buttons & m) != 0;
 }
 
-void BindManager::start_record(Command cmd) noexcept {
-  recording_ = static_cast<int>(cmd);
+void BindManager::set_row(usize row, u32 bind, std::string_view path, u64 key) noexcept {
+  if (row >= kRowBindCount)
+    return;
+  if (recording_ == static_cast<int>(kCommandCount + row))  // its buttons would land on another row
+    cancel_record();
+  const bool keep = !path.empty() && path.size() < kRowPathMax && bind != kBindNone;
+  cmds_[kCommandCount + row].bind = keep ? bind : kBindNone;
+  g_row_paths[row].assign(keep ? path : std::string_view{});
+  g_row_keys[row] = keep ? key : 0;
+  ++rows_version_;
+}
+
+void BindManager::set_row_key(usize row, u64 key) noexcept {
+  if (row < kRowBindCount && !g_row_paths[row].empty() && g_row_keys[row] != key) {
+    g_row_keys[row] = key;
+    ++rows_version_;
+  }
+}
+
+u64 BindManager::row_key(usize row) const noexcept { return row < kRowBindCount ? g_row_keys[row] : 0; }
+
+int BindManager::row_of_key(u64 key) const noexcept {
+  for (usize r = 0; key != 0 && r < kRowBindCount; ++r) {
+    if (g_row_keys[r] == key && !g_row_paths[r].empty())
+      return static_cast<int>(r);
+  }
+  return -1;
+}
+
+int BindManager::free_row() const noexcept {
+  for (usize r = 0; r < kRowBindCount; ++r) {
+    if (g_row_paths[r].empty())
+      return static_cast<int>(r);
+  }
+  return -1;
+}
+
+std::string_view BindManager::row_path(usize row) const noexcept {
+  return row < kRowBindCount ? g_row_paths[row].view() : std::string_view{};
+}
+
+
+void BindManager::start_record_row(usize row) noexcept {
+  if (row < kRowBindCount && !g_row_paths[row].empty())
+    start_record_slot(kCommandCount + row);
+}
+
+int BindManager::start_record_new_row(std::string_view path, u64 key) noexcept {
+  if (recording_ >= 0)  // its slot given back first, if it was a new row's
+    cancel_record();
+  const int row = free_row();
+  if (row < 0 || path.empty() || path.size() >= kRowPathMax)
+    return -1;
+  const usize r = static_cast<usize>(row);
+  cmds_[kCommandCount + r].bind = kBindNone;  // held by the recording until it ends
+  g_row_paths[r].assign(path);
+  g_row_keys[r] = key;
+  start_record_slot(kCommandCount + r);
+  return row;
+}
+
+void BindManager::free_unbound_row() noexcept {
+  const int slot = recording_;
+  if (slot >= static_cast<int>(kCommandCount) && cmds_[static_cast<usize>(slot)].bind == kBindNone) {
+    const usize r = static_cast<usize>(slot) - kCommandCount;
+    g_row_paths[r].clear();
+    g_row_keys[r] = 0;
+    ++rows_version_;
+  }
+}
+
+void BindManager::start_record_slot(usize slot) noexcept {
+  if (slot >= kBindSlotCount)
+    return;
+  if (recording_ >= 0 && recording_ != static_cast<int>(slot))  // one at a time: a new row's slot given back
+    cancel_record();
+  recording_ = static_cast<int>(slot);
   record_state_ = RecordState::WaitRelease;
   record_frames_ = 0;
   record_bind_ = kBindNone;
@@ -173,17 +251,26 @@ void BindManager::start_record(Command cmd) noexcept {
 }
 
 void BindManager::cancel_record() noexcept {
+  free_unbound_row();
   recording_ = -1;
   record_state_ = RecordState::Idle;
   binds_enabled_ = true;
 }
 
 bool BindManager::finish_record(std::string_view how) noexcept {
-  const usize cmd = static_cast<usize>(recording_);
-  const auto name = format_bind(cmds_[cmd].bind);
-  const std::string_view label = tr(kCommandMeta[cmd].label);
+  const usize slot = static_cast<usize>(recording_);
+  const auto name = format_bind(cmds_[slot].bind);
+  std::string_view label;
+  if (slot >= kCommandCount) {  // a menu row: its path names it
+    if (how.empty())  // its buttons changed
+      ++rows_version_;
+    label = g_row_paths[slot - kCommandCount].view();
+  } else {
+    label = tr(kCommandMeta[slot].label);
+  }
   render::post_noticef("%.*s: %.*s%.*s", static_cast<int>(label.size()), label.data(),
                        static_cast<int>(name.size()), name.c_str(), static_cast<int>(how.size()), how.data());
+  free_unbound_row();  // after the notice: it names the row by its path
   recording_ = -1;
   record_state_ = RecordState::Idle;
   binds_enabled_ = true;
@@ -202,7 +289,7 @@ bool BindManager::record_frame(u32 held_buttons, u32 pressed_buttons) noexcept {
         record_frames_ = 0;
       } else if (record_chooser_ != 0 && (held_buttons & record_chooser_) == record_chooser_ &&
                  record_frames_ >= kClearFrames) {
-        if (kCommandMeta[static_cast<usize>(recording_)].required)
+        if (recording_ < static_cast<int>(kCommandCount) && kCommandMeta[static_cast<usize>(recording_)].required)
           return finish_record(tr(" (needed: kept)"));
         c.bind = kBindNone;
         return finish_record("");
