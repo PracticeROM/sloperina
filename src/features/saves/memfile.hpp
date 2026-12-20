@@ -392,7 +392,8 @@ void memfile_set_core_hooks(const MemfileCoreHooks* hooks) noexcept;
 // The actor an actor handle points at (generation-checked), or 0.
 uptr memfile_handle_actor(platform::IMemory& mem, uptr handle) noexcept;
 
-// Actor, Blackboard, Cucco & Held-Actor engine (implemented in memfile_actors.cpp).
+// Actor, Blackboard, Cucco & Held-Actor engine (implemented in memfile_actors.cpp, memfile_blackboard.cpp,
+// memfile_cucco.cpp and memfile_held.cpp).
 bool capture_bb_blob(uptr bb, std::span<u8> dst, u32& len_out) noexcept;
 bool restore_bb_blob(uptr bb, std::span<const u8> src) noexcept;
 // Scene actors and their Cuccos into `slot`; false only when out of memory.
