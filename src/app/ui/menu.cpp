@@ -42,6 +42,7 @@ struct ItemPool {
   usize n_used = 0;  // chunks handed out at least once
 };
 constinit ItemPool g_items{};
+constinit u32 g_menu_version = 0;
 
 // What the selected item's controls do (in English): its part's hint, its own hint ("" none), or
 // one for its kind.
@@ -65,8 +66,7 @@ std::string_view default_hint_for(const MenuItem& it) noexcept {
                           return "d-left/right or L: change";
                         },
                         [](const BindData& bd) -> std::string_view {
-                          if (bd.cmd < Command::Count &&
-                              kCommandMeta[static_cast<usize>(bd.cmd)].required) {
+                          if (bd.required()) {
                             return "L: rebind (press the new buttons in order, let go, then L to "
                                    "keep it; needed: can't be unbound)";
                           }
@@ -424,6 +424,8 @@ void log_menu(const render::TextPanel* menu) noexcept {
 
 MenuSystem& menu_system() noexcept { return g_menu; }
 
+u32 menu_version() noexcept { return g_menu_version; }
+
 bool MenuItems::full() const noexcept {
   if (count_ >= kMaxItemsPerPage)
     return true;
@@ -452,6 +454,7 @@ bool MenuItems::push_back(const MenuItem& it) noexcept {
     chunks_[count_ / kMenuChunkItems] = static_cast<u16>(chunk + 1u);
   }
   (*this)[count_++] = it;
+  ++g_menu_version;
   return true;
 }
 
@@ -462,11 +465,13 @@ void MenuItems::clear() noexcept {
     c = 0;
   }
   count_ = 0;
+  ++g_menu_version;
 }
 
 void MenuItems::reset_pool() noexcept {
   g_items.given_back.clear();
   g_items.n_used = 0;
+  ++g_menu_version;
 }
 
 void MenuSystem::reset() noexcept {
@@ -487,6 +492,7 @@ std::optional<u16> MenuSystem::create_page(std::string_view title) noexcept {
     return std::nullopt;
   const auto id = static_cast<u16>(pages_.size());
   pages_.push_back(MenuPage{.title = title});
+  ++g_menu_version;
   return id;
 }
 
@@ -601,8 +607,8 @@ void MenuSystem::item_line(const MenuItem& it, StringSink& out) noexcept {
                  },
                  [&](const BindData& bd) noexcept {
                    out.append(label.view());
-                   if (bd.cmd < Command::Count)
-                     out.cat("  < ", format_bind(binds().bind(bd.cmd)).view(), " >");
+                   if (bd.valid())
+                     out.cat("  < ", format_bind(bd.bind()).view(), " >");
                  },
                  [&](const auto&) noexcept { out.append(label.view()); },
              },
@@ -641,6 +647,10 @@ MenuSystem::Measured MenuSystem::measure(const MenuPage& p) const noexcept {
   me.wrap_w = std::min(wrap_w, kGfxCols - kItemCol);
   // The rows of the biggest hint any item of the page can show, so the panel keeps one size.
   usize hint_w = 0;
+  if (p.inner_bar_only) {  // a list filled in as it scrolls: room for any bind's hint, whatever it shows
+    for (const BindData bd : {BindData{.cmd = Command::MenuOpen}, BindData{.key = 1}})
+      measure_hint(expand_tr<256>(default_hint_for(MenuItem{.data = bd})).view(), me.wrap_w, me.hint_rows, hint_w);
+  }
   for (const MenuItem& it : p.items) {
     measure_hint(expand_tr<256>(default_hint_for(it)).view(), me.wrap_w, me.hint_rows, hint_w);
     measure_hint(expand_tr<256>(it.edit_hint).view(), me.wrap_w, me.hint_rows, hint_w);
@@ -854,6 +864,8 @@ void MenuSystem::set_open(bool o) noexcept {
   select_used_as_mod_ = false;
   if (!open_) {
     stop_edit();
+    if (binds().is_recording())  // nothing reads its buttons with the menu closed
+      binds().cancel_record();
     // the keyboard counts as one of the menu's pages: it goes with the menu, and comes back with it
     if (ui::osk().active())
       ui::osk().suspend(true);
@@ -1063,20 +1075,15 @@ void MenuSystem::activate_item() noexcept {
                      b.press(b.part < b.n_parts ? b.part : 0);
                  },
                  [this](const BackData&) noexcept { go_back(); },
-                 [](const BindData& bd) noexcept {
-                   if (bd.cmd < Command::Count)
-                     binds().start_record(bd.cmd);
-                 },
+                 [](const BindData& bd) noexcept { bd.record(); },
                  [](const auto&) noexcept {},
              },
              it.data);
 }
 
-namespace {
-
 // The log: what a switch or checkbox is now, or the action taken (unless it posted a notice
 // itself). `it` is a copy taken before the change (the page may be rebuilt by it).
-void log_item(const MenuItem& it, u32 notices_before) noexcept {
+void log_menu_item(const MenuItem& it, u32 notices_before) noexcept {
   const bool logged_itself = render::notice_count() != notices_before;
   const bool not_logged = it.log_label.data() != nullptr && it.log_label.empty();
   if (logged_itself || it.label.empty() || not_logged)
@@ -1105,8 +1112,6 @@ void log_item(const MenuItem& it, u32 notices_before) noexcept {
              it.data);
 }
 
-}  // namespace
-
 // Numbers aren't logged (scrolling would fill the log); the rest is, as commands are.
 void MenuSystem::change(int delta, bool big) noexcept {
   MenuPage* p = page(current_page());
@@ -1116,7 +1121,7 @@ void MenuSystem::change(int delta, bool big) noexcept {
   const u32 notices = render::notice_count();
   adjust_item(delta, big);
   if (!is_number(before))
-    log_item(before, notices);
+    log_menu_item(before, notices);
 }
 
 void MenuSystem::activate() noexcept {
@@ -1126,7 +1131,7 @@ void MenuSystem::activate() noexcept {
   const MenuItem before = p->items[p->cursor];
   const u32 notices = render::notice_count();
   activate_item();
-  log_item(before, notices);
+  log_menu_item(before, notices);
 }
 
 void MenuSystem::go_back() noexcept {
@@ -1252,6 +1257,10 @@ void MenuSystem::handle_binds(BindManager& bm, u32 held, u32 pressed) noexcept {
   } else if (bm.repeated(Command::MenuDown)) {
     if (!on_move || !on_move(1))
       move_cursor(1);
+  } else if (!has_parts && on_move && bm.repeated(Command::MenuLeft) && on_move(-2)) {
+    // a list inside the page moved
+  } else if (!has_parts && on_move && bm.repeated(Command::MenuRight) && on_move(2)) {
+    // a list inside the page moved
   } else if (has_parts && bm.repeated(Command::MenuLeft)) {
     parts->part = parts->part > 0 ? static_cast<u8>(parts->part - 1) : u8{0};
   } else if (has_parts && bm.repeated(Command::MenuRight)) {
@@ -1382,6 +1391,7 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
                 out.set_row_meta(row, render::RowKind::Gap, 0, false, {});
               } else {
                 out.set_row_meta(row, render::RowKind::Line, it.indent, false, lbl.view());
+                out.row_meta[row].shifted = ld.shifted;
                 out.row_meta[row].plain = ld.plain;
               }
             },
@@ -1444,12 +1454,11 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
               }
             },
             [&](const BindData& bd) noexcept {
-              if (bd.cmd >= Command::Count) {
+              if (!bd.valid()) {
                 out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view());
                 return;
               }
-              FixedString<64> btxt =
-                  bm.is_recording(bd.cmd) ? bm.record_text() : format_bind(bm.bind(bd.cmd));
+              FixedString<64> btxt = bd.recording() ? bm.record_text() : format_bind(bd.bind());
               out.set_row_meta(row, render::RowKind::Item, it.indent, sel, lbl.view(), btxt.view());
               out.row_meta[row].is_choice = true;  // "< bind >"
             },
@@ -1535,7 +1544,9 @@ void MenuSystem::render_rows(render::TextPanel& out, i32 scale) const noexcept {
     emit_item(i);
     ++shown;
   }
-  out.scroll_visible = static_cast<i32>(std::min(scroll_count, visible));
+  // a page that fits whose list inside scrolls: that list's bar alone
+  const bool inner_bar_only = p.inner_bar_only && p.inner_rows > 0 && scroll_count <= visible;
+  out.scroll_visible = inner_bar_only ? 0 : static_cast<i32>(std::min(scroll_count, visible));
   out.scroll_total = static_cast<i32>(scroll_count);
   out.scroll_top = static_cast<i32>(p.scroll);
 

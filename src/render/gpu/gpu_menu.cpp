@@ -1411,9 +1411,11 @@ void picture_bar_down(GamePic pic, f32 tw, f32 th, f32 x, f32 y, f32 w, f32 h, f
   }
 }
 
-bool scroll_bar_shown(const Grid& g) noexcept {
-  return g.scroll_rows && game_pic_ready(GamePic::ScrollBase) && game_pic_ready(GamePic::ScrollBar);
+bool scroll_pics_ready() noexcept {
+  return game_pic_ready(GamePic::ScrollBase) && game_pic_ready(GamePic::ScrollBar);
 }
+
+bool scroll_bar_shown(const Grid& g) noexcept { return g.scroll_rows && scroll_pics_ready(); }
 
 // The game's scroll bar (ScrollBarBase_00, ScrollBar_00): the track a shade lighter than the box over the
 // rows, its thumb for the `rows` of `items` shown from `top` in the menu's gold
@@ -1483,11 +1485,14 @@ void draw_list(const Grid& g, f32 x, f32 y, f32 w, f32 h, f32 value_right, f32 a
     // the game's scroll bar left of the list (in gz's column of its ^ / v)
     scroll_bar(x + static_cast<f32>(cell_x(0)) + (kCellW - kScrollW) / 2.0f * fp_px, y, row_top.data(), g.scroll_row,
                g.scroll_rows, g.scroll_items, g.scroll_top);
-  if (g.inner_rows && g.inner_row + g.inner_rows <= g.n && scroll_bar_shown(g)) {
+  if (g.inner_rows && g.inner_row + g.inner_rows <= g.n && scroll_pics_ready()) {
     // a list inside it: its own bar in the room its rows are indented by, under the heading. On gz's grid
-    // (the watches) that's half way to their cells; in the game's type a quarter em in from the heading
+    // (the watches) that's half way to their cells; in the game's type a quarter em in from the heading.
+    // With no bar of the page's own, in that bar's place, clear of the text.
     f32 bar_mid = static_cast<f32>(cell_x(kItemCol) + cell_x(kItemIndentCol)) / 2.0f;
-    if (!g.rows[static_cast<usize>(g.inner_row)].grid) {
+    if (!g.scroll_rows) {
+      bar_mid = static_cast<f32>(cell_x(0)) + kCellW / 2.0f * fp_px;
+    } else if (!g.rows[static_cast<usize>(g.inner_row)].grid) {
       const int text_h = static_cast<int>(kRowFp[kind_of(g, g.inner_row)].text * fp_px + 0.5f);
       bar_mid = static_cast<f32>(cell_x(kItemCol)) +
                 static_cast<f32>(game_font_em_for_height(FontFace::Regular, text_h)) * kIndentEm / 2.0f;

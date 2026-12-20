@@ -8,6 +8,7 @@
 #include "app/binds.hpp"
 #include "app/feature.hpp"
 #include "app/lang.hpp"
+#include "app/menu_path.hpp"
 #include "core/binary.hpp"
 #include "core/containers.hpp"
 #include "core/string.hpp"
@@ -22,7 +23,7 @@ namespace {
 //   1: frame advance is off by default: off once in files from before (they all saved it on)
 //   2: the free camera has a bind by default (R + rs-up): given it once in files from before that left it unbound
 constexpr i32 kSettingsVersion = 2;
-constexpr usize kTextMax = 4096;  // the file's size limit, both ways
+constexpr usize kTextMax = 16384;  // the file's size limit, both ways
 constexpr u32 kSaveGapFrames = 2 * 60;
 constexpr u32 kLogGapFrames = 60;
 constexpr usize kLogChunk = 8192;  // the most log text written at once
@@ -72,6 +73,7 @@ constinit std::array<char, kTextMax> g_saved{};
 constinit usize g_saved_len = 0;
 constinit bool g_force_save = false;
 constinit std::array<u32, kCommandCount> g_saved_binds{};
+constinit u32 g_saved_rows_version = 0;
 constinit std::array<char, kLogChunk> g_log_chunk{};
 
 // The settings' "key=value\n" lines in the order they were visited.
@@ -186,6 +188,35 @@ struct LoadExtras {
   i32 frame_advance_button = 0;
 };
 
+// The menu rows given buttons, one per row slot in use: row_bind_<n>=its buttons,
+// row_bind_<n>_path=its row's path (shown, and found again by when it has no key) and
+// row_bind_<n>_row=its row's key (MenuItem::key, 16 hex digits). A slot without buttons is free.
+void visit_row_binds(SettingsVisitor& v) noexcept {
+  auto& bm = binds();
+  for (usize r = 0; r < kRowBindCount; ++r) {
+    FixedString<24> key;
+    key.cat("row_bind_", r + 1);
+    FixedString<32> path_key(key.view());
+    path_key.cat("_path");
+    FixedString<32> row_key(key.view());
+    row_key.cat("_row");
+    if (v.is_loading()) {
+      const auto keys = v.read(key.view()).and_then([](std::string_view b) noexcept { return parse_bind(b); });
+      const auto path = v.read(path_key.view());  // written by hand: as paths match it
+      const u64 row = parse_u64(v.read(row_key.view()).value_or(std::string_view{}), 16).value_or(0);
+      bm.set_row(r, keys.value_or(kBindNone), path ? plain_path(*path).view() : std::string_view{}, row);
+    } else if (!bm.row_path(r).empty()) {
+      v.write(key.view(), format_bind(bm.row_bind(r), false).view());
+      v.write(path_key.view(), bm.row_path(r));
+      if (const u64 row = bm.row_key(r); row != 0) {
+        FixedString<20> hex;
+        hex.sink().append_hex(row, 16, false);
+        v.write(row_key.view(), hex.view());
+      }
+    }
+  }
+}
+
 void visit_core(SettingsVisitor& v, LoadExtras& extras) noexcept {
   auto& cs = g_core_settings;
   if (v.is_loading()) {
@@ -230,6 +261,7 @@ void visit_core(SettingsVisitor& v, LoadExtras& extras) noexcept {
     if (v.is_loading())
       binds().set_bind(meta.id, b);
   }
+  visit_row_binds(v);
 }
 
 void visit_all_settings(SettingsVisitor& v, LoadExtras& extras) noexcept {
@@ -253,9 +285,12 @@ void remember_saved() noexcept {
   g_saved_len = g_stage_len;
   for (const CommandMeta& meta : kCommandMeta)
     g_saved_binds[std::to_underlying(meta.id)] = binds().bind(meta.id);
+  g_saved_rows_version = binds().rows_version();
 }
 
 bool binds_changed() noexcept {
+  if (g_saved_rows_version != binds().rows_version())
+    return true;
   for (const CommandMeta& meta : kCommandMeta) {
     if (g_saved_binds[std::to_underlying(meta.id)] != binds().bind(meta.id))
       return true;
