@@ -432,6 +432,9 @@ bool begin_hookshot_restore(const MemfileSlot& slot) noexcept;
 bool step_hookshot_restore(const MemfileSlot& slot, usize slot_idx, i32 phase_frames, bool in_place) noexcept;
 
 // The player camera (implemented in memfile_camera.cpp).
+// The actor whose camera component it is: the camera holder's when it has a valid one, else Link's
+// (`link` is asked only then); 0 when neither has one.
+uptr memfile_camera_actor(uptr (*link)() noexcept) noexcept;
 // Saves the camera state, its component, its AI action nodes and the drawn view into `st`.
 void memfile_camera_take(MemfileSlot& st) noexcept;
 // Writes the saved orbit and view back (false when the camera isn't found).

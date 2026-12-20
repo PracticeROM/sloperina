@@ -31,37 +31,6 @@ i32 actor_track_priority(std::string_view name, bool has_life, u32 state) noexce
   return 0;
 }
 
-// The player camera's actor: the camera holder's followed actor when it has a valid camera
-// component, else Link.
-uptr camera_actor() noexcept {
-  const auto& env = game::active_env();
-  if (!env.valid())
-    return 0;
-  const auto camera_ok = [&](uptr actor) noexcept -> bool {
-    if (!aligned_ok(actor) || !mapped(actor + kActorComponents, 8))
-      return false;
-    const uptr comps = ptr(actor + kActorComponents);
-    if (!aligned_ok(comps) || !mapped(comps + game::off::kPlayerCameraComponent, 8))
-      return false;
-    const uptr camera_c = ptr(comps + game::off::kPlayerCameraComponent);
-    const usize state_span = game::off::kPlayerCameraState + 0x914u;
-    const usize need = state_span > 0x2F0u ? state_span : 0x2F0u;
-    if (!aligned_ok(camera_c) || !mapped(camera_c, need, true))
-      return false;
-    const uptr vt = ptr(camera_c);
-    return vt >= env.main_base && vt - env.main_base < kMainVtableMax;
-  };
-  if (env.build->player_camera_holder) {
-    const uptr slot_p = ptr(env.main_base + env.build->player_camera_holder);
-    const uptr holder = slot_p && mapped(slot_p, 8) ? ptr(slot_p) : 0;
-    const uptr holder_actor = holder ? memfile_handle_actor(mem(), holder + 0x38u) : 0;
-    if (camera_ok(holder_actor))
-      return holder_actor;
-  }
-  const uptr link = link_actor_now();
-  return camera_ok(link) ? link : 0;
-}
-
 // Capture: every tracked actor once; IDs seen twice are poisoned.
 struct CaptureCtx {
   MemfileSlot* st = nullptr;
@@ -308,7 +277,7 @@ bool capture_actors(MemfileSlot& slot, MemfilePool& pool) noexcept {
   g_cap.actors = scratch.array<MemfileActor>(kMemfileActorsMax);
   g_cap.cuccos = scratch.array<MemfileCucco>(kMemfileCuccosMax);
   g_cap.link = link_actor_now();
-  g_cap.cam_actor = camera_actor();
+  g_cap.cam_actor = memfile_camera_actor(link_actor_now);
   walk_actor_tree([](uptr actor) noexcept { capture_actor_cb(g_cap, actor); });
   if (g_cap.dup_count)
     platform::log_printf("memfiles: skipped %u colliding actor ID(s) during capture",
@@ -359,7 +328,7 @@ void restore_actors_pass(const MemfileSlot& slot, usize slot_idx, bool first, bo
     g_rest_tot = RestoreTotals{};
     g_actor_bb_done = {};
   }
-  const uptr cam_actor = camera_actor();
+  const uptr cam_actor = memfile_camera_actor(link_actor_now);
   const uptr link = link_actor_now();
   std::array<u8, kMemfileActorsMax> used{};
   RestoreTotals t{};
