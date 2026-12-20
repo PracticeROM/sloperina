@@ -185,7 +185,7 @@ Link stays in front of them.
 
 **guards**: its **guard vision** draws, on the ground round each security guard within 60 m of Link (the Gerudo
 fortress's guards, Hyrule Castle's soldiers, the castle courtyard's child soldiers), where it catches him. The
-numbers are the game's own for that guard as it is now, read each frame (FINDINGS 9.36).
+numbers are the game's own for that guard as it is now, read each frame (docs/findings/actors.md, Security guards).
 
 - **The cone**: where the guard finds Link. It starts at the guard's head and turns as the head looks round. A Gerudo
   in daylight: 45° either side, 14 m; a courtyard soldier: 50° either side, 12 m; at night or on horseback the
@@ -675,7 +675,7 @@ time.
 **tests > void probe > void probe phase** (**off** unless set; **0** to **9**, or **cycle**) chooses the phase of
 Link's void probe for a trick that moves him far in one frame: a pull, a clip through a wall, a warp. After such a move
 nothing may be under him, so the game falls back on the nearest ground its probe has found, and voids him if that's 8 m
-or more away. That probe fires 6 or 7 of its 64 rays a frame, which ones by a phase counting 0 to 9 (FINDINGS 9.8), so
+or more away. That probe fires 6 or 7 of its 64 rays a frame, which ones by a phase counting 0 to 9 (docs/findings/ground-and-voids.md), so
 whether the rays on the frames after the move find ground decides it. With a phase chosen, it's set every frame until
 Link moves over 4 m in one frame; that move's phase goes to `log.txt` and on screen ("void probe phase 3: Link moved
 12.4 m in a frame"), and the phase is then left to count on. Once he has stood on the ground for half a second it's set

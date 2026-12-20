@@ -6,7 +6,7 @@ A layout (romfs/Banc/<Map>/<Layout>_{Static,Dynamic}.bcett.byml.zs) keeps its ra
 IsClosed and Points, a point a Translate, a Rotate (radians; Y the way an NPC faces there when it adjusts to the
 point) and Dynamic (WaitFrame: how long an NPC stops there, WaitASKeyName: what it does meanwhile, Act_LookAround
 for the guards). The guards' patrol (ActionSeq_RailMoveToDefault, NpcCommon_Patrol) walks a Guide rail, back and
-forth or round a closed one (FINDINGS 9.36). Other rails (SoundControl, unnamed ones) aren't kept.
+forth or round a closed one (findings/actors.md). Other rails (SoundControl, unnamed ones) aren't kept.
 Who walks one: an actor's own "Rails" list links it to its rail (Dst: the rail's Hash, Name "Reference"); its
 "owners" here are those actors' Hash (the instance id the game keeps on the actor) and name, from any layout of the map
 (177 of the 182 have one: guards, soldiers, townspeople, dogs, cuccos, and moving platforms and enemies).

@@ -10,7 +10,7 @@
 namespace gz::game {
 
 // Whether an event (talking, a chest, a cutscene, a loading zone) is running: the event manager's
-// +0x68 (FINDINGS "The event manager"); nullopt when it can't be read.
+// +0x68 (findings/events-and-quests.md); nullopt when it can't be read.
 std::optional<bool> read_event_running() noexcept;
 inline bool event_running() noexcept { return read_event_running().value_or(false); }
 
@@ -28,7 +28,7 @@ enum class EventSkip : u8 {
   Timeline,    // a timeline player took the skip; it may need asking again
   Ended,       // stopped the current flow and requested the event end
 };
-// Asks every flow's timeline player to skip (FINDINGS "event skip"); the best result among them.
+// Asks every flow's timeline player to skip (findings/events-and-quests.md); the best result among them.
 // With `log`, a line a flow to the log.
 EventSkip skip_event_timelines(bool log = false) noexcept;
 // Ends the running event as the manager's own cancel does: bit 11 on its current flow, and the

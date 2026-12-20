@@ -110,7 +110,7 @@ constexpr i32 kDrownJobsMax = 8;
 constexpr f32 kActorDeadRadius = 30.0f;
 constexpr u32 kSeenIdsMax = 1024u;
 
-// Kokko.action.interruptdrown.module SelectorGenericFrameCounter node indices (FINDINGS 9.47).
+// Kokko.action.interruptdrown.module SelectorGenericFrameCounter node indices (findings/animals.md).
 constexpr u16 kCuccoNodeInWater = 35;
 constexpr u16 kCuccoNodeLook = 125;
 constexpr u16 kCuccoNodeJump = 77;
@@ -451,7 +451,7 @@ uptr actor_bsa_comp(uptr actor) noexcept {
   return bsa && mapped(bsa, 0x200u) ? bsa : 0;
 }
 
-// Sends a 0x60-byte BSAComponent::setActionVerb request (FINDINGS 9.22). 0 on success (3 = slot busy).
+// Sends a 0x60-byte BSAComponent::setActionVerb request (findings/link-actions.md). 0 on success (3 = slot busy).
 int bsa_request_verb(uptr bsa, u32 verb, u32 slot, u16 flags) noexcept {
   if (!bsa || !game::active_env().valid() || !build().bsa_set_action_verb)
     return -1;
@@ -937,7 +937,7 @@ uptr bsa_interruptseq_ctrl(uptr actor, uptr bsa) noexcept {
   return 0;
 }
 
-// Enters InterruptDrown (0x9D) through InterruptSeq, as the game does (FINDINGS 9.50); falls back
+// Enters InterruptDrown (0x9D) through InterruptSeq, as the game does (findings/animals.md); falls back
 // to BSAComponent::setActionVerb with flags 0x501.
 int cucco_trigger_drown_interrupt(uptr actor, uptr bsa, const MemfileCucco& c, int* via_out) noexcept {
   if (via_out)

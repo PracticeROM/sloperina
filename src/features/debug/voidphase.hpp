@@ -8,7 +8,7 @@ namespace gz::features {
 
 // Void probe phase (debug > tests > void probe > void probe phase). Link's ground probe keeps the
 // nearest grid ground it has found (probe C) and fires 6 or 7 of its 64 rays a frame, which ones by a
-// phase counting 0..9 (FINDINGS 9.8). When Link is moved far in one frame (pulled, clipped through a
+// phase counting 0..9 (findings/ground-and-voids.md). When Link is moved far in one frame (pulled, clipped through a
 // wall, warped) and the probe straight down misses, whether he voids depends on what the next frames'
 // rays find, so on that phase. This sets the phase every frame, so the move happens with the chosen
 // one, and logs it on the frame of the move (over kBigMove in a frame). The phase is then left to

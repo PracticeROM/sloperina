@@ -8,7 +8,7 @@
 
 namespace gz::features {
 
-// Interaction ranges (FINDINGS 9.37): where Link can talk to or act on the actors near him, drawn on
+// Interaction ranges (findings/actors.md): where Link can talk to or act on the actors near him, drawn on
 // the ground round each.
 class InteractViewFeature final : public app::Feature {
  public:

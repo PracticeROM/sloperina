@@ -16,7 +16,7 @@ Source: [github.com/PracticeROM/sloperina](https://github.com/PracticeROM/sloper
 - [`docs/BUILDING.md`](docs/BUILDING.md): building and testing it, where things are, how it loads.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): the code's layers and rules, and how a feature plugs in.
   [`docs/TODO.md`](docs/TODO.md): open clean-up and refactor work.
-- [`docs/FINDINGS.md`](docs/FINDINGS.md): how the game's data works and every problem solved so far (cause, fix,
+- [`docs/FINDINGS.md`](docs/FINDINGS.md) and [`docs/findings/`](docs/findings/): how the game's data works and every problem solved so far (cause, fix,
   how it was found) and the approaches that don't work. **Start here if you want to work on it.**
 - [`docs/COLLISION.md`](docs/COLLISION.md): the collision view (shelved): the plan, its cost, and the decoded
   collision file format.
@@ -59,7 +59,7 @@ goes back. As in gz, every control can be rebound in **settings > rebind command
 - `Makefile`, `docker-make`: the build (devkitA64, or the devkitpro/devkita64 Docker image). `VERSION`: the
   release number shown in the about menu; `CONTRIBUTORS.md`, `THANKS.md`: the credits.
 - `data/`: the game's field names, hashes and types, story stages, warp and spawn points, air walls (derived from
-  the game; inputs of `tools/gendata.py` and `tools/build_docs.py`; see `docs/FINDINGS.md` §1).
+  the game; inputs of `tools/gendata.py` and `tools/build_docs.py`; see `docs/findings/gamedata.md`).
 - `lang/`: the translation template (`tools/lang_template.py`).
 - `docs/`: [`FINDINGS.md`](docs/FINDINGS.md), [`BUILDING.md`](docs/BUILDING.md),
   [`ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`COLLISION.md`](docs/COLLISION.md),
@@ -75,7 +75,8 @@ goes back. As in gz, every control can be rebound in **settings > rebind command
 - `bin/`, `obj/`, `dist/`: build output (not in git).
 
 The first version was a Python overlay for Lichii (ootmenu) that read and wrote the game's memory from outside;
-FINDINGS.md still names its files where they're how something was found. It's in this repository's history
+the findings still name its files where they're how something was found
+([docs/findings/history.md](docs/findings/history.md) has its own workings). It's in this repository's history
 (commit `6d8cdba` and before) and archived next to it (`ootmenu-python-overlay-2026-11-09.tar.gz`).
 
 No game files are included. The data files here are derived from the game and from community tools; you need

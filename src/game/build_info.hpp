@@ -136,7 +136,7 @@ struct BuildOffsets {
   ReqOff phive_raycast;
   ReqOff vt_raycast_hit;
   ReqOff vt_raycast_filter;
-  ReqOff voxel_formats;  // ground-map record format table (FINDINGS 9.8)
+  ReqOff voxel_formats;  // ground-map record format table (findings/ground-and-voids.md)
 
   ReqOff caption_mgr_ptr;
   ReqOff caption_empty;

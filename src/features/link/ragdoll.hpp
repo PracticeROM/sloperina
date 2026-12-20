@@ -7,7 +7,7 @@
 namespace gz::features {
 
 // Knocks Link over the way a bomb does: his hit's level is set to a huge hit for a few frames until
-// the game's own reaction starts (FINDINGS 9.9).
+// the game's own reaction starts (findings/link-actions.md).
 class RagdollFeature final : public app::Feature {
  public:
   constexpr std::string_view name() const noexcept override { return "ragdoll"; }
