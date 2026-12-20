@@ -32,8 +32,12 @@ enum class Until : u8 {
 };
 
 // One of Link's own numbers, compared with a number (the readings status shows).
-enum class LinkField : u8 { X, Y, Z, Facing, Vy, Hs, Act, Ground };
-enum class Compare : u8 { Lt, Le, Gt, Ge, Eq };
+enum class LinkField : u8 {
+  X, Y, Z, Facing, Vy, Hs, Hand, Zr, Lock, Ground, Act, Wpn, Frame, Count
+};
+inline constexpr usize kLinkFieldCount = std::to_underlying(LinkField::Count);
+// Eq first so Condition's default op is zero and RemoteController stays in .bss.
+enum class Compare : u8 { Eq, Lt, Le, Gt, Ge };
 
 struct Condition {
   Until kind = Until::None;
@@ -44,8 +48,8 @@ struct Condition {
   i32 still_for = 0;       // still: frames in a row with control and Link at rest
   i32 zr = 0;              // zr: the item wanted on ZR
   LinkField field = LinkField::X;  // Link: which of Link's readings
-  Compare op = Compare::Eq;        // link: how it's compared
-  f32 value = 0.0f;                // link: what it's compared with
+  Compare op = Compare::Eq;        // Link: how it's compared
+  f64 value = 0.0;                 // Link: what it's compared with
 };
 
 inline constexpr i32 kUntilDefaultFrames = 1800;
@@ -64,12 +68,13 @@ bool in_play() noexcept;
 bool has_control() noexcept;
 bool game_paused() noexcept;
 
-// "t y= vy= hs= x= z= hand= zr= paused= lock= ground= act= wpn=" for this frame.
-void trace_text(StringSink& out) noexcept;
+// "t y= vy= hs= x= z= hand= zr= paused= lock= ground= act= wpn=" for this frame. With `full`,
+// floating-point readings are in full (9 significant digits), as the game's f32 holds them.
+void trace_text(StringSink& out, bool full = false) noexcept;
 
 // "screen= wheel= dialog= msg= event= frame= map= link= x= y= z= facing= vy= hs= hand= zr= lock=
-// ground= act= wpn= held= menu= game_paused= warp=", with `held` for held=.
-void status_text(StringSink& out, bool held) noexcept;
+// ground= act= wpn= held= menu= game_paused= warp=", with `held` for held= and `full` as trace.
+void status_text(StringSink& out, bool held, bool full = false) noexcept;
 
 // place near / wait until actor / event's starter: how many of the nearest actors are looked
 // through, within this many metres.

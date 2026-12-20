@@ -7,7 +7,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 #include "app/binds.hpp"
 #include "app/remote.hpp"
@@ -17,11 +16,15 @@
 #include "app/ui/osk.hpp"
 #include "core/math.hpp"
 #include "fakes/fake_fs.hpp"
+#include "fakes/fake_mem.hpp"
 #include "features/link/cheats.hpp"
+#include "features/scene/warp.hpp"
 #include "features/views/watches.hpp"
 #include "game/builds.hpp"
 #include "game/env.hpp"
+#include "game/gamedata.hpp"
 #include "game/offsets.hpp"
+#include "game/patch_abi.hpp"
 #include "platform/input.hpp"
 #include "platform/memory.hpp"
 
@@ -210,63 +213,7 @@ void menu_frame(u32 held) {
 
 // --- Link state for status, trace and the number conditions --------------------------------------
 
-// Guest memory as blocks keyed by guest addresses: the mock Link lives at a few small addresses
-// instead of main's real offsets, so GameEnv can point at it without a whole image.
-class TestMemory final : public platform::IMemory {
- public:
-  struct Block {
-    uptr base = 0;
-    std::vector<u8> bytes{};
-  };
-
-  void clear() { blocks_.clear(); }
-  void map(uptr base, usize size) { blocks_.push_back({base, std::vector<u8>(size, 0)}); }
-  void poke(uptr addr, const void* data, usize n) {
-    Block* b = find(addr, n);
-    assert(b != nullptr);
-    std::memcpy(b->bytes.data() + (addr - b->base), data, n);
-  }
-  template <typename T>
-  void poke(uptr addr, const T& value) {
-    poke(addr, &value, sizeof(T));
-  }
-
-  void begin_frame() noexcept override {}
-  bool is_mapped(uptr addr, usize size, platform::MemPerms /*perm*/) noexcept override {
-    return find(addr, size) != nullptr;
-  }
-  Result<void, platform::MemError> read_bytes(uptr addr, std::span<u8> out) noexcept override {
-    const Block* b = find(addr, out.size());
-    if (!b)
-      return Err(platform::MemError::Unmapped);
-    std::memcpy(out.data(), b->bytes.data() + (addr - b->base), out.size());
-    return {};
-  }
-  Result<void, platform::MemError> write_bytes(uptr addr, std::span<const u8> in) noexcept override {
-    Block* b = find(addr, in.size());
-    if (!b)
-      return Err(platform::MemError::Unmapped);
-    std::memcpy(b->bytes.data() + (addr - b->base), in.data(), in.size());
-    return {};
-  }
-
- private:
-  Block* find(uptr addr, usize size) noexcept {
-    if (addr + size < addr)
-      return nullptr;
-    for (Block& b : blocks_)
-      if (addr >= b.base && addr + size <= b.base + b.bytes.size())
-        return &b;
-    return nullptr;
-  }
-  const Block* find(uptr addr, usize size) const noexcept {
-    return const_cast<TestMemory*>(this)->find(addr, size);
-  }
-
-  std::vector<Block> blocks_{};
-};
-
-TestMemory g_mem;
+test::HostMemory g_mem;
 constexpr uptr kMockMain = 0x10000000u;
 constexpr uptr kLinkActor = 0x20000000u;
 constexpr uptr kLinkComponents = 0x20001000u;
@@ -279,6 +226,12 @@ constexpr uptr kLinkDisp = 0x20007000u;
 constexpr uptr kLinkHolder = 0x20008000u;
 
 void set_link_pos(const Vec3& pos) { g_mem.poke(kLinkDisp + 0x29C, pos); }
+
+void put_cstr(uptr addr, std::string_view text) {
+  for (usize i = 0; i < text.size(); ++i)
+    g_mem.poke<u8>(addr + i, static_cast<u8>(text[i]));
+  g_mem.poke<u8>(addr + text.size(), 0);
+}
 
 // A Link the game's own reads find: the link path's vtable check, facing +x (90 degrees), velocity
 // (3, 6.125, -4), main action 1 (walk), weapon action 57 (drawn), on the ground, nothing on ZR,
@@ -320,6 +273,7 @@ void setup_mock_link() {
   g_mem.poke<uptr>(kLinkHolder + build.link_paths[0].member, kLinkActor);
   g_mem.poke<uptr>(kMockMain + build.disp_ptr, kLinkDispHolder);
   g_mem.poke<uptr>(kLinkDispHolder, kLinkDisp);
+  g_mem.poke<u32>(kMockMain + build.frame_counter, 1234);
   set_link_pos(Vec3{1.5f, 2.0f, -3.0f});
 
   game::set_active_env(game::GameEnv{&g_mem, kMockMain, &build});
@@ -329,33 +283,29 @@ bool has_text(std::string_view text, std::string_view part) {
   return text.find(part) != std::string_view::npos;
 }
 
-std::string status_now() {
-  FixedString<512> text;
+std::string status_now(bool full = false) {
+  FixedString<1024> text;
   auto sink = text.sink();
-  remote::status_text(sink, false);
+  remote::status_text(sink, false, full);
   return std::string(text.view());
 }
 
-std::string trace_now() {
+std::string trace_now(bool full = false) {
   FixedString<512> text;
   auto sink = text.sink();
-  remote::trace_text(sink);
+  remote::trace_text(sink, full);
   return std::string(text.view());
 }
 
-// settings > high precision status: status and trace give Link's numbers as the game holds them
-// (9 significant digits, an f32 read back as the number asked for) rather than 3 decimals, 1 for
-// the facing.
+// "status full" and "trace <frames> full": Link's numbers as the game holds them (9 significant
+// digits, an f32 read back as the number asked for) rather than 3 decimals, 1 for the facing.
 void test_status_precision() {
   setup_mock_link();
-  auto& cs = core_settings();
-  cs.high_precision_status = true;
-  assert(has_text(status_now(),
+  assert(has_text(status_now(true),
                   " x=1.5 y=2 z=-3 facing=90 vy=6.125 hs=5 hand=0 zr=0 lock=2 ground=1 act=1 wpn=57 "));
-  assert(has_text(trace_now(),
+  assert(has_text(trace_now(true),
                   "t y=2 vy=6.125 hs=5 x=1.5 z=-3 hand=0 zr=0 paused=0 lock=2 ground=1 act=1 wpn=57"));
 
-  cs.high_precision_status = false;
   assert(has_text(status_now(),
                   " x=1.500 y=2.000 z=-3.000 facing=90.0 vy=6.125 hs=5.000 hand=0 zr=0 lock=2 "
                   "ground=1 act=1 wpn=57 "));
@@ -363,11 +313,23 @@ void test_status_precision() {
                   "t y=2.000 vy=6.125 hs=5.000 x=1.500 z=-3.000 hand=0 zr=0 paused=0 lock=2 "
                   "ground=1 act=1 wpn=57"));
 
-  // on: a place reads back as the number asked for, digit for digit (the game's own f32 of it)
-  cs.high_precision_status = true;
+  // full: a place reads back as the number asked for, digit for digit (the game's own f32 of it)
   set_link_pos(Vec3{116.85f, 100.108f, -27.14f});
-  assert(has_text(status_now(), " x=116.849998 y=100.108002 z=-27.1399994 "));
-  cs.high_precision_status = false;
+  assert(has_text(status_now(true), " x=116.849998 y=100.108002 z=-27.1399994 "));
+
+  // The choice is in the line: status full, status, trace <frames> full; bad arguments refused.
+  run_script("status full\nstatus\ntrace 2 full\nstatus x\ntrace 2 extra\n");
+  out_has(" 1 ok screen=");
+  out_has(" x=116.849998 y=100.108002 z=-27.1399994 facing=90 vy=6.125 hs=5 ");
+  out_has(" 2 ok screen=");
+  out_has(" x=116.850 y=100.108 z=-27.140 facing=90.0 ");
+  out_has(" 3 ok trace 2 full\n");
+  out_has(" 4 err status:");
+  out_has(" 5 err trace:");
+  for (int i = 0; i < 3; ++i)
+    frame();
+  read_out();
+  out_has(" t y=100.108002 vy=6.125 hs=5 x=116.849998 z=-27.1399994 ");
   setup_mock_link();
 }
 
@@ -385,6 +347,12 @@ void test_watch_precision() {
     w.watch_text(features::BuiltinWatch::X, sink);
   }
   assert(text.view() == "-11.4891033");  // the f32 of -11.489103, digit for digit
+  text.clear();
+  {
+    auto sink = text.sink();
+    w.watch_text(features::BuiltinWatch::Facing, sink);
+  }
+  assert(text.view() == "90");
   cs.high_precision_watch = false;
   text.clear();
   {
@@ -392,47 +360,92 @@ void test_watch_precision() {
     w.watch_text(features::BuiltinWatch::X, sink);
   }
   assert(text.view() == "-11.49");
+  text.clear();
+  {
+    auto sink = text.sink();
+    w.watch_text(features::BuiltinWatch::Facing, sink);
+  }
+  assert(text.view() == "90.0");
 }
 
 // a number condition: one of Link's readings (status shows every one of them) compared with a
 // number.
 void test_number_conditions() {
   setup_mock_link();
-  core_settings().high_precision_status = true;
   run_script(
       "wait until x > 1 max 3\nwait until x < 1 max 3\nwait until y = 2 max 3\n"
       "wait until z <= -3 max 3\nwait until facing = 90 max 3\nwait until vy > 6 max 3\n"
-      "wait until hs < 5 max 3\nwait until act = 1 max 3\nwait until ground = 1 max 3\n");
-  out_has(" 1 ok until met after 0 frames\n");        // x = 1.5
+      "wait until hs < 5 max 3\nwait until act = 1 max 3\nwait until ground = 1 max 3\n"
+      "wait until hand = 0 max 3\nwait until zr = 0 max 3\nwait until zr 0 max 3\n"
+      "wait until lock = 2 max 3\nwait until wpn = 57 max 3\nwait until frame = 1234 max 3\n");
+  out_has(" 1 ok until met after 0 frames\n");         // x = 1.5
   out_has(" 2 err until: not met after 3 frames\n");
-  out_has(" 3 ok until met after 0 frames\n");        // y = 2
-  out_has(" 4 ok until met after 0 frames\n");        // z = -3
-  out_has(" 5 ok until met after 0 frames\n");        // facing +z is 90 degrees
-  out_has(" 6 ok until met after 0 frames\n");        // vy = 6.125
-  out_has(" 7 err until: not met after 3 frames\n");  // hs = 5: not less than 5
-  out_has(" 8 ok until met after 0 frames\n");        // act = 1 (walk)
-  out_has(" 9 ok until met after 0 frames\n");        // on the ground
+  out_has(" 3 ok until met after 0 frames\n");         // y = 2
+  out_has(" 4 ok until met after 0 frames\n");         // z = -3
+  out_has(" 5 ok until met after 0 frames\n");         // facing +z is 90 degrees
+  out_has(" 6 ok until met after 0 frames\n");         // vy = 6.125
+  out_has(" 7 err until: not met after 3 frames\n");   // hs = 5: not less than 5
+  out_has(" 8 ok until met after 0 frames\n");         // act = 1 (walk)
+  out_has(" 9 ok until met after 0 frames\n");         // on the ground
+  out_has(" 10 ok until met after 0 frames\n");        // hand = 0
+  out_has(" 11 ok until met after 0 frames\n");        // zr = 0
+  out_has(" 12 ok until met after 0 frames\n");        // zr 0, the older form
+  out_has(" 13 ok until met after 0 frames\n");        // lock = 2
+  out_has(" 14 ok until met after 0 frames\n");        // wpn = 57
+  out_has(" 15 ok until met after 0 frames\n");        // frame = 1234
 
   run_script("wait until x max 3\nwait until x >\nwait until x > lots\nwait until q > 1\n"
-             "wait until x > 1 max\n");
+             "wait until x > 1 max\nwait until hand max 3\n");
   out_has(" 1 err wait until: control");
   out_has(" 2 err wait until: control");
   out_has(" 3 err wait until: control");
   out_has(" 4 err wait until: control");
   out_has(" 5 err wait until: control");
+  out_has(" 6 err wait until: control");
 
   // a reading the game doesn't give never meets (the actor is gone, the drawn position stays)
   g_mem.poke<uptr>(kLinkActor, 0);
-  run_script("wait until ground = 1 max 2\nwait until act = 1 max 2\nwait until x > 1 max 2\n");
+  assert(has_text(status_now(),
+                  " x=1.500 y=2.000 z=-3.000 facing=- vy=- hs=- hand=- zr=- lock=- ground=- "
+                  "act=- wpn=- "));
+  run_script("wait until ground = 1 max 2\nwait until act = 1 max 2\nwait until x > 1 max 2\n"
+             "wait until facing = 0 max 2\nwait until frame = 1234 max 2\n"
+             "wait until zr -1 max 2\nwait until zr = -1 max 2\n");
   out_has(" 1 err until: not met after 2 frames\n");
   out_has(" 2 err until: not met after 2 frames\n");
   out_has(" 3 ok until met after 0 frames\n");  // a position is read without the actor's state
+  out_has(" 4 err until: not met after 2 frames\n");  // facing needs Link
+  out_has(" 5 ok until met after 0 frames\n");        // the frame counter is still there
+  out_has(" 6 err until: not met after 2 frames\n");  // the older zr condition needs Link too
+  out_has(" 7 err until: not met after 2 frames\n");
   setup_mock_link();
 }
 
-// while <condition> ... end: the lines between again and again while the condition holds at the
-// end.
+// while <condition> ... end: like while (condition) { ... }, the condition is checked on entry
+// (false skips to the matching end) and at the end. repeat until ... end is the do-while form:
+// checked at the end, so its body runs at least once.
 void test_while_loops() {
+  magic = false;
+  run_script(
+      "while value cheats/infinite magic = on max 5\n"
+      "echo inside\n"
+      "repeat 2\n"
+      "echo nested\n"
+      "end\n"
+      "end\n"
+      "echo after\n");
+  out_has(" 1 ok while: it stopped after 0 rounds\n");
+  out_has(" 7 ok after\n");
+  assert(out_lacks("inside") && out_lacks("nested"));
+
+  // repeat until is checked at the end: its body runs once even when the condition already holds.
+  run_script(
+      "repeat until value cheats/infinite magic = off max 5\n"
+      "echo body\n"
+      "end\n");
+  out_has(" 3 ok until met after 1 rounds\n");
+  assert(count(" ok body\n") == 1);
+
   magic = false;
   run_script(
       "set cheats/infinite magic = on\n"
@@ -476,13 +489,110 @@ void test_while_with_wait() {
   out_has(" 4 ok after\n");
 }
 
+// A long status line (long msg, event and map, plus full numbers) still reaches warp=: the
+// result and out.txt line limits are large enough.
+void test_long_status_line() {
+  setup_mock_link();
+  const game::BuildOffsets& build = game::kBuilds[1];
+
+  // GameData: a String64 table with Sequence_CurrentBanc and Sequence_ReservedNextMap.
+  const uptr gd_holder = 0x30000000u, gd_mgr = 0x30001000u, str_objects = 0x30002000u,
+             str_table = 0x30003000u, str_buf0 = 0x30004000u, str_buf1 = 0x30004100u;
+  g_mem.map(kMockMain + build.gd_mgr_ptr, 8);
+  g_mem.map(gd_holder, 8);
+  g_mem.map(gd_mgr, 0x700);
+  g_mem.map(str_objects, game::kStrStride * 2);
+  g_mem.map(str_table, 16 * 8);
+  g_mem.map(str_buf0, 64);
+  g_mem.map(str_buf1, 64);
+  g_mem.poke<uptr>(kMockMain + build.gd_mgr_ptr, gd_holder);
+  g_mem.poke<uptr>(gd_holder, gd_mgr);
+  const uptr entry = gd_mgr + game::kGdStringType;
+  g_mem.poke<game::GdTypeEntry>(
+      entry, game::GdTypeEntry{.vtable = 0,
+                               .count = 2,
+                               .pad_0c = 0,
+                               .objects = str_objects,
+                               .table = str_table,
+                               .pad_20 = 0,
+                               .table_size = 16});
+  const uptr field0 = str_objects + game::kStrValue;
+  const uptr field1 = str_objects + game::kStrStride + game::kStrValue;
+  g_mem.poke<uptr>(field0, str_buf0);
+  g_mem.poke<u32>(field0 + 8, 64);
+  g_mem.poke<uptr>(field1, str_buf1);
+  g_mem.poke<u32>(field1 + 8, 64);
+  const std::string long_map(63, 'p');
+  put_cstr(str_buf0, long_map);
+  g_mem.poke<u8>(str_buf1, 0);
+  const u32 h0 = game::field::kCurrentMap.hash;
+  const u32 h1 = game::field::kReservedNextMap.hash;
+  g_mem.poke<u32>(str_table + (h0 % 16u) * 8u, h0);
+  g_mem.poke<u32>(str_table + (h0 % 16u) * 8u + 4u, 0);
+  g_mem.poke<u32>(str_table + (h1 % 16u) * 8u, h1);
+  g_mem.poke<u32>(str_table + (h1 % 16u) * 8u + 4u, 1);
+
+  // The event manager is still unmapped, so the warp arms (with the long map name).
+  assert(features::warp_feature().start_warp(long_map, "spawn", false, std::string_view{}, false));
+
+  // The message window's message.
+  const uptr ui_holder = 0x30005000u, ui_mgr = 0x30006000u, ui_screens = 0x30007000u,
+             dialog = 0x30008000u, dlg_name = 0x30009000u, dlg_msg = 0x3000A000u;
+  g_mem.map(kMockMain + build.ui_mgr_ptr, 8);
+  g_mem.map(ui_holder, 8);
+  g_mem.map(ui_mgr, 0x20);
+  g_mem.map(ui_screens, 8);
+  g_mem.map(dialog, 0x4C0);
+  g_mem.map(dlg_name, 16);
+  g_mem.map(dlg_msg, 128);
+  g_mem.poke<uptr>(kMockMain + build.ui_mgr_ptr, ui_holder);
+  g_mem.poke<uptr>(ui_holder, ui_mgr);
+  g_mem.poke<u32>(ui_mgr + 0x08, 1);
+  g_mem.poke<uptr>(ui_mgr + 0x10, ui_screens);
+  g_mem.poke<uptr>(ui_screens, dialog);
+  g_mem.poke<uptr>(dialog + game::off::kUiScreenName, dlg_name);
+  put_cstr(dlg_name, "MessageDialog_00");
+  g_mem.poke<u32>(dialog + game::off::kMsgDlgState, 0x7FFFFFFFu);  // "other:<raw>"
+  g_mem.poke<u32>(dialog + game::off::kMsgDlgCursor, 0);
+  g_mem.poke<uptr>(dialog + game::off::kMsgDlgMessage, dlg_msg);
+  put_cstr(dlg_msg, "EventFlowMsg/" + std::string(95, 'm'));
+
+  // The running event's current flow name.
+  const uptr ev_holder = 0x3000B000u, ev_mgr = 0x3000C000u, ev_obj = 0x3000D000u,
+             flows = 0x3000E000u, flow = 0x3000F000u, flow_name = 0x30010000u;
+  g_mem.map(kMockMain + build.event_mgr_ptr, 8);
+  g_mem.map(ev_holder, 8);
+  g_mem.map(ev_mgr, 0x100);
+  g_mem.map(ev_obj, 0x1000);
+  g_mem.map(flows, 8);
+  g_mem.map(flow, 0x20);
+  g_mem.map(flow_name, 64);
+  g_mem.poke<uptr>(kMockMain + build.event_mgr_ptr, ev_holder);
+  g_mem.poke<uptr>(ev_holder, ev_mgr);
+  g_mem.poke<uptr>(ev_mgr + 0x68, ev_obj);
+  g_mem.poke<uptr>(ev_obj + game::off::kEventFlows, flows);
+  g_mem.poke<i32>(ev_obj + game::off::kEventFlows - 8, 1);
+  g_mem.poke<u32>(ev_obj + game::off::kEventFlows + 0x60, 0);
+  g_mem.poke<uptr>(flows, flow);
+  g_mem.poke<uptr>(flow + 0x08, flow_name);
+  put_cstr(flow_name, std::string(63, 'e'));
+
+  set_link_pos(Vec3{116.85f, 100.108f, -27.14f});
+  g_mem.poke<Vec3>(kLinkActor + game::off::kLinkVelocity, Vec3{98.7654f, 123.4567f, 0.0f});
+  const std::string text = status_now(true);
+  assert(text.size() > 512);
+  assert(has_text(text, "warp=armed: " + long_map));
+  features::warp_feature().cancel();
+  setup_mock_link();
+}
+
 void test_link_state_scripts() {
   test_status_precision();
   test_watch_precision();
   test_number_conditions();
   test_while_loops();
   test_while_with_wait();
-  core_settings().high_precision_status = false;
+  test_long_status_line();
   core_settings().high_precision_watch = false;
   game::set_active_env(game::GameEnv{});
 }
@@ -866,9 +976,9 @@ int main() {
   out_has(" 200 ok line 199\n");
   out_has(" - end\n");
 
-  // A line is read up to 511 characters, and a line of out.txt is at most 479.
+  // A line is read up to 511 characters; the longer result line (up to 1023) keeps all of it.
   run_script("echo " + std::string(600, 'y') + "\n");
-  out_has("0 - 1 ok " + std::string(469, 'y') + "\n");
+  out_has("0 - 1 ok " + std::string(506, 'y') + "\n");
 
   // The direct protocol: remote_cmd.txt's results overwrite remote_out.txt once it's done.
   const std::string_view direct = "cheat energy on\necho hello\n";

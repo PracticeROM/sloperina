@@ -72,9 +72,6 @@ struct CoreSettings {
   bool frame_advance_in_pause = false;
   bool pause_display = true;
   bool remote_control = false;
-  // status and trace give Link's numbers in full (9 significant digits: the game's own f32),
-  // rather than 3 decimals (1 for the facing); off by default
-  bool high_precision_status = false;
   // the watches' numbers in full (9 significant digits), rather than 2 decimals (1 for an angle)
   bool high_precision_watch = false;
   bool system_keyboard = true;

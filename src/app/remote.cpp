@@ -39,8 +39,8 @@ constexpr i32 kTalkPress = 2;   // talk: frames A is held
 constexpr i32 kTalkGap = 6;     // ... and frames between presses
 constexpr i32 kTalkQuiet = 10;  // ... frames with no event and no window before it counts as over
 constexpr i32 kFireHoldMax = 60000;
-constexpr usize kResultMax = 512;   // a result's "<line> ok|err <text>"
-constexpr usize kOutLineMax = 480;  // a line of out.txt, its frame and tag included
+constexpr usize kResultMax = 1024;   // a result's "<line> ok|err <text>"
+constexpr usize kOutLineMax = 1024;  // a line of out.txt, its frame and tag included
 // The reply buffer's room less the longest line: a line always fits behind an answer this long.
 static_assert(RemoteController::kDirectShortMax ==
               (RemoteController::kOutMax - 1) - (kOutLineMax - 1));
@@ -353,17 +353,30 @@ bool RemoteController::verb_choose(std::string_view args, StringSink& out) noexc
   return true;
 }
 
-// "trace <frames>|off".
+// "trace <frames> [full]|off": full prints the numbers as the game's f32 holds them.
 bool RemoteController::verb_trace(std::string_view args, StringSink& out) noexcept {
-  i32 n = 0;
-  if (!iequals(args, "off")) {
-    const auto v = parse_int(args);
-    if (!v || *v < 1)
+  ArgReader r(args);
+  const std::string_view word = r.word();
+  if (iequals(word, "off")) {
+    if (!r.word().empty())
       return reply_err(out, "trace: a number of frames, or off");
-    n = *v;
+    trace_left_ = 0;
+    trace_full_ = false;
+    out.cat("trace ", 0, '\n');
+    return true;
   }
-  trace_left_ = n;
-  out.cat("trace ", n, '\n');
+  const auto v = parse_int(word);
+  if (!v || *v < 1)
+    return reply_err(out, "trace: a number of frames, or off");
+  bool full = false;
+  if (const std::string_view extra = r.word(); !extra.empty()) {
+    if (!iequals(extra, "full") || !r.word().empty())
+      return reply_err(out, "trace: a number of frames, or off, then full");
+    full = true;
+  }
+  trace_left_ = *v;
+  trace_full_ = full;
+  out.cat("trace ", *v, full ? " full" : "", '\n');
   return true;
 }
 
@@ -399,8 +412,16 @@ bool RemoteController::verb_fire(std::string_view args, StringSink& out) noexcep
   return true;
 }
 
-bool RemoteController::verb_status(std::string_view /*args*/, StringSink& out) noexcept {
-  remote::status_text(out, held_);
+bool RemoteController::verb_status(std::string_view args, StringSink& out) noexcept {
+  ArgReader r(args);
+  const std::string_view word = r.word();
+  bool full = false;
+  if (!word.empty()) {
+    if (!iequals(word, "full") || !r.word().empty())
+      return reply_err(out, "status: no arguments, or full");
+    full = true;
+  }
+  remote::status_text(out, held_, full);
   return true;
 }
 
@@ -707,7 +728,15 @@ bool RemoteController::run_control_line(std::string_view verb, std::string_view 
       ok = false;
       return true;
     }
-    repeats_[repeat_depth_++] = RepeatFrame{cursor_, line_no_, max, 0, true, while_loop};
+    if (while_loop && !remote::condition_met(repeat_conds_[repeat_depth_])) {
+      if (!skip_to_matching_end())
+        ok = reply_err(out, "while: no end for this while");
+      else
+        out.cat("while: it stopped after 0 rounds\n");
+      return true;
+    }
+    repeats_[repeat_depth_++] =
+        RepeatFrame{cursor_, line_no_, max, 0, while_loop ? LoopKind::While : LoopKind::Until};
     return true;
   }
   if (iequals(verb, "repeat")) {
@@ -720,7 +749,7 @@ bool RemoteController::run_control_line(std::string_view verb, std::string_view 
       ok = reply_err(out, "repeat: more than ", kRepeatDepth, " inside one another");
       return true;
     }
-    repeats_[repeat_depth_++] = RepeatFrame{cursor_, line_no_, *n, 0, false, false};
+    repeats_[repeat_depth_++] = RepeatFrame{cursor_, line_no_, *n, 0, LoopKind::Fixed};
     return true;
   }
   if (iequals(verb, "end")) {
@@ -729,18 +758,19 @@ bool RemoteController::run_control_line(std::string_view verb, std::string_view 
       return true;
     }
     RepeatFrame& top = repeats_[repeat_depth_ - 1];
-    if (top.until) {
-      // until: the loop goes on until the condition holds; while: until it stops
+    if (top.kind != LoopKind::Fixed) {
+      // Until: checked at the end (do-while); While: checked on entry and at the end (while)
+      const bool while_loop = top.kind == LoopKind::While;
       const bool holds = remote::condition_met(repeat_conds_[repeat_depth_ - 1]);
-      const bool done = top.while_loop ? !holds : holds;
+      const bool done = while_loop ? !holds : holds;
       ++top.rounds;
       if (done) {
-        out.cat(top.while_loop ? "while: it stopped after " : "until met after ", top.rounds,
+        out.cat(while_loop ? "while: it stopped after " : "until met after ", top.rounds,
                 " rounds\n");
         --repeat_depth_;
       } else if (top.rounds >= top.left) {
         ok = reply_err(out,
-                       top.while_loop ? "while: still holding after " : "until: not met after ",
+                       while_loop ? "while: still holding after " : "until: not met after ",
                        top.rounds, " rounds");
         --repeat_depth_;
       } else {
@@ -829,7 +859,7 @@ void RemoteController::emit_reply(bool ok, std::string_view reply) noexcept {
 void RemoteController::trace_line() noexcept {
   FixedString<320> text;
   auto sink = text.sink();
-  remote::trace_text(sink);
+  remote::trace_text(sink, trace_full_);
   std::array<char, kResultMax> buf{};
   const int n = std::snprintf(buf.data(), buf.size(), "%u %.*s", line_no_,
                               pf_len(trim_ascii(text.view())), trim_ascii(text.view()).data());
@@ -1140,6 +1170,21 @@ std::optional<std::string_view> RemoteController::next_line() noexcept {
   return std::nullopt;
 }
 
+bool RemoteController::skip_to_matching_end() noexcept {
+  i32 depth = 1;
+  while (const auto line = next_line()) {
+    std::string_view rest = *line;
+    const std::string_view verb = take_word(rest);
+    if (iequals(verb, "end")) {
+      if (--depth == 0)
+        return true;
+    } else if (iequals(verb, "repeat") || iequals(verb, "while")) {
+      ++depth;
+    }
+  }
+  return false;
+}
+
 void RemoteController::run_line(std::string_view line) noexcept {
   std::string_view args = line;
   const std::string_view verb = take_word(args);
@@ -1153,6 +1198,7 @@ void RemoteController::run_line(std::string_view line) noexcept {
   resp.clear();
   auto sink = resp.sink();
   bool ok = true;
+  const u32 ran_line = line_no_;
   deferred_ = false;
   if (run_control_line(verb, args, sink, ok)) {
     if (ok && resp.empty())  // repeat / end say nothing unless something went wrong or ended
@@ -1163,7 +1209,12 @@ void RemoteController::run_line(std::string_view line) noexcept {
   if (deferred_ && ok)
     return;
   deferred_ = false;
+  // A false while skips its block and advances the parser's line counter; the result still
+  // belongs to the while line that ran.
+  const u32 after_line = line_no_;
+  line_no_ = ran_line;
   emit_reply(ok, resp.view());
+  line_no_ = after_line;
 }
 
 void RemoteController::run_lines(bool held) noexcept {

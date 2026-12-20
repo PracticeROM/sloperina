@@ -26,16 +26,29 @@ constexpr u32 kMagicObjHashes = 0x38;
 constexpr u32 kMagicObjValue = 0x44;
 constexpr u32 kMagicObjSize = 0x48;
 
-uptr link_player_component() noexcept {
-  const auto& env = active_env();
-  const uptr actor_addr = link_actor();
+uptr link_player_component_for(const GameEnv& env, uptr actor_addr) noexcept {
   if (!actor_addr || !env)
     return 0;
-
   const auto player = env.follow(actor_addr, {off::kActorComponents, off::kCompPlayer});
   if (!player || (*player & 7u) != 0 || env.read_ptr(*player + kPlayerActor) != actor_addr)
     return 0;
   return *player;
+}
+
+uptr link_player_component() noexcept {
+  const auto& env = active_env();
+  return link_player_component_for(env, link_actor());
+}
+
+std::optional<LinkFacing> actor_facing(const GameEnv& env, uptr actor_addr) noexcept {
+  if (!actor_addr || !env)
+    return std::nullopt;
+  auto actor = env.ptr(actor_addr);
+  auto fz = actor.read_at<f32>(off::kActorRot);
+  auto fx = actor.read_at<f32>(kActorFacingXOff);
+  if (!fz.has_value() || !fx.has_value())
+    return std::nullopt;
+  return LinkFacing{static_cast<f64>(*fx), static_cast<f64>(*fz)};
 }
 
 }  // namespace
@@ -83,15 +96,7 @@ std::optional<Vec3> link_drawn_pos() noexcept {
 
 std::optional<LinkFacing> link_facing() noexcept {
   const auto& env = active_env();
-  const uptr actor_addr = link_actor();
-  if (!actor_addr || !env)
-    return std::nullopt;
-  auto actor = env.ptr(actor_addr);
-  auto fz = actor.read_at<f32>(off::kActorRot);
-  auto fx = actor.read_at<f32>(kActorFacingXOff);
-  if (!fz.has_value() || !fx.has_value())
-    return std::nullopt;
-  return LinkFacing{static_cast<f64>(*fx), static_cast<f64>(*fz)};
+  return actor_facing(env, link_actor());
 }
 
 platform::GamePtr<i32> link_magic_meter() noexcept {
@@ -123,22 +128,25 @@ platform::GamePtr<f32> link_js_height_ptr() noexcept {
 
 LinkState read_link_state() noexcept {
   LinkState s{};
-  if (auto f = link_facing(); f.has_value()) {
-    s.facing = std::atan2(static_cast<f32>(f->fx), static_cast<f32>(f->fz)) * kRadToDeg;
-    if (s.facing < 0.0f)
-      s.facing += 360.0f;
-  }
   const auto& env = active_env();
   const uptr actor_addr = link_actor();
   if (!actor_addr || !env)
     return s;
+  s.has_link = true;
+  if (const auto f = actor_facing(env, actor_addr); f.has_value()) {
+    s.has_facing = true;
+    s.facing = std::atan2(static_cast<f32>(f->fx), static_cast<f32>(f->fz)) * kRadToDeg;
+    if (s.facing < 0.0f)
+      s.facing += 360.0f;
+  }
   if (auto v = env.ptr(actor_addr).read_at<Vec3>(off::kLinkVelocity); v.has_value()) {
     s.has_velocity = true;
     s.velocity = *v;
   }
-  const uptr player = link_player_component();
+  const uptr player = link_player_component_for(env, actor_addr);
   if (!player)
     return s;
+  s.has_player = true;
   auto p = env.ptr(player);
   auto read_i32 = [](auto ptr, u32 offset) noexcept {
     return ptr.template read_at<u32>(offset)
@@ -161,12 +169,14 @@ LinkState read_link_state() noexcept {
   return s;
 }
 
-u32 frame_counter() noexcept {
+std::optional<u32> frame_counter_opt() noexcept {
   const auto& env = active_env();
   if (!env)
-    return 0;
-  return env.main_ptr<u32>(env.build->frame_counter).read().value_or(0u);
+    return std::nullopt;
+  return to_optional(env.main_ptr<u32>(env.build->frame_counter).read());
 }
+
+u32 frame_counter() noexcept { return frame_counter_opt().value_or(0u); }
 
 u32 frame_counter_direct() noexcept {
   const auto& env = active_env();
