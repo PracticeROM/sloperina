@@ -1538,6 +1538,13 @@ and **safety flags** watches read it (`game/safety_mgr.cpp`).
 - **Checked in game on 1.0.0** (22nd November 2026): the mod found GameSafetyMgr at scene entry 28 by this vtable,
   and the watches followed the slingshot minigame. Outside any section, after it, the manager held flags `0x0040`
   (save) and name hash 0.
+- **Saving disabled after leaving an encounter** ([ZSR](https://www.zsr.gg/oot2026/player-state-glitches/saving-disabled-state-lock)).
+  The 1.1.1 check at `main+0x3286460` reads the halfword at `+0x50` and tests for **both** bits in
+  `0x0048` (active and disable save). The next check at `main+0x3286480` uses `0x0088` for warp.
+  An inactive `0x0040` therefore needs no change. The one-shot action in **cheats** clears only
+  `0x0040` when both bits are set. It reads the value back and leaves the setting hash alone.
+  `tests/test_save_unlock.cpp` checks both build layouts in simulated memory. Recovery in the game
+  and the duration of the change after Potion Seller Storage still need live testing.
 
 ### 9.15 The ocarina breath T-pose (v131072 and 1.0.0, checked in game)
 - **Symptom:** after holding one ocarina note for 3-5 s, Link's arms T-pose whenever he runs holding a bomb. Not
