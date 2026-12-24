@@ -105,6 +105,38 @@ uptr find_safety_mgr(platform::IMemory& mem, uptr main_base, const BuildOffsets&
 
 }  // namespace
 
+SaveUnlock unlock_saving() noexcept {
+  const auto env = active_env();
+  // Re-scan on every action. A cached manager may still have the right vtable
+  // after a scene change without being in the current component table.
+  const auto comps = scene_components(env);
+  if (!comps)
+    return SaveUnlock::Unavailable;
+  const auto vt = env.build->vt_safety_mgr;
+  const auto found = comps->find(env, vt, kSafetyEntryHint);
+  if (!found)
+    return SaveUnlock::Unavailable;
+  const uptr mgr = found->component;
+  const auto flags = env.ptr<u16>(mgr + kMgrFlagsOff);
+  const auto current = flags.read();
+  if (!current)
+    return SaveUnlock::Unavailable;
+  // The save check requires both bits (0x48). Inactive sections can retain 0x40.
+  SafetyFlags next(*current);
+  if (!next.has(SafetyFlag::Active) || !next.has(SafetyFlag::DisableSave))
+    return SaveUnlock::NoLock;
+  next.clear(SafetyFlag::DisableSave);
+  if (current_scene(env) != comps->scene || comps->at(env, found->index) != mgr ||
+      !env.has_vtable(mgr, vt) || flags.read() != current)
+    return SaveUnlock::Unavailable;
+  if (!flags.write(next.raw()))
+    return SaveUnlock::WriteFailed;
+  const auto after = flags.read();
+  if (!after || *after != next.raw() || current_scene(env) != comps->scene)
+    return SaveUnlock::Unconfirmed;
+  return SaveUnlock::Cleared;
+}
+
 std::optional<SafetyState> read_safety_state(platform::IMemory& mem, uptr main_base,
                                              const BuildOffsets& build) noexcept {
   const uptr mgr_addr = find_safety_mgr(mem, main_base, build);

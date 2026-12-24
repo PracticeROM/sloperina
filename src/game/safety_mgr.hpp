@@ -40,6 +40,11 @@ struct SafetyAddresses {
   uptr name_hash_addr = 0;
 };
 
+enum class SaveUnlock : u8 { Cleared, NoLock, Unavailable, WriteFailed, Unconfirmed };
+
+// Clear only the active scene's DisableSave bit, once. Never request a save.
+[[nodiscard]] SaveUnlock unlock_saving() noexcept;
+
 // Finds GameSafetyMgr in SceneMgr's current scene components by vtable (explicit IMemory overload).
 std::optional<SafetyState> read_safety_state(platform::IMemory& mem, uptr main_base,
                                              const BuildOffsets& build) noexcept;
