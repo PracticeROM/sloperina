@@ -83,36 +83,48 @@ uptr camera_component(uptr actor, const char*& why) noexcept {
   return camera_c;
 }
 
-// The player camera component: the camera holder's actor's when it has one, else Link's.
-uptr resolve_camera(uptr* actor_out) noexcept {
+struct CameraLookup {
+  uptr camera_c = 0, actor = 0, holder = 0, holder_actor = 0, link = 0;
+};
+
+// The player camera component and its actor: the camera holder's actor's when it has one, else
+// Link's (`link` is asked only then). `why` says what was missing.
+CameraLookup find_camera(uptr (*link)() noexcept, const char*& why) noexcept {
+  CameraLookup f{};
   const auto& env = game::active_env();
   if (!env.valid())
-    return 0;
-  const char* why = "not known for this build";
-  uptr camera_c = 0, holder = 0, holder_actor = 0, chosen_actor = 0, link = 0;
+    return f;
   if (env.build->player_camera_holder) {
     const uptr slot_p = ptr(env.main_base + env.build->player_camera_holder);
-    holder = slot_p && mapped(slot_p, 8) ? ptr(slot_p) : 0;
-    holder_actor = holder ? memfile_handle_actor(mem(), holder + 0x38u) : 0;
-    camera_c = camera_component(holder_actor, why);
-    if (camera_c)
-      chosen_actor = holder_actor;
+    f.holder = slot_p && mapped(slot_p, 8) ? ptr(slot_p) : 0;
+    f.holder_actor = f.holder ? memfile_handle_actor(mem(), f.holder + 0x38u) : 0;
+    f.camera_c = camera_component(f.holder_actor, why);
+    if (f.camera_c)
+      f.actor = f.holder_actor;
   }
-  if (!camera_c) {
-    link = game::link_actor();
-    camera_c = camera_component(link, why);
-    if (camera_c)
-      chosen_actor = link;
+  if (!f.camera_c) {
+    f.link = link();
+    f.camera_c = camera_component(f.link, why);
+    if (f.camera_c)
+      f.actor = f.link;
   }
-  if (g_log_why && !camera_c) {
+  return f;
+}
+
+uptr resolve_camera(uptr* actor_out) noexcept {
+  if (!game::active_env().valid())
+    return 0;
+  const char* why = "not known for this build";
+  const CameraLookup f = find_camera(game::link_actor, why);
+  if (g_log_why && !f.camera_c) {
     platform::log_printf("memfiles: player camera not found: %s (holder %lx actor %lx, Link %lx)", why,
-                         static_cast<unsigned long>(holder), static_cast<unsigned long>(holder_actor),
-                         static_cast<unsigned long>(link));
+                         static_cast<unsigned long>(f.holder), static_cast<unsigned long>(f.holder_actor),
+                         static_cast<unsigned long>(f.link));
   }
   g_log_why = false;
   if (actor_out)
-    *actor_out = chosen_actor;
-  return camera_c;
+    *actor_out = f.actor;
+  return f.camera_c;
 }
 
 uptr camera_c_now() noexcept { return resolve_camera(nullptr); }
@@ -269,6 +281,11 @@ uptr memfile_handle_actor(platform::IMemory& m, uptr handle) noexcept {
     return 0;
   }
   return m.read_ptr(entry + 0x40u).value_or(0);
+}
+
+uptr memfile_camera_actor(uptr (*link)() noexcept) noexcept {
+  const char* why = nullptr;
+  return find_camera(link, why).actor;
 }
 
 void memfile_camera_log_why(bool on) noexcept { g_log_why = on; }
