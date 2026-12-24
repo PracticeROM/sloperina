@@ -13,6 +13,7 @@
 
 #include "core/hash.hpp"
 #include "fakes/fake_fs.hpp"
+#include "fakes/fake_mem.hpp"
 #include "fakes/fake_svc.hpp"
 #include "features/saves/memfile.hpp"
 #include "features/saves/memfile_actors.hpp"
@@ -29,44 +30,6 @@ using namespace gz;
 using namespace gz::features;
 
 namespace {
-
-class HostMemory final : public platform::IMemory {
- public:
-  void add(const void* p, usize n, bool write = true) { regions_.push_back({reinterpret_cast<uptr>(p), n, write}); }
-  void clear() { regions_.clear(); }
-  void begin_frame() noexcept override {}
-  bool is_mapped(uptr addr, usize size, platform::MemPerms perm) noexcept override {
-    return find(addr, size, (perm.raw() & static_cast<u32>(platform::MemPerm::Write)) != 0);
-  }
-  Result<void, platform::MemError> read_bytes(uptr addr, std::span<u8> out) noexcept override {
-    if (!find(addr, out.size(), false))
-      return Err(platform::MemError::Unmapped);
-    std::memcpy(out.data(), reinterpret_cast<const void*>(addr), out.size());
-    return {};
-  }
-  Result<void, platform::MemError> write_bytes(uptr addr, std::span<const u8> in) noexcept override {
-    if (!find(addr, in.size(), true))
-      return Err(platform::MemError::Unmapped);
-    std::memcpy(reinterpret_cast<void*>(addr), in.data(), in.size());
-    return {};
-  }
-
- private:
-  struct Region {
-    uptr base;
-    usize size;
-    bool write;
-  };
-  bool find(uptr addr, usize size, bool write) const noexcept {
-    if (addr < 0x1000u || addr + size < addr)
-      return false;
-    for (const auto& r : regions_)
-      if (addr >= r.base && addr + size <= r.base + r.size && (!write || r.write))
-        return true;
-    return false;
-  }
-  std::vector<Region> regions_;
-};
 
 // The phases, in MemfileFeature::Phase's order.
 enum Ph : u8 {
@@ -113,7 +76,7 @@ u32 H_SESSION_INT, H_SESSION_BOOL, H_SESSION_STR, H_SESSION_UINT;
 
 // --- host memory laid out as the game's ----------------------------------------------------------
 
-HostMemory g_mem;
+test::HostMemory g_mem;
 game::BuildOffsets g_build = game::kBuilds[1];
 uptr g_main = 0;
 

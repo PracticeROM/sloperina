@@ -43,7 +43,8 @@ constexpr auto kFileOrder = std::to_array<std::string_view>({
     "save_backup_kinds", "flag_log", "flag_log_player_status", "flag_log_story",
     "hookshot_hook_shown", "voids_shown", "voids_ground", "voids_deadly", "voids_ring", "voids_shift",
     "voids_xray", "voids_areas", "voids_bounds", "input_display_attach", "archive_folder",
-    "system_keyboard", "save_backup_hard_numbered", "remote_control", "hide_world_over_item_wheel",
+    "system_keyboard", "save_backup_hard_numbered", "remote_control", "high_precision_watch",
+    "hide_world_over_item_wheel",
     "explorer_take_link", "watches_while_exploring", "input_display_while_exploring",
     "watches_in_free_camera", "marker_beams", "markers_shown", "watch_label_", "",
 });
@@ -217,6 +218,7 @@ void visit_core(SettingsVisitor& v, LoadExtras& extras) noexcept {
   v.visit("frame_advance_in_pause", cs.frame_advance_in_pause);
   v.visit("pause_display", cs.pause_display);
   v.visit("remote_control", cs.remote_control);
+  v.visit("high_precision_watch", cs.high_precision_watch);
   v.visit("system_keyboard", cs.system_keyboard);
   v.visit("hide_in_game_menus", cs.hide_in_game_menus);
   v.visit("hide_over_item_wheel", cs.hide_over_item_wheel);

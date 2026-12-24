@@ -256,7 +256,7 @@ src/
     └── mkips.cpp                 # IPS32 patch generator (reads game/builds.hpp directly; no awk script!)
 
 tests/                            # Real C++23 host unit tests (14 suites linking core/ + game/ + app/ + features/)
-├── fakes/                        # fake_fs.hpp, fake_got.hpp, fake_log.hpp, fake_svc.hpp, host_sdfs_stub.cpp, host_stubs.cpp
+├── fakes/                        # fake_fs.hpp, fake_got.hpp, fake_log.hpp, fake_mem.hpp, fake_svc.hpp, host_sdfs_stub.cpp, host_stubs.cpp
 ├── golden/                       # expected output: test_memfile_szm_golden's .szm files (rewriting them: §3.6)
 ├── test_core.cpp
 ├── test_fs_adapter.cpp
