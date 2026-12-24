@@ -27,7 +27,7 @@
 #include "features/link/tpose.hpp"
 #include "features/saves/memfile.hpp"
 #include "features/saves/savebackup.hpp"
-#include "features/tas.hpp"
+#include "features/scene/tas.hpp"
 #include "features/scene/eventskip.hpp"
 #include "features/scene/quests.hpp"
 #include "features/scene/timeofday.hpp"
