@@ -1146,8 +1146,13 @@ void WatchesFeature::fill_input_display(render::InputDisplayFrame& idf) const no
   idf.y = input_display_y;
   idf.corner = panel_corner(input_display_corner);
   const auto& inp = platform::npad_input();
-  const auto st = inp.sticks();
+  const auto& arb = inp.arbitrator();
+  auto st = inp.sticks();
   idf.buttons = inp.held();
+  if (arb.replace_active) {
+    idf.buttons = arb.replace_buttons;
+    st = arb.replace_sticks;
+  }
   idf.lx = st.lx;
   idf.ly = st.ly;
   idf.rx = st.rx;

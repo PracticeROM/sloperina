@@ -32,9 +32,10 @@ struct StickOverride {
 //   1. block_game / hold_game / freecam_game -> zeros sticks and sets buttons = title_buttons.
 //   2. force_active (frame-advance input buffering) -> ORs buttons & overrides active sticks.
 //   3. hide_from_game (context-masked binds, e.g. L while levitating) -> clears masked bits.
-//   4. remote_active (remote script / automated test injection) -> applied AFTER hide_from_game.
-//   5. test_buttons (a feature's own presses, such as the cucco test's) -> ORed after remote.
-//   6. title_buttons -> ORed last (allows backing out of game menus while blocked).
+//   4. replace_active (TAS) -> replaces buttons and both sticks with the recorded frame.
+//   5. remote_active (remote script / automated test injection) -> applied after replacement.
+//   6. test_buttons (a feature's own presses, such as the cucco test's) -> ORed after remote.
+//   7. title_buttons -> ORed last (allows backing out of game menus while blocked).
 struct InputArbitrator {
   bool block_game = false;
   bool hold_game = false;
@@ -49,12 +50,16 @@ struct InputArbitrator {
   u32 remote_buttons = 0;
   StickOverride remote_sticks{};
 
+  bool replace_active = false;
+  u32 replace_buttons = 0;
+  StickState replace_sticks{};
+
   u32 test_buttons = 0;
   u32 title_buttons = 0;
 
   constexpr bool any_active() const noexcept {
     return block_game || hold_game || freecam_game || hide_from_game != 0 || force_active ||
-           remote_active || test_buttons != 0 || title_buttons != 0;
+           remote_active || replace_active || test_buttons != 0 || title_buttons != 0;
   }
 
   constexpr void clear_force() noexcept {
@@ -101,6 +106,15 @@ inline void filter_npad_states(const InputArbitrator& arb, void* states, int cou
     if (arb.force_active)
       apply_overlay(*st, arb.force_buttons, arb.force_sticks);
     st->buttons &= ~static_cast<u64>(arb.hide_from_game);
+    if (arb.replace_active) {
+      st->buttons = arb.replace_buttons;
+      st->lx = arb.replace_sticks.lx;
+      st->ly = arb.replace_sticks.ly;
+      st->rx = arb.replace_sticks.rx;
+      st->ry = arb.replace_sticks.ry;
+    }
+    // Bits recorded while held through a style change may not exist on the active controller.
+    st->buttons &= 0x3FFFFFFull;
     if (arb.remote_active)
       apply_overlay(*st, arb.remote_buttons, arb.remote_sticks);
     st->buttons |= arb.test_buttons | arb.title_buttons;

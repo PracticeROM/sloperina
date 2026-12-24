@@ -27,6 +27,7 @@
 #include "features/link/tpose.hpp"
 #include "features/saves/memfile.hpp"
 #include "features/saves/savebackup.hpp"
+#include "features/tas.hpp"
 #include "features/scene/eventskip.hpp"
 #include "features/scene/quests.hpp"
 #include "features/scene/timeofday.hpp"
@@ -48,7 +49,7 @@ namespace gz::app {
 namespace {
 
 // Registration order defines the menu item & submenu sequence.
-constinit const std::array<Feature*, 40> kRegistry{
+constinit const std::array<Feature*, 41> kRegistry{
     &features::g_cheats,
     &features::g_inventory,
     &features::g_watches,
@@ -89,6 +90,7 @@ constinit const std::array<Feature*, 40> kRegistry{
     &features::g_title,
     &features::g_frametrace,
     &features::g_physdump,
+    &features::g_tas,
 };
 
 using K = FrameStepKind;
@@ -100,7 +102,8 @@ using K = FrameStepKind;
 // settings, the log and the flag log's second pass after them. Of the last four only the memory
 // viewer has frame work (its arrow kept on its row).
 // Only the cucco test and the flag log have end-of-frame work.
-constinit const std::array<FrameStep, 45> kFrameOrder{{
+constinit const std::array<FrameStep, 46> kFrameOrder{{
+    {K::Frame, &features::g_tas},
     {K::Frame, &features::g_actors_menu},
     {K::Frame, &features::g_placer},
     {K::Frame, &features::g_voidmap},
