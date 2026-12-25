@@ -20,6 +20,7 @@
 #include "game/gamedata.hpp"
 #include "game/pouch.hpp"
 #include "game/save_commit.hpp"
+#include "game/safety_mgr.hpp"
 #include "platform/fs.hpp"
 #include "platform/input.hpp"
 #include "platform/log.hpp"
@@ -1750,10 +1751,18 @@ void SaveBackupFeature::on_menu(app::MenuBuilder& root) noexcept {
           .hint("the next archive's #: one more than the highest so far, then up by one each time")
           .log_label("next archive number")
           .end_group()
+          .heading("safety manager")
+          .action("end safety state", []() noexcept { (void)game::clear_safety_state(false); })
+          .hint("tell the safety manager end the safety state, reenabling warping and saving")
+          .log_label("force-stopped safety state")
+          .action("force reenable saving", []() noexcept { (void)game::clear_safety_state(true); })
+          .hint("clear the current safety setting and flags, forcefully reenabling warping and saving")
+          .log_label("force-cleared safety state")
           .back("return")
           .dynamic_value("", [this](StringSink& out) noexcept { format_status(out); })
           .footer_rows(1)
-          .on_enter([this]() noexcept { (void)next_number(platform::sd_fs()); });
+          .on_enter([this]() noexcept { (void)next_number(platform::sd_fs()); })
+        ;
     });
   });
 }
