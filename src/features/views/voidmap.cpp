@@ -35,37 +35,17 @@
 
 namespace gz::features {
 
+namespace off = game::off;
+
 namespace {
 
-// Ground map manager: [[[[main + phive_mgr_ptr]] + 0xC0] + 0x170].
-constexpr u32 kMgrOwner = 0xC0;
-constexpr u32 kMgrInOwner = 0x170;
-constexpr u32 kMgrListHead = 0x10;  // linked list of the loaded areas
-constexpr u32 kMgrListFirst = 0x18;
-constexpr u32 kMgrNodeOffset = 0x24;  // i32: where the list node sits in an area
-constexpr u32 kNodeNext = 0x08;
-constexpr u32 kAreaHolder = 0x90;
-constexpr u32 kHolderCount = 0x28;   // i32
-constexpr u32 kHolderChunks = 0x30;  // pointers to the chunks
 constexpr int kMaxAreas = 4096;
 constexpr int kMaxChunks = 4096;
-// A chunk: origin (3 x i32) at +0, then per level a record block and the node words.
-constexpr u32 kChunkRecords = 0x28;
-constexpr u32 kRecordsSize = 0x28;
-constexpr u32 kRecordsData = 0x10;
-constexpr u32 kRecordsBits = 0x18;
-constexpr u32 kRecordsFormat = 0x1C;
-constexpr u32 kChunkNodes = 0x168;
 constexpr int kLevels = 8;
 constexpr int kChunkCells = 256;
 constexpr int kChunkMargin = 3;  // a chunk only answers for its cells 3..253
 constexpr u32 kNodeChildMask = 0xFFu;
 constexpr u32 kNodeFirstShift = 8;
-// Record formats (main + voxel_formats): which fields a record has and their first bits.
-constexpr u32 kFormatSize = 0x74;
-constexpr u32 kFormatCount = 7;  // a format past these reads as format 0, as the game does
-constexpr u32 kFormatPresent = 0x04;
-constexpr u32 kFormatBit = 0x1C;
 constexpr int kFieldIntersect = 0;  // 6 bits: -X +X -Y +Y -Z +Z faces touching solid ground
 constexpr u32 kFieldIntersectBits = 6;
 constexpr int kFieldIntersectWater = 19;
@@ -79,25 +59,10 @@ constexpr u32 kDeadlyOver = 4;  // field 21 over 3.0
 constexpr u8 kCellMapped = 0x40u;
 constexpr u8 kCellDeadly = 0x80u;
 
-// Link's: [[actor + 0x270] + ...].
-constexpr u32 kActorPos = 0x31C;  // feet
-constexpr u32 kPlayerGroundFlags = 0x13D0;
 constexpr u32 kFlagDeadlyCell = 0x80000u;
 constexpr u32 kFlagFarFromGround = 0x2000000u;
-constexpr u32 kProbeOwner = 0xA0;  // -> +0x150: config, max ray length at +0x44
-constexpr u32 kProbeOwnerCfg = 0x150;
-constexpr u32 kProbeCfgRayLen = 0x44;
-constexpr u32 kProbeCfgReady = 0x65;
-constexpr u32 kProbeFlags = 0xA8;
 constexpr u32 kProbeOutside = 0x40000u;
-constexpr u32 kProbePos = 0xE0;      // live query origin
-constexpr u32 kProbeAabbMax = 0xEC;  // ground map box
-constexpr u32 kProbeAabbMin = 0xF8;
 constexpr f32 kProbeBoxMargin = 5.0f;
-constexpr u32 kProbeAPoint = 0x360;
-constexpr u32 kProbeAHit = 0x37C;
-constexpr u32 kProbeCLevel = 0x115C;  // f32: level distance to probe C's point
-constexpr u32 kProbeHeight = 0x1164;  // f32: x0.6 is probe A's cast start height
 constexpr f32 kProbeDefaultRay = 5000.0f;
 constexpr f32 kProbeDefaultDy = 0.585f;
 constexpr int kProbeRays = 64;
@@ -202,8 +167,8 @@ struct LinkState {
 struct State {
   platform::IMemory* mem = nullptr;
   uptr formats_base = 0;
-  std::array<std::array<u8, kFormatSize>, kFormatCount> formats{};
-  std::array<bool, kFormatCount> format_ok{};
+  std::array<std::array<u8, off::kVoxelFormatSize>, off::kVoxelFormatCount> formats{};
+  std::array<bool, off::kVoxelFormatCount> format_ok{};
 
   std::array<u8, kBoxX * kBoxY * kBoxZ> cells{};
   std::array<bool, kBoxY> layer_mapped{}, layer_deadly{};
@@ -259,30 +224,31 @@ uptr map_manager(const game::GameEnv& env) noexcept {
   g.mem = env.mem;
   g.formats_base = env.main_base + env.build->voxel_formats;
   const uptr owner = game::read_ptr(g.mem, game::read_ptr(g.mem, env.main_base + env.build->phive_mgr_ptr));
-  const uptr inner = owner ? game::read_ptr(g.mem, owner + kMgrOwner) : 0;
-  return inner ? game::read_ptr(g.mem, inner + kMgrInOwner) : 0;
+  const uptr inner = owner ? game::read_ptr(g.mem, owner, off::kPhiveMgrWorlds) : 0;
+  return inner ? game::read_ptr(g.mem, inner, off::kPhiveGroundMap) : 0;
 }
 
 void load_formats() noexcept {
-  for (u32 i = 0; i < kFormatCount; ++i) {
+  for (u32 i = 0; i < off::kVoxelFormatCount; ++i) {
     auto bytes = std::span<u8>(g.formats[i]);
-    g.format_ok[i] = g.mem->read_bytes(g.formats_base + i * kFormatSize, bytes).has_value();
+    g.format_ok[i] = g.mem->read_bytes(g.formats_base + i * off::kVoxelFormatSize, bytes).has_value();
   }
 }
 
 Field level_field(uptr chunk, int level, int field, u32 width) noexcept {
   Field f{};
-  const uptr records = chunk + kChunkRecords + static_cast<uptr>(level) * kRecordsSize;
-  const auto bits = game::read_opt<u32>(g.mem, records + kRecordsBits);
-  const auto format = game::read_opt<u32>(g.mem, records + kRecordsFormat);
+  const uptr records = chunk + off::kGroundChunkRecords + static_cast<uptr>(level) * off::kGroundRecordsSize;
+  const auto bits = game::read_opt(g.mem, records, off::kGroundRecordsBits);
+  const auto format = game::read_opt(g.mem, records, off::kGroundRecordsFormat);
   if (!bits || !format)
     return f;
   f.bits = *bits;
-  const u32 fi = *format < kFormatCount ? *format : 0u;
-  if (!g.format_ok[fi] || g.formats[fi][kFormatPresent + field] != 1)
+  const u32 fi = *format < off::kVoxelFormatCount ? *format : 0u;
+  const u8* const fmt = g.formats[fi].data();
+  if (!g.format_ok[fi] || game::load(fmt, off::kVoxelFormatPresent[static_cast<u32>(field)]) != 1)
     return f;
-  f.first = load_le<decltype(f.first)>(&g.formats[fi][kFormatBit + static_cast<u32>(field) * 4u]);
-  f.data = game::read_ptr(g.mem, records + kRecordsData);
+  f.first = game::load(fmt, off::kVoxelFormatBit[static_cast<u32>(field)]);
+  f.data = game::read_ptr(g.mem, records, off::kGroundRecordsData);
   f.present = f.data && f.first >= 0 && static_cast<u32>(f.first) + width <= f.bits;
   return f;
 }
@@ -290,7 +256,7 @@ Field level_field(uptr chunk, int level, int field, u32 width) noexcept {
 bool open_chunk(uptr addr, Chunk& c) noexcept {
   std::array<i32, 3> origin{};
   if (!g.mem->read_bytes(addr, bytes_of(origin)) ||
-      !g.mem->read_bytes(addr + kChunkNodes,
+      !g.mem->read_bytes(addr + off::kGroundChunkNodes,
                          bytes_of(c.nodes)))
     return false;
   std::ranges::copy(origin, c.origin.begin());
@@ -424,23 +390,24 @@ void read_cells(uptr mgr, const std::array<int, 3>& middle) noexcept {
   for (auto& row : g.below_flags)
     row.fill(0);
   g.box_valid = false;
-  const auto node_offset = game::read_opt<i32>(g.mem, mgr + kMgrNodeOffset);
+  const auto node_offset = game::read_opt(g.mem, mgr, off::kGroundNodeOffset);
   if (!node_offset)
     return;
   load_formats();
   int seen = 0;
-  uptr node = game::read_ptr(g.mem, mgr + kMgrListFirst);
-  for (int area = 0; node && node != mgr + kMgrListHead && area < kMaxAreas; ++area) {
-    const uptr holder = game::read_ptr(g.mem, node - static_cast<uptr>(static_cast<isize>(*node_offset)) + kAreaHolder);
-    const uptr list = holder ? game::read_ptr(g.mem, holder + kHolderChunks) : 0;
-    const auto count = list ? game::read_opt<i32>(g.mem, holder + kHolderCount) : std::nullopt;
+  uptr node = game::read_ptr(g.mem, mgr, off::kGroundListFirst);
+  for (int area = 0; node && node != mgr + off::kGroundListHead && area < kMaxAreas; ++area) {
+    const uptr area_obj = node - static_cast<uptr>(static_cast<isize>(*node_offset));
+    const uptr holder = game::read_ptr(g.mem, area_obj, off::kGroundAreaHolder);
+    const uptr list = holder ? game::read_ptr(g.mem, holder, off::kGroundHolderChunks) : 0;
+    const auto count = list ? game::read_opt(g.mem, holder, off::kGroundHolderCount) : std::nullopt;
     for (int k = 0; count && k < *count && seen < kMaxChunks; ++k, ++seen) {
       if (const uptr chunk = game::read_ptr(g.mem, list + static_cast<uptr>(k) * sizeof(uptr))) {
         read_chunk(chunk);
         g.box_valid = true;
       }
     }
-    node = game::read_ptr(g.mem, node + kNodeNext);
+    node = game::read_ptr(g.mem, node, off::kGroundNodeNext);
   }
   // A deep deadly cell (below the box, with no safe ground over it) goes into layer 1 (unmapped)
   // so its column still rises to Link's height.
@@ -653,45 +620,45 @@ void rebuild(uptr mgr, const std::array<int, 3>& middle, bool ground, bool deadl
 
 std::optional<LinkState> link_state() noexcept {
   const uptr actor = game::link_actor();
-  const uptr parts = actor ? game::read_ptr(g.mem, actor + game::off::kActorComponents) : 0;
-  const uptr player = parts ? game::read_ptr(g.mem, parts + game::off::kCompPlayer) : 0;
-  const uptr probe = parts ? game::read_ptr(g.mem, parts + game::off::kCompProbe) : 0;
+  const uptr parts = actor ? game::read_ptr(g.mem, actor, off::kActorComponents) : 0;
+  const uptr player = parts ? game::read_ptr(g.mem, parts, off::kCompPlayer) : 0;
+  const uptr probe = parts ? game::read_ptr(g.mem, parts, off::kCompProbe) : 0;
   // The probe's fields read are all within flags .. height: none unless all can be read.
   if (!player || !probe ||
-      !g.mem->is_mapped(probe + kProbeFlags, kProbeHeight + sizeof(f32) - kProbeFlags,
+      !g.mem->is_mapped(probe + off::kProbeFlags, off::kProbeHeight.end() - off::kProbeFlags.off,
                         platform::MemPerm::Read))
     return std::nullopt;
-  const auto pos = game::read_opt<Vec3>(g.mem, actor + kActorPos);
-  const auto flags = game::read_opt<u32>(g.mem, player + kPlayerGroundFlags);
-  const auto pflags = game::read_opt<u32>(g.mem, probe + kProbeFlags);
-  const auto h = game::read_opt<f32>(g.mem, probe + kProbeHeight);
+  const auto pos = game::read_opt(g.mem, actor, off::kActorPos);
+  const auto flags = game::read_opt(g.mem, player, off::kPlayerOnGround);
+  const auto pflags = game::read_opt(g.mem, probe, off::kProbeFlags);
+  const auto h = game::read_opt(g.mem, probe, off::kProbeHeight);
   if (!pos || !flags || !pflags || !h)
     return std::nullopt;
   LinkState s{};
   s.pos = *pos;
   s.flags = *flags;
   s.probe_h = *h;
-  s.probe_pos = game::read_or<Vec3>(g.mem, probe + kProbePos, s.pos);
-  s.aabb_max = game::read_or<Vec3>(g.mem, probe + kProbeAabbMax);
-  s.aabb_min = game::read_or<Vec3>(g.mem, probe + kProbeAabbMin);
+  s.probe_pos = game::read_or(g.mem, probe, off::kProbePos, s.pos);
+  s.aabb_max = game::read_or(g.mem, probe, off::kProbeAabbMax);
+  s.aabb_min = game::read_or(g.mem, probe, off::kProbeAabbMin);
   const Vec3& mn = s.aabb_min;
   const Vec3& mx = s.aabb_max;
   // The box's top isn't looked at: the game doesn't use it.
   s.has_bounds = mn.x < mx.x && mn.z < mx.z && mn.x > -1e6f && mx.x < 1e6f && mn.y > -1e6f &&
                  mn.y < 1e6f && mn.z > -1e6f && mx.z < 1e6f;
-  const uptr owner = game::read_ptr(g.mem, probe + kProbeOwner);
-  const uptr cfg = owner ? game::read_ptr(g.mem, owner + kProbeOwnerCfg) : 0;
-  if (cfg && (game::read_or<u8>(g.mem, cfg + kProbeCfgReady) & 1u)) {
-    const f32 rl = game::read_or<f32>(g.mem, cfg + kProbeCfgRayLen, -1.0f);
+  const uptr owner = game::read_ptr(g.mem, probe, off::kProbeOwner);
+  const uptr cfg = owner ? game::read_ptr(g.mem, owner, off::kProbeOwnerCfg) : 0;
+  if (cfg && (game::read_or(g.mem, cfg, off::kProbeCfgReady) & 1u)) {
+    const f32 rl = game::read_or(g.mem, cfg, off::kProbeCfgRayLen, -1.0f);
     if (rl > 0.0f && rl <= kProbeDefaultRay)
       s.ray_len = rl;
   }
   s.outside = (*pflags & kProbeOutside) != 0;
-  s.on_map = (game::read_or<u8>(g.mem, probe + kProbeAHit) & 1u) != 0;
-  s.landed = game::read_or<Vec3>(g.mem, probe + kProbeAPoint);
-  s.has_point = (game::read_or<u8>(g.mem, probe + game::off::kProbeCHit) & 1u) != 0;
-  s.point = game::read_or<Vec3>(g.mem, probe + game::off::kProbeCPoint);
-  s.level = game::read_or<f32>(g.mem, probe + kProbeCLevel);
+  s.on_map = (game::read_or(g.mem, probe, off::kProbeAHit) & 1u) != 0;
+  s.landed = game::read_or(g.mem, probe, off::kProbeAPoint);
+  s.has_point = (game::read_or(g.mem, probe, off::kProbeCHit) & 1u) != 0;
+  s.point = game::read_or(g.mem, probe, off::kProbeCPoint);
+  s.level = game::read_or(g.mem, probe, off::kProbeCDist2);
   return s;
 }
 
@@ -1235,10 +1202,10 @@ void VoidMapFeature::on_overlay(render::Overlay3D& ov) noexcept {
 // The void phase when Link voids far from the ground, whether the map is shown or not.
 void track_voided_phase(const game::GameEnv& env) noexcept {
   const uptr actor = game::link_actor();
-  const uptr parts = actor ? env.read_ptr(actor + game::off::kActorComponents) : 0;
-  const uptr player = game::aligned_ptr(parts) ? env.read_ptr(parts + game::off::kCompPlayer) : 0;
-  const uptr probe = game::aligned_ptr(parts) ? env.read_ptr(parts + game::off::kCompProbe) : 0;
-  const auto flags = game::aligned_ptr(player) ? env.read_opt<u32>(player + kPlayerGroundFlags) : std::nullopt;
+  const uptr parts = actor ? env.read_ptr(actor, game::off::kActorComponents) : 0;
+  const uptr player = game::aligned_ptr(parts) ? env.read_ptr(parts, game::off::kCompPlayer) : 0;
+  const uptr probe = game::aligned_ptr(parts) ? env.read_ptr(parts, game::off::kCompProbe) : 0;
+  const auto flags = game::aligned_ptr(player) ? env.read_opt(player, game::off::kPlayerOnGround) : std::nullopt;
   const auto phase =
       game::aligned_ptr(probe) ? env.read_opt<i32>(probe + game::off::kProbeCPhase) : std::nullopt;
   if (!flags || !phase)

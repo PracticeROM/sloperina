@@ -14,24 +14,15 @@
 
 namespace gz::features {
 
+namespace off = game::off;
+
 namespace {
 
-constexpr u32 kComponentsAs = 0x40;
-constexpr u32 kAsNext = 0x18;  // twice: [[components+0x40]+0x18]+0x18
-constexpr u32 kSlotsCount = 0x18;
-constexpr u32 kSlotsEntries = 0x20;
-constexpr u32 kSlotEntrySize = 0x48;
-constexpr i32 kMaxSlots = 16;
-constexpr u32 kTablePtr = 0x17198;
-constexpr u32 kTableInner = 0x08;
-constexpr u32 kInnerCap = 0x08;
-constexpr u32 kInnerFlags = 0x10;
-constexpr u32 kInnerBones = 0x28;
+constexpr u32 kMaxSlots = 16;
 constexpr u64 kMinCapacity = 2;
 constexpr u64 kMaxCapacity = 64;
 constexpr u8 kFlagIn = 0x80;
 constexpr u8 kFlagOut = 0x83;
-constexpr u32 kBoneHalf = 2;  // the bone is the u16 at +2 of each u32 entry
 constexpr u16 kFaceRoot = 0x6B;
 constexpr u16 kSpine2Child = 0x0B;
 constexpr u16 kSpine2Adult = 0x06;
@@ -44,26 +35,27 @@ struct Face {
 // Table T is the Face layer's, with either mask (spine_2: this age's Spine_2).
 std::optional<Face> face_table(const game::GameEnv& env, uptr t, u16 spine_2) noexcept {
   auto& mem = *env.mem;
-  const uptr inner = t ? env.follow(t, {kTableInner}).value_or(0) : 0;
-  if (!inner || !mem.is_mapped(inner, kInnerBones + 8, platform::MemPerm::Read))
+  const uptr inner = t ? env.follow(t, {off::kBoneTableInner}).value_or(0) : 0;
+  if (!inner || !mem.is_mapped(inner, off::kBoneInnerBones.end(), platform::MemPerm::Read))
     return std::nullopt;
-  const u64 capacity = env.read_or<u64>(inner + kInnerCap);
+  const u64 capacity = env.read_or(inner, off::kBoneInnerCap);
   if (capacity < kMinCapacity || capacity > kMaxCapacity)
     return std::nullopt;
-  const uptr flags = env.read_ptr(inner + kInnerFlags);
-  const uptr bones = env.read_ptr(inner + kInnerBones);
+  const uptr flags = env.read_ptr(inner, off::kBoneInnerFlags);
+  const uptr bones = env.read_ptr(inner, off::kBoneInnerBones);
   if (!flags || !bones || (bones & 3u) != 0 || !mem.is_mapped(flags, 2, platform::MemPerm::Read) ||
-      !mem.is_mapped(bones, 2 * 4, platform::MemPerm::ReadWrite)) {
+      !mem.is_mapped(bones, 2 * off::kBoneEntrySize, platform::MemPerm::ReadWrite)) {
     return std::nullopt;
   }
   if (env.read_or<u8>(flags) != kFlagOut || env.read_or<u8>(flags + 1) != kFlagIn ||
-      env.read_or<u16>(bones + kBoneHalf, 1) != 0) {
+      env.read_or(bones, off::kBoneEntryBone, 1) != 0) {
     return std::nullopt;
   }
-  const u16 b1 = env.read_or<u16>(bones + 4 + kBoneHalf);
+  const uptr entry1 = bones + off::kBoneEntrySize;
+  const u16 b1 = env.read_or(entry1, off::kBoneEntryBone);
   if (b1 != kFaceRoot && b1 != spine_2)
     return std::nullopt;
-  return Face{bones + 4 + kBoneHalf, b1 == spine_2};
+  return Face{entry1 + off::kBoneEntryBone, b1 == spine_2};
 }
 
 }  // namespace
@@ -102,18 +94,19 @@ std::optional<TPoseFeature::Face> TPoseFeature::find_face(u16& spine_2) noexcept
   auto& mem = *env.mem;
   const uptr actor = game::link_actor();
   const uptr slots =
-      actor ? env.follow(actor, {game::off::kActorComponents, kComponentsAs, kAsNext, kAsNext}).value_or(0) : 0;
-  if (!slots || !mem.is_mapped(slots + kSlotsCount, 4, platform::MemPerm::Read))
+      actor ? env.follow(actor, {off::kActorComponents, off::kCompAnim, off::kAnimNext, off::kAnimNext}).value_or(0)
+            : 0;
+  if (!slots || !mem.is_mapped(slots + off::kAnimSlotCount, 4, platform::MemPerm::Read))
     return std::nullopt;
-  const i32 count = env.read_or<i32>(slots + kSlotsCount);
-  const uptr entries = env.follow(slots, {kSlotsEntries}).value_or(0);
-  if (count <= 0 || count > kMaxSlots || !entries ||
-      !mem.is_mapped(entries, static_cast<usize>(count) * kSlotEntrySize, platform::MemPerm::Read)) {
+  const u32 count = env.read_or(slots, off::kAnimSlotCount);
+  const uptr entries = env.follow(slots, {off::kAnimSlots}).value_or(0);
+  if (count == 0 || count > kMaxSlots || !entries ||
+      !mem.is_mapped(entries, static_cast<usize>(count) * off::kAnimSlotSize, platform::MemPerm::Read)) {
     return std::nullopt;
   }
-  for (i32 i = 0; i < count; ++i) {
-    const uptr object = env.read_ptr(entries + static_cast<uptr>(i) * kSlotEntrySize);
-    const uptr table = object ? env.follow(object, {kTablePtr}).value_or(0) : 0;
+  for (u32 i = 0; i < count; ++i) {
+    const uptr object = env.read_ptr(entries + static_cast<uptr>(i) * off::kAnimSlotSize);
+    const uptr table = object ? env.follow(object, {off::kAnimBoneTable}).value_or(0) : 0;
     if (const auto face = face_table(env, table, spine_2))
       return Face{face->b1, face->glitched};
   }

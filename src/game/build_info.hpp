@@ -198,7 +198,7 @@ struct BuildOffsets {
   ReqOff vt_int_field;          // the Int type's objects vtable (GameData ready)
   ReqOff equip_slot_fn;         // equips one item slot (the ocarina's)
   ReqOff ragdoll_controller;    // (link object): Link's ragdoll controller, null if none
-  ReqOff player_camera_holder;  // [[main+this]+0x38]: the player camera's actor handle
+  ReqOff player_camera_holder;  // [[main+this]+off::kCameraHolderHandle]: the player camera's actor handle
   ReqOff player_camera_arrive;  // (camera component): a map arrival's camera rebuild + snap
   ReqOff lifter_drop;           // LifterComponent drop
   ReqOff ai_controller_update;  // AIController::update(ctrl, dt0, dt1)

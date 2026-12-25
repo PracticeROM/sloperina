@@ -5,6 +5,7 @@
 
 #include "core/hash.hpp"
 #include "game/env.hpp"
+#include "game/offsets.hpp"
 #include "game/patch_abi.hpp"
 #include "platform/memory.hpp"
 
@@ -23,12 +24,12 @@ struct TypeLayout {
 
 constexpr TypeLayout layout_for(GdKind k) noexcept {
   switch (k) {
-    case GdKind::Int: return {kGdIntType, 0x28, 0x1C};
-    case GdKind::Bool: return {kGdBoolType, 0x18, 0x16};
-    case GdKind::Float: return {kGdFloatType, 0x28, 0x1C};
-    case GdKind::Enum: return {kGdEnumType, 0x38, 0x1C};
-    case GdKind::String64: return {kGdStringType, kStrStride, kStrValue};
-    case GdKind::Vec3: return {kGdVec3Type, kGdVec3Stride, kGdVec3ValOff};
+    case GdKind::Int: return {off::kGdIntType.off, off::kGdIntStride, off::kGdIntValue.off};
+    case GdKind::Bool: return {off::kGdBoolType.off, off::kGdBoolStride, off::kGdBoolValue.off};
+    case GdKind::Float: return {off::kGdFloatType.off, off::kGdFloatStride, off::kGdFloatValue.off};
+    case GdKind::Enum: return {off::kGdEnumType.off, off::kGdEnumStride, off::kGdEnumValue.off};
+    case GdKind::String64: return {off::kGdStringType.off, off::kGdStringStride, off::kGdStringValue.off};
+    case GdKind::Vec3: return {off::kGdVec3Type.off, off::kGdVec3Stride, off::kGdVec3Value.off};
   }
   return {0, 0, 0};
 }
@@ -53,7 +54,7 @@ std::optional<GdTypeEntry> GameData::read_type_at(u32 mgr_offset) const noexcept
       entry->table_size >= kMaxTableSize) {
     return std::nullopt;
   }
-  if (!mem_.is_mapped(entry->table, static_cast<usize>(entry->table_size) * 8u,
+  if (!mem_.is_mapped(entry->table, static_cast<usize>(entry->table_size) * off::kGdKeySize,
                       platform::MemPerm::Read) ||
       !mem_.is_mapped(entry->objects, 8u, platform::MemPerm::ReadWrite)) {
     return std::nullopt;
@@ -81,7 +82,7 @@ std::optional<u32> GameData::lookup_index(const GdTypeEntry& t, u32 hash) const 
   const u32 start = hash % t.table_size;
   u32 slot = start;
   do {
-    auto pair = mem_.read<std::array<u32, 2>>(t.table + static_cast<usize>(slot) * 8u);
+    auto pair = mem_.read<std::array<u32, 2>>(t.table + static_cast<usize>(slot) * off::kGdKeySize);
     if (!pair.has_value())
       return std::nullopt;
     if ((*pair)[0] == hash) {

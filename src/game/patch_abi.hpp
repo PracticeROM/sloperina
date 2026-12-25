@@ -23,22 +23,7 @@ inline constexpr u32 kLockBitZ = 2;
 inline constexpr u32 kLockBitCollision = 3;
 inline constexpr u32 kPatchBitNoVoid = 4;
 
-// Structure offsets shared across supported builds (1.0.0 & 1.1.1).
-inline constexpr u32 kGdBoolType = 0x08;
-inline constexpr u32 kGdIntType = 0xC8;
-inline constexpr u32 kGdFloatType = 0x188;
-inline constexpr u32 kGdEnumType = 0x248;
-inline constexpr u32 kGdStringType = 0x608;
-inline constexpr u32 kStrStride = 0x108;
-inline constexpr u32 kStrValue = 0x68;
-inline constexpr u32 kUiRefreshSlot = 0x310 / 8;
-inline constexpr u32 kEventReqSize = 0x1B20;
-inline constexpr u32 kEventReqParams = 0x08;
-inline constexpr u32 kEventReqNParams = 0x10;
-inline constexpr u32 kEventReqSubA = 0x1950;
-inline constexpr u32 kEventReqSubB = 0x1968;
-inline constexpr u32 kEventReqName = 0x1A90;
-inline constexpr u32 kEventParamSize = 0xC8;
+// Event request parameter types.
 inline constexpr u32 kEventParamString = 1;
 inline constexpr u32 kEventParamBool = 4;
 

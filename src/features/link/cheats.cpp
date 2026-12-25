@@ -9,6 +9,7 @@
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
 #include "game/link.hpp"
+#include "game/offsets.hpp"
 
 namespace gz::features {
 
@@ -35,13 +36,6 @@ constexpr u32 kHashScrubSeeds = "PouchData.Item_ScrubBusinessSeed.StockNum"_mmh3
 constexpr u32 kHashScrubSeedGot = "IsGet.Item_ScrubBusinessSeed"_mmh3;
 constexpr i32 kScrubSeedsMax = 30;
 
-// aal::System -> GroupMgr BGM mute layout (1.0.0 & 1.1.1).
-constexpr u32 kAalSysGroupMgr = 0x18;
-constexpr u32 kGroupMgrReady = 0x08;
-constexpr u32 kGroupMgrTableCount = 0x840;
-constexpr u32 kGroupMgrTableEntries = 0x848;
-constexpr u32 kGroupMgrSize = 0x850;
-constexpr u32 kGroupVtSetMute = 0x68;
 constexpr f32 kBgmMuteFadeSec = 0.05f;
 
 constexpr std::array<u32, 3> kBgmGroupCrcs = {{
@@ -51,24 +45,24 @@ constexpr std::array<u32, 3> kBgmGroupCrcs = {{
 }};
 
 uptr find_bgm_group(platform::IMemory& mem, uptr group_mgr, u32 crc) noexcept {
-  auto count = mem.read<u32>(group_mgr + kGroupMgrTableCount);
+  auto count = game::read_opt(&mem, group_mgr, game::off::kAalGroupMgrTableCount);
   if (!count || *count == 0 || *count > 512)
     return 0;
-  const uptr entries = game::read_ptr(&mem, group_mgr + kGroupMgrTableEntries);
+  const uptr entries = game::read_ptr(&mem, group_mgr, game::off::kAalGroupMgrTableEntries);
   if (!game::aligned_ptr(entries) ||
-      !mem.is_mapped(entries, static_cast<usize>(*count) * 16u, platform::MemPerm::Read))
+      !mem.is_mapped(entries, static_cast<usize>(*count) * game::off::kAalGroupEntrySize, platform::MemPerm::Read))
     return 0;
 
   u32 lo = 0;
   u32 hi = *count;
   while (lo < hi) {
     const u32 mid = lo + (hi - lo) / 2u;
-    const uptr e = entries + static_cast<usize>(mid) * 16u;
+    const uptr e = entries + static_cast<usize>(mid) * game::off::kAalGroupEntrySize;
     auto h = mem.read<u32>(e);
     if (!h)
       return 0;
     if (*h == crc)
-      return mem.read_ptr(e + 8u).value_or(0);
+      return game::read_ptr(&mem, e, game::off::kAalGroupEntryGroup);
     if (*h < crc)
       lo = mid + 1u;
     else
@@ -97,12 +91,12 @@ void CheatsFeature::apply_bgm_mute() noexcept {
   const uptr aal_sys = env.read_ptr(env.main_base + env.build->aal_system_ptr);
   if (aal_sys < 0x1000u)
     return;
-  const uptr group_mgr = env.read_ptr(aal_sys + kAalSysGroupMgr);
+  const uptr group_mgr = env.read_ptr(aal_sys, game::off::kAalSysGroupMgr);
   if (!game::aligned_ptr(group_mgr) ||
-      !mem.is_mapped(group_mgr, kGroupMgrSize, platform::MemPerm::Read)) {
+      !mem.is_mapped(group_mgr, game::off::kAalGroupMgrSize, platform::MemPerm::Read)) {
     return;
   }
-  auto ready = mem.read<u8>(group_mgr + kGroupMgrReady);
+  auto ready = game::read_opt(&mem, group_mgr, game::off::kAalGroupMgrReady);
   if (!ready || *ready != 1)
     return;
 
@@ -114,7 +108,7 @@ void CheatsFeature::apply_bgm_mute() noexcept {
     const uptr vt = env.read_ptr(grp);
     if (vt < 0x1000u)
       continue;
-    auto fn = mem.read_ptr(vt + kGroupVtSetMute);
+    auto fn = mem.read_ptr(vt + game::off::kAalGroupVtSetMute);
     if (!fn || !mem.is_mapped(*fn, 4, platform::MemPerm::Read | platform::MemPerm::Exec))
       continue;
     using SetMuteFn = void (*)(uptr, bool, f32);

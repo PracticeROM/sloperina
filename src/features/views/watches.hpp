@@ -163,7 +163,7 @@ class WatchesFeature final : public app::Feature {
   const WatchEntry* watch_at(usize i) const noexcept { return entry(i); }
 
   // --- the jump height ------------------------------------------------------------------------
-  // [[link + 0x270] + 0x358] + 0x18E8, nullopt while a pointer is missing or it isn't aligned.
+  // Link's player component's JS height, nullopt while a pointer is missing or it isn't aligned.
   static std::optional<uptr> js_height_address(uptr link_actor, platform::IMemory& mem) noexcept;
   static std::optional<f32> read_js_height(uptr link_actor, platform::IMemory& mem) noexcept;
   // Writes the float maximum once; false if the value can't be read and written.

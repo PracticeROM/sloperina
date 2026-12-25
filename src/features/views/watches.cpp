@@ -41,6 +41,8 @@
 
 namespace gz::features {
 
+namespace off = game::off;
+
 namespace {
 
 constinit WatchesStore g_watches_store{};
@@ -109,13 +111,6 @@ constexpr f32 kAngleUnitsPerTurn = 65536.0f;
 constexpr i32 kStickMax = 32767;
 constexpr u64 kLagTickHz = 60;
 
-// Link and his camera: facing cos/sin, velocity (units a second); the
-// camera's position, then look-at; the drawn position under the display object.
-constexpr u32 kLinkFacingCos = 0x328;
-constexpr u32 kLinkVelocity = 0x388;
-constexpr u32 kCameraPos = 0x38;
-constexpr u32 kCameraAt = 0x44;
-constexpr u32 kDispPosition = 0x29C;
 
 // Measured motion: a longer gap between frames (a pause, loading) isn't measured; a step over 5
 // units in a frame is a warp; how far each frame moves the speed towards the new measurement;
@@ -266,15 +261,15 @@ bool link_motion(f32& facing_cos, f32& facing_sin, Vec3& velocity) noexcept {
   const auto& env = game::active_env();
   const uptr link = game::link_actor();
   if (!env || !link ||
-      !env.mem->is_mapped(link + kLinkFacingCos, kLinkVelocity + 12 - kLinkFacingCos,
+      !env.mem->is_mapped(link + off::kActorRot, off::kLinkVelocity.end() - off::kActorRot.off,
                           platform::MemPerm::Read))
     return false;
-  std::array<f32, (kLinkVelocity + 12 - kLinkFacingCos) / 4> f{};
-  if (!env.mem->read_bytes(link + kLinkFacingCos, bytes_of(f)))
+  std::array<f32, (off::kLinkVelocity.end() - off::kActorRot.off) / 4> f{};
+  if (!env.mem->read_bytes(link + off::kActorRot, bytes_of(f)))
     return false;
   facing_cos = f[0];
-  facing_sin = f[(0x330 - kLinkFacingCos) / 4];
-  constexpr usize v = (kLinkVelocity - kLinkFacingCos) / 4;
+  facing_sin = f[(off::kActorFacingX.off - off::kActorRot.off) / 4];
+  constexpr usize v = (off::kLinkVelocity.off - off::kActorRot.off) / 4;
   velocity = {f[v], f[v + 1], f[v + 2]};
   return true;
 }
@@ -283,10 +278,10 @@ bool camera_look(Vec3& pos, Vec3& at) noexcept {
   const auto& env = game::active_env();
   const uptr cam = game::active_camera();
   if (!env || !cam ||
-      !env.mem->is_mapped(cam + kCameraPos, kCameraAt + 12 - kCameraPos, platform::MemPerm::Read))
+      !env.mem->is_mapped(cam + off::kCameraEye, off::kCameraAt.end() - off::kCameraEye.off, platform::MemPerm::Read))
     return false;
-  const auto p = env.read_opt<Vec3>(cam + kCameraPos);
-  const auto a = env.read_opt<Vec3>(cam + kCameraAt);
+  const auto p = env.read_opt(cam, off::kCameraEye);
+  const auto a = env.read_opt(cam, off::kCameraAt);
   if (!p || !a)
     return false;
   pos = *p;
@@ -508,14 +503,14 @@ std::optional<uptr> WatchesFeature::js_height_address(uptr link_actor,
   // Both pointers resolved afresh, after scene changes too; the additions guarded so a corrupt
   // pointer can't wrap round to another mapping.
   uptr p = link_actor;
-  for (const u32 off : {game::off::kActorComponents, game::off::kCompPlayer}) {
-    if (!p || p > std::numeric_limits<uptr>::max() - off || ((p + off) & 7u))
+  for (const game::Field<uptr> f : {off::kActorComponents, off::kCompPlayer}) {
+    if (!p || p > std::numeric_limits<uptr>::max() - f.off || ((p + f.off) & 7u))
       return std::nullopt;
-    p = mem.read<uptr>(p + off).value_or(0);
+    p = mem.read<uptr>(p + f.off).value_or(0);
   }
-  if (!p || p > std::numeric_limits<uptr>::max() - game::off::kPlayerJsHeight)
+  if (!p || p > std::numeric_limits<uptr>::max() - off::kPlayerJsHeight.off)
     return std::nullopt;
-  return p + game::off::kPlayerJsHeight;
+  return p + off::kPlayerJsHeight;
 }
 
 std::optional<f32> WatchesFeature::read_js_height(uptr link_actor,
@@ -907,23 +902,23 @@ bool WatchesFeature::entry_address(const WatchEntry& e, uptr& addr, WatchType& t
     case W::Y:
     case W::Z:  // the drawn position (link_drawn_pos)
       if (const auto disp = env.follow_main(env.build->disp_ptr, {0, 0}))
-        found = *disp + kDispPosition + static_cast<uptr>(e.id - static_cast<i16>(W::X)) * 4u;
+        found = *disp + off::kDispPosition + static_cast<uptr>(e.id - static_cast<i16>(W::X)) * 4u;
       break;
     case W::Facing:  // cos, then sin
-      found = link ? link + kLinkFacingCos : 0;
+      found = link ? link + off::kActorRot : 0;
       break;
     case W::MoveAngle:
     case W::Speed:  // velocity (vx, vy, vz)
-      found = link ? link + kLinkVelocity : 0;
+      found = link ? link + off::kLinkVelocity : 0;
       break;
     case W::YSpeed:
-      found = link ? link + kLinkVelocity + 4 : 0;
+      found = link ? link + off::kLinkVelocity + 4 : 0;
       break;
     case W::CameraAngle:
     case W::CameraPitch:
     case W::CameraDist: {  // position, then look-at
       const uptr cam = game::active_camera();
-      found = cam ? cam + kCameraPos : 0;
+      found = cam ? cam + off::kCameraEye : 0;
       break;
     }
     case W::Frame:

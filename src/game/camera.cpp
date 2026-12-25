@@ -4,6 +4,7 @@
 #include <array>
 
 #include "game/env.hpp"
+#include "game/offsets.hpp"
 #include "platform/libc_imports.hpp"
 #include "platform/log.hpp"
 #include "platform/memory.hpp"
@@ -12,22 +13,10 @@ namespace gz::game {
 
 namespace {
 
-constexpr u32 kCameraManagerCamera = 0x68;
-constexpr u32 kCameraEyeFOff = 0x38;
-constexpr u32 kCameraAtFOff = 0x44;
-constexpr u32 kCameraUpFOff = 0x50;
-constexpr u32 kCameraEyeDOff = 0x60;
-constexpr u32 kCameraAtDOff = 0x78;
 constexpr u32 kCameraSpan = 0x90;
-constexpr u32 kCameraNearOff = 0x128;
-constexpr u32 kCameraFarOff = 0x12C;
-constexpr u32 kCameraFovYOff = 0x130;
-constexpr u32 kCameraAspectOff = 0x140;
 constexpr f32 kDefaultNear = 0.1f;
 constexpr f32 kDefaultFar = 25000.0f;
 
-constexpr usize kVtMatrixA = 4;
-constexpr usize kVtMatrixB = 11;
 constexpr usize kVtBefore = 2;
 constexpr usize kVtCopy = 40;
 
@@ -38,15 +27,14 @@ void write_pose_to_cam(uptr cam, const CameraPose& p) noexcept {
   const auto& env = active_env();
   if (!env)
     return;
-  auto cp = env.ptr(cam);
-  (void)cp.at_offset<std::array<f64, 3>>(kCameraEyeDOff).write(p.eye);
-  (void)cp.at_offset<std::array<f64, 3>>(kCameraAtDOff).write(p.at);
+  env.write(cam, off::kCameraEyeD, p.eye);
+  env.write(cam, off::kCameraAtD, p.at);
   const auto to_f32 = [](const std::array<f64, 3>& v) noexcept {
     return Vec3{static_cast<f32>(v[0]), static_cast<f32>(v[1]), static_cast<f32>(v[2])};
   };
-  (void)cp.at_offset<Vec3>(kCameraEyeFOff).write(to_f32(p.eye));
-  (void)cp.at_offset<Vec3>(kCameraAtFOff).write(to_f32(p.at));
-  (void)cp.at_offset<Vec3>(kCameraUpFOff).write(p.up);
+  env.write(cam, off::kCameraEye, to_f32(p.eye));
+  env.write(cam, off::kCameraAt, to_f32(p.at));
+  env.write(cam, off::kCameraUp, p.up);
 }
 
 }  // namespace
@@ -55,7 +43,7 @@ uptr active_camera() noexcept {
   const auto& env = active_env();
   if (!env || !env.build->camera_ptr)
     return 0;
-  return env.follow_main(env.build->camera_ptr, {0, kCameraManagerCamera}).value_or(0);
+  return env.follow_main(env.build->camera_ptr, {0, off::kCameraMgrCamera.off}).value_or(0);
 }
 
 std::optional<Mat44> camera_view_proj() noexcept {
@@ -63,15 +51,14 @@ std::optional<Mat44> camera_view_proj() noexcept {
   const uptr cam = active_camera();
   if (!cam || !env)
     return std::nullopt;
-  if (!env.mem->is_mapped(cam + kCameraEyeFOff, kCameraAspectOff - kCameraEyeFOff + 4u,
+  if (!env.mem->is_mapped(cam + off::kCameraEye, off::kCameraAspect.end() - off::kCameraEye.off,
                           platform::MemPerm::Read)) {
     return std::nullopt;
   }
-  auto cp = env.ptr(cam);
-  auto pos = cp.read_at<Vec3>(kCameraEyeFOff);
-  auto look = cp.read_at<Vec3>(kCameraAtFOff);
-  auto fov = cp.read_at<f32>(kCameraFovYOff);
-  auto aspect = cp.read_at<f32>(kCameraAspectOff);
+  auto pos = env.read_opt(cam, off::kCameraEye);
+  auto look = env.read_opt(cam, off::kCameraAt);
+  auto fov = env.read_opt(cam, off::kCameraFovY);
+  auto aspect = env.read_opt(cam, off::kCameraAspect);
   if (!pos.has_value() || !look.has_value() || !fov.has_value() || !aspect.has_value())
     return std::nullopt;
   if (!(*fov > 0.1f && *fov < 3.0f) || !(*aspect > 0.5f && *aspect < 4.0f))
@@ -96,8 +83,8 @@ std::optional<Mat44> camera_view_proj() noexcept {
   if (!(tan_x > 1e-4f) || !(tan_y > 1e-4f))
     return std::nullopt;
 
-  const f32 near_raw = cp.read_at<f32>(kCameraNearOff).value_or(kDefaultNear);
-  const f32 far_raw = cp.read_at<f32>(kCameraFarOff).value_or(kDefaultFar);
+  const f32 near_raw = env.read_or(cam, off::kCameraNear, kDefaultNear);
+  const f32 far_raw = env.read_or(cam, off::kCameraFar, kDefaultFar);
   const bool sane =
       near_raw > 0.001f && near_raw < 10.0f && far_raw > near_raw * 10.0f && far_raw < 1e7f;
   const f32 near_p = sane ? near_raw : kDefaultNear;
@@ -130,10 +117,9 @@ std::optional<CameraPose> CameraSteer::read_pose(uptr cam) noexcept {
   const auto& env = active_env();
   if (!cam || !env)
     return std::nullopt;
-  auto cp = env.ptr(cam);
-  auto eye = cp.read_at<std::array<f64, 3>>(kCameraEyeDOff);
-  auto at = cp.read_at<std::array<f64, 3>>(kCameraAtDOff);
-  auto up = cp.read_at<Vec3>(kCameraUpFOff);
+  auto eye = env.read_opt(cam, off::kCameraEyeD);
+  auto at = env.read_opt(cam, off::kCameraAtD);
+  auto up = env.read_opt(cam, off::kCameraUp);
   if (!eye.has_value() || !at.has_value() || !up.has_value())
     return std::nullopt;
   return CameraPose{*eye, *at, *up};
@@ -166,7 +152,7 @@ void CameraSteer::on_build_matrix(uptr cam, f32* out) noexcept {
   }
   if (self.on_ && cam == self.hooked_cam_) {
     self.keep_game_view(cam);  // as the game's camera just set it
-    auto* up = reinterpret_cast<f32*>(cam + kCameraUpFOff);
+    auto* up = reinterpret_cast<f32*>(cam + off::kCameraUp);
     if (!self.lean_said_ && up[0] * up[0] + up[2] * up[2] > 0.0001f) {
       self.lean_said_ = true;
       platform::log_printf("freecam: the game's up leans (%.3f %.3f %.3f): set straight while on",
@@ -208,8 +194,8 @@ bool CameraSteer::hook() noexcept {
       !env.mem->is_mapped(vt_start, sizeof(g_fake_vt), platform::MemPerm::Read)) {
     return false;
   }
-  const uptr matrix = env.mem->read_ptr(vt + kVtMatrixA * sizeof(uptr)).value_or(0);
-  if (!in_main(matrix) || env.mem->read_ptr(vt + kVtMatrixB * sizeof(uptr)).value_or(0) != matrix) {
+  const uptr matrix = env.mem->read_ptr(vt + off::kCameraVtMatrixA * sizeof(uptr)).value_or(0);
+  if (!in_main(matrix) || env.mem->read_ptr(vt + off::kCameraVtMatrixB * sizeof(uptr)).value_or(0) != matrix) {
     if (!vt_said_)
       platform::log_printf("freecam: the render camera's vtable main+%#lx isn't the one expected",
                            static_cast<unsigned long>(vt - env.main_base));
@@ -218,8 +204,8 @@ bool CameraSteer::hook() noexcept {
   }
   if (!env.mem->read_bytes(vt_start, bytes_of(g_fake_vt)).has_value())
     return false;
-  g_fake_vt[kVtBefore + kVtMatrixA] = reinterpret_cast<uptr>(&CameraSteer::on_build_matrix);
-  g_fake_vt[kVtBefore + kVtMatrixB] = reinterpret_cast<uptr>(&CameraSteer::on_build_matrix);
+  g_fake_vt[kVtBefore + off::kCameraVtMatrixA] = reinterpret_cast<uptr>(&CameraSteer::on_build_matrix);
+  g_fake_vt[kVtBefore + off::kCameraVtMatrixB] = reinterpret_cast<uptr>(&CameraSteer::on_build_matrix);
   own_vt_ = vt;
   own_matrix_ = reinterpret_cast<void (*)(uptr, f32*)>(matrix);
   if (!env.ptr<uptr>(cam).write(fake_vt_addr).has_value())

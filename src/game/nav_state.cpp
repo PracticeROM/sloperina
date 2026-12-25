@@ -9,8 +9,6 @@ namespace gz::game {
 
 namespace {
 
-constexpr u32 kUiMgrScreenCountOff = 0x08;
-constexpr u32 kUiMgrScreensOff = 0x10;
 constexpr u32 kUiMaxScreens = 256;
 constexpr std::string_view kWheelName = "ShortCut_00";
 
@@ -40,7 +38,7 @@ bool read_cstr(uptr addr, FixedString<N>& out) noexcept {
 
 bool screen_is_named(uptr screen_addr, std::string_view want) noexcept {
   const auto& env = active_env();
-  auto name_ptr = env.ptr<void>(screen_addr).read_at<uptr>(off::kUiScreenName);
+  auto name_ptr = env.read_opt(screen_addr, off::kUiScreenName);
   if (!name_ptr.has_value())
     return false;
   FixedString<40> name;
@@ -54,13 +52,13 @@ uptr find_screen_by_name(std::string_view want) noexcept {
   auto mgr = env.singleton(env.build->ui_mgr_ptr);
   if (!mgr.has_value())
     return 0;
-  auto count = mgr->read_at<u32>(kUiMgrScreenCountOff);
-  auto screens = mgr->follow<void>(kUiMgrScreensOff);
-  if (!count.has_value() || !screens.has_value())
+  auto count = env.read_opt(mgr->addr(), off::kUiMgrScreenCount);
+  const uptr screens = env.read_ptr(mgr->addr(), off::kUiMgrScreens);
+  if (!count.has_value() || !screens)
     return 0;
   const u32 n = std::min(*count, kUiMaxScreens);
   for (u32 i = 0; i < n; ++i) {
-    auto scr = screens->read_at<uptr>(i * 8u);
+    auto scr = env.read_opt<uptr>(screens + i * 8u);
     if (scr.has_value() && *scr >= 0x1000u && screen_is_named(*scr, want))
       return *scr;
   }
@@ -83,8 +81,7 @@ i32 wheel_phase() noexcept {
   const uptr scr = cached_screen(g_cached_wheel, kWheelName);
   if (!scr)
     return -1;
-  return env.ptr<void>(scr)
-      .read_at<u32>(off::kUiScreenPhase)
+  return env.read_opt(scr, off::kUiScreenPhase)
       .transform([](u32 v) { return static_cast<i32>(v >> 16); })
       .value_or(-1);
 }
@@ -97,9 +94,8 @@ bool read_dialog(Dialog& out) noexcept {
   const uptr scr = cached_screen(g_cached_dialog, kDialogName);
   if (!scr)
     return false;
-  auto w = env.ptr<void>(scr);
-  auto raw = w.read_at<u32>(off::kMsgDlgState);
-  auto cursor = w.read_at<u32>(off::kMsgDlgCursor);
+  auto raw = env.read_opt(scr, off::kMsgDlgState);
+  auto cursor = env.read_opt(scr, off::kMsgDlgCursor);
   if (!raw.has_value() || !cursor.has_value())
     return false;
   out.raw = static_cast<i32>(*raw);
@@ -117,7 +113,7 @@ bool read_dialog(Dialog& out) noexcept {
   if (out.state == DialogState::Closed)
     return true;
   FixedString<112> full;
-  if (auto m = w.read_at<uptr>(off::kMsgDlgMessage); m.has_value() && read_cstr(*m, full)) {
+  if (auto m = env.read_opt(scr, off::kMsgDlgMessage); m.has_value() && read_cstr(*m, full)) {
     std::string_view s = full.view();
     if (s.starts_with(kMsgPrefix))
       s.remove_prefix(kMsgPrefix.size());

@@ -13,10 +13,6 @@
 
 namespace gz::game {
 
-inline constexpr u32 kGdVec3Type = 0x3C8u;
-inline constexpr u32 kGdVec3Stride = 0x40u;
-inline constexpr u32 kGdVec3ValOff = 0x24u;
-
 enum class GdKind : u8 {
   Int = 0,
   Bool = 1,

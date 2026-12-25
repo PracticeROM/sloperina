@@ -9,6 +9,7 @@
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
 #include "game/generated/data.h"
+#include "game/offsets.hpp"
 #include "platform/log.hpp"
 #include "render/ui_frame.hpp"
 
@@ -16,10 +17,6 @@ namespace gz::features {
 
 namespace {
 
-constexpr u32 kMgrReady = 0x70;
-constexpr u32 kMgrResync = 0x72;
-constexpr u32 kMgrSaveLoading = 0x73;
-constexpr u32 kMgrNoResync = 0x75;
 
 uptr challenge_mgr() noexcept {
   const auto env = game::active_env();
@@ -111,21 +108,21 @@ bool QuestsFeature::sync_on_load() noexcept {
   const auto env = game::active_env();
   const uptr mgr = challenge_mgr();
   if (!env.mem || !mgr ||
-      !env.mem->is_mapped(mgr, kMgrNoResync + 1, platform::MemPerm::ReadWrite)) {
+      !env.mem->is_mapped(mgr, game::off::kQuestMgrNoResync.end(), platform::MemPerm::ReadWrite)) {
     return false;
   }
-  auto ready = env.mem->read<u8>(mgr + kMgrReady);
+  auto ready = env.read_opt(mgr, game::off::kQuestMgrReady);
   if (!ready.has_value() || *ready != 1u)
     return false;
   if (env.build->challenge_select_saved) {
     std::array<u64, 8> node{};
     game::call_game<void(void*)>(env.main_base, env.build->challenge_select_saved, node.data());
   }
-  (void)env.mem->write<u8>(mgr + kMgrSaveLoading, 1u);
-  auto no_resync = env.mem->read<u8>(mgr + kMgrNoResync);
+  env.write(mgr, game::off::kQuestMgrSaveLoading, 1u);
+  auto no_resync = env.read_opt(mgr, game::off::kQuestMgrNoResync);
   if (!no_resync.has_value() || (*no_resync & 1u) != 0)
     return false;
-  (void)env.mem->write<u8>(mgr + kMgrResync, 1u);
+  env.write(mgr, game::off::kQuestMgrResync, 1u);
   return true;
 }
 

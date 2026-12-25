@@ -4,6 +4,7 @@
 
 #include "core/hash.hpp"
 #include "game/env.hpp"
+#include "game/offsets.hpp"
 #include "platform/log.hpp"
 
 namespace gz::game {
@@ -11,8 +12,6 @@ namespace gz::game {
 namespace {
 
 constexpr u32 kSafetyEntryHint = 28;
-constexpr u32 kMgrFlagsOff = 0x50;
-constexpr u32 kMgrNameHashOff = 0x54;
 
 // The safety settings the game names (their hashes are computed at compile time).
 constexpr auto kSafetySettings = make_named_hashes(std::to_array<std::string_view>({
@@ -110,9 +109,8 @@ std::optional<SafetyState> read_safety_state(platform::IMemory& mem, uptr main_b
   const uptr mgr_addr = find_safety_mgr(mem, main_base, build);
   if (!mgr_addr)
     return std::nullopt;
-  const platform::GamePtr<void> mgr(&mem, mgr_addr);
-  auto packed = mgr.read_at<u32>(kMgrFlagsOff);
-  auto hash = mgr.read_at<u32>(kMgrNameHashOff);
+  auto packed = read_opt(&mem, mgr_addr, off::kSafetyFlags);
+  auto hash = read_opt(&mem, mgr_addr, off::kSafetyNameHash);
   if (!packed.has_value() || !hash.has_value())
     return std::nullopt;
   return SafetyState{
@@ -130,8 +128,8 @@ std::optional<SafetyAddresses> safety_addresses() noexcept {
   if (!mgr)
     return std::nullopt;
   return SafetyAddresses{
-      .flags_addr = mgr + kMgrFlagsOff,
-      .name_hash_addr = mgr + kMgrNameHashOff,
+      .flags_addr = mgr + off::kSafetyFlags,
+      .name_hash_addr = mgr + off::kSafetyNameHash,
   };
 }
 

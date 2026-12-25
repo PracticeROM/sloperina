@@ -136,10 +136,10 @@ class PerActorSet {
   FixedVec<Entry, N> entries_{};
 };
 
-// Reads an actor's pack name (Gyaml name at +0x260).
+// Reads an actor's pack name (Gyaml name at off::kActorPackName).
 bool actor_pack_name(uptr actor, FixedString<64>& out) noexcept;
 
-// Reads a placed actor's Banc PreActor InstanceId ([actor+0x3D8]+0x88).
+// Reads a placed actor's Banc PreActor InstanceId (off::kActorPreActor, then off::kPreActorInstanceId).
 std::optional<u64> actor_instance_id(uptr actor) noexcept;
 
 // Bone `bone`'s world matrix (3 rows of 4) on `actor`'s model, as QueryModelGetBoneMatrix34f

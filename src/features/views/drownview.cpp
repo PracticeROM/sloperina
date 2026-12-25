@@ -16,37 +16,25 @@
 #include "game/actors.hpp"
 #include "game/env.hpp"
 #include "game/link.hpp"
+#include "game/offsets.hpp"
 #include "platform/log.hpp"
 #include "render/ui_frame.hpp"
 #include "render/overlay3d.hpp"
 
 namespace gz::features {
 
-// An actor's action AI (the BSA action controller, [[[comps+0x188]+0x1B0]+0x80], +0x1F0 the actor)
-// loads a drowning module among its definitions (count +0x168, array +0x170; a definition's file
-// at +0x10, its name the file's first string). The controller's units (count +0x18, array +0x20,
-// 0x18 each) go with its definitions (unit +0x10), and a unit's module nodes are made just after
-// it ([node+8] the unit, the node's index in its file at +0x1C): their counters are the drowning's
-// timers.
+namespace off = game::off;
+
+// An actor's action AI (the BSA's action controller) loads a drowning module among its definitions
+// (a definition's file's first string is its name). The controller's units go with its definitions,
+// and a unit's module nodes are made just after it (each pointing back at its unit, with its index
+// in its file): their counters are the drowning's timers.
 
 namespace {
 
 using platform::MemPerm;
 
-constexpr u32 kCtrlActor = 0x1F0;
-constexpr u32 kCtrlUnitsN = 0x18;
-constexpr u32 kCtrlUnits = 0x20;
-constexpr u32 kCtrlDefsN = 0x168;
-constexpr u32 kCtrlDefs = 0x170;
-constexpr u32 kDefsMax = 0x15E;
-constexpr u32 kUnitDef = 0x10;
-constexpr u32 kUnitSize = 0x18;
-constexpr u32 kNodeUnit = 8;
-constexpr u32 kNodeIndex = 0x1C;
 constexpr usize kNodeSpan = 0x8000;
-constexpr u32 kCountNow = 0x20;      // frames gone by (frame counter) or left (generic counter)
-constexpr u32 kFrameCountLen = 0x50;  // frame counter: a pointer (low bits flags) to its length
-constexpr u32 kGenericLen = 0x2C;
 constexpr u32 kRecheck = 60;
 constexpr usize kNodesMax = 12;
 constexpr usize kInfos = 8;
@@ -76,11 +64,6 @@ constexpr int kRebindFrames = 60;
 constexpr usize kRateFrames = 32;
 constexpr usize kShownMax = 8;
 
-constexpr u32 kActorHome = 0x2EC;
-constexpr u32 kActorHomeFlags = 0x519;
-constexpr u32 kBbVec3Count = 0x200;
-constexpr u32 kBbVec3Names = 0x208;
-constexpr u32 kBbVec3Values = 0x218;
 
 constexpr f32 kRingRadius = 0.5f;
 constexpr u32 kRingSegments = 16;
@@ -148,15 +131,16 @@ bool mapped(const game::GameEnv& env, uptr p, usize n) noexcept {
 }
 
 bool is_ctrl(const game::GameEnv& env, uptr p, uptr actor) noexcept {
-  return game::aligned_ptr(p) && mapped(env, p, kCtrlDefs + 8) && env.read_ptr(p + kCtrlActor) == actor;
+  return game::aligned_ptr(p) && mapped(env, p, off::kAiCtrlDefs.end()) && env.read_ptr(p, off::kAiCtrlActor) == actor;
 }
 
 // A definition's name (its file's first string: "Kokko.action.interruptdrown.module").
 std::optional<FixedString<64>> def_name(const game::GameEnv& env, uptr def) noexcept {
-  const uptr file = game::aligned_ptr(def) && mapped(env, def, 0x18) ? env.read_ptr(def + 0x10) : 0;
+  const uptr file =
+      game::aligned_ptr(def) && mapped(env, def, 0x18) ? env.read_ptr(def, off::kAiDefFile) : 0;
   if (!file || !mapped(env, file, 0x80) || env.read_or<u32>(file) != 0x20424941u)  // "AIB "
     return std::nullopt;
-  const u32 pool = env.read_or<u32>(file + 0x24);
+  const u32 pool = env.read_or(file, off::kAinbStringPool);
   if (pool < 0x80 || pool > 0x1000000 || !mapped(env, file + pool, 64))
     return std::nullopt;
   return env.read_cstr<64>(file + pool);
@@ -165,10 +149,10 @@ std::optional<FixedString<64>> def_name(const game::GameEnv& env, uptr def) noex
 // The drowning module this controller loaded: its kind, and its definition (and a horse's return
 // one).
 DrownKind drown_def(const game::GameEnv& env, uptr ctrl, uptr& def, uptr& back) noexcept {
-  const u32 n = env.read_or<u32>(ctrl + kCtrlDefsN);
-  if (!n || n > kDefsMax)
+  const u32 n = env.read_or(ctrl, off::kAiCtrlDefCount);
+  if (!n || n > off::kAiCtrlDefsMax)
     return kDrownNone;
-  const uptr defs = env.read_ptr(ctrl + kCtrlDefs);
+  const uptr defs = env.read_ptr(ctrl, off::kAiCtrlDefs);
   if (!game::aligned_ptr(defs) || !mapped(env, defs, n * 8u))
     return kDrownNone;
   DrownKind kind = kDrownNone;
@@ -194,22 +178,22 @@ DrownKind drown_def(const game::GameEnv& env, uptr ctrl, uptr& def, uptr& back) 
 }
 
 uptr unit_of(const game::GameEnv& env, uptr ctrl, uptr def) noexcept {
-  const u32 n = def ? env.read_or<u32>(ctrl + kCtrlUnitsN) : 0;
+  const u32 n = def ? env.read_or(ctrl, off::kAiCtrlUnitCount) : 0;
   if (!n || n > 64)
     return 0;
-  const uptr units = env.read_ptr(ctrl + kCtrlUnits);
-  if (!game::aligned_ptr(units) || !mapped(env, units, n * kUnitSize))
+  const uptr units = env.read_ptr(ctrl, off::kAiCtrlUnits);
+  if (!game::aligned_ptr(units) || !mapped(env, units, n * off::kAiSlotSize))
     return 0;
   for (u32 j = 0; j < n; ++j) {
-    const uptr unit = env.read_ptr(units + kUnitSize * j);
-    if (game::aligned_ptr(unit) && mapped(env, unit, 0x40) && env.read_ptr(unit + kUnitDef) == def)
+    const uptr unit = env.read_ptr(units + off::kAiSlotSize * j);
+    if (game::aligned_ptr(unit) && mapped(env, unit, 0x40) && env.read_ptr(unit, off::kAiUnitDef) == def)
       return unit;
   }
   return 0;
 }
 
 bool counter_ok(const game::GameEnv& env, const Counter& c, uptr unit) noexcept {
-  if (!mapped(env, c.node, 0x58) || env.read_ptr(c.node + kNodeUnit) != unit)
+  if (!mapped(env, c.node, 0x58) || env.read_ptr(c.node, off::kAiNodeUnit) != unit)
     return false;
   const u32 vt = c.frames ? env.build->vt_frame_counter_node : env.build->vt_generic_counter_node;
   return env.read_ptr(c.node) == env.main_base + vt;
@@ -234,11 +218,11 @@ void find_counters(const game::GameEnv& env, Info& in, uptr unit) noexcept {
     if (g_scan[w] != frames && g_scan[w] != generic)
       continue;
     const uptr node = unit + w * 8;
-    if (!mapped(env, node, 0x58) || env.read_ptr(node + kNodeUnit) != unit)
+    if (!mapped(env, node, 0x58) || env.read_ptr(node, off::kAiNodeUnit) != unit)
       continue;
     Counter& c = *in.counters.emplace_back(Counter{.last = -1.0f, .quiet = 1000});
     c.node = node;
-    c.index = env.mem->read<u16>(node + kNodeIndex).value_or(0);
+    c.index = env.read_or(node, off::kAiNodeIndex);
     c.frames = g_scan[w] == frames;
   }
 }
@@ -246,14 +230,16 @@ void find_counters(const game::GameEnv& env, Info& in, uptr unit) noexcept {
 // The action controller: where cuccos' and horses' is, else looked for under it.
 uptr find_ctrl(const game::GameEnv& env, uptr actor, DrownKind& kind, uptr& def, uptr& back) noexcept {
   kind = kDrownNone;
-  const uptr comps = env.read_ptr(actor + 0x270);
+  const uptr comps = env.read_ptr(actor, off::kActorComponents);
   if (!game::aligned_ptr(comps) || !mapped(env, comps, 0x190))
     return 0;
-  const uptr bsa = env.read_ptr(comps + 0x188);
+  const uptr bsa = env.read_ptr(comps, off::kCompBsa);
   if (!game::aligned_ptr(bsa) || !mapped(env, bsa, 0x200))
     return 0;
-  const uptr holder = env.read_ptr(bsa + 0x1B0);
-  const uptr ctrl = game::aligned_ptr(holder) && mapped(env, holder, 0x88) ? env.read_ptr(holder + 0x80) : 0;
+  const uptr holder = env.read_ptr(bsa, off::kBsaActionHolder);
+  const uptr ctrl = game::aligned_ptr(holder) && mapped(env, holder, 0x88)
+                        ? env.read_ptr(holder, off::kBsaHolderCtrl)
+                        : 0;
   if (is_ctrl(env, ctrl, actor) && (kind = drown_def(env, ctrl, def, back)) != kDrownNone)
     return ctrl;
   std::array<uptr, 0x200 / 8> under{};
@@ -310,15 +296,15 @@ bool counter_read(const game::GameEnv& env, const Info& in, const Counter& c, f3
                   f32& length) noexcept {
   if (!counter_ok(env, c, in.counting_unit()))
     return false;
-  const f32 v = env.read_or<f32>(c.node + kCountNow);
+  const f32 v = env.read_or(c.node, off::kAiNodeValue);
   f32 len = 0.0f;
   if (c.frames) {
-    const uptr p = env.read_ptr(c.node + kFrameCountLen) & ~static_cast<uptr>(3);
+    const uptr p = env.read_ptr(c.node, off::kAiFrameCountLen) & ~static_cast<uptr>(3);
     if (p >= 0x1000u)
       len = env.read_or<f32>(p);
     left = len - v;
   } else {
-    len = env.read_or<f32>(c.node + kGenericLen);
+    len = env.read_or(c.node, off::kAiGenericLen);
     left = v;
   }
   if (left < 0)
@@ -378,7 +364,7 @@ void watch_step(const game::GameEnv& env) noexcept {
     for (usize i = 0; i < in->counters.size(); ++i) {
       Counter& c = in->counters[i];
       if (c.index == g.lock_index && counter_ok(env, c, unit) &&
-          env.mem->write<f32>(c.node + kCountNow, g.lock_value)) {
+          env.write(c.node, off::kAiNodeValue, g.lock_value)) {
         c.quiet = 0;
         c.last = g.lock_value;
         locked_slot = static_cast<int>(i);
@@ -396,7 +382,7 @@ void watch_step(const game::GameEnv& env) noexcept {
     f32 left = 0, len = 0;
     if (!counter_read(env, *in, c, left, len))
       continue;
-    const f32 v = env.read_or<f32>(c.node + kCountNow);
+    const f32 v = env.read_or(c.node, off::kAiNodeValue);
     const bool changed = c.last >= 0 && v != c.last;
     const f32 d = changed ? v - c.last : 0;
     c.delta = d < 0 ? -d : d;
@@ -501,14 +487,15 @@ Now now_of(const game::GameEnv& env, const Info& in) noexcept {
 }
 
 bool home_of(const game::GameEnv& env, uptr actor, Vec3& out) noexcept {
-  uptr at = actor + kActorHome;
-  if (env.mem->read<u8>(actor + kActorHomeFlags).value_or(0) & 2) {
-    const uptr comps = env.read_ptr(actor + 0x270);
-    const uptr phys = game::aligned_ptr(comps) ? env.read_ptr(comps + 0x50) : 0;
-    const uptr a = game::aligned_ptr(phys) && mapped(env, phys, 0x28) ? env.read_ptr(phys + 0x20) : 0;
-    const uptr b = game::aligned_ptr(a) && mapped(env, a, 0x188) ? env.read_ptr(a + 0x180) : 0;
-    if (game::aligned_ptr(b) && mapped(env, b + 0x10, 12))
-      at = b + 0x10;
+  uptr at = actor + off::kActorHomePos;
+  if (env.read_or(actor, off::kActorHomeFlags) & 2) {
+    const uptr comps = env.read_ptr(actor, off::kActorComponents);
+    const uptr phys = game::aligned_ptr(comps) ? env.read_ptr(comps, off::kCompPhysics) : 0;
+    const uptr a = game::aligned_ptr(phys) && mapped(env, phys, 0x28) ? env.read_ptr(phys, off::kPhysCtrl) : 0;
+    const uptr b =
+        game::aligned_ptr(a) && mapped(env, a, 0x188) ? env.read_ptr(a, off::kPhysCtrlHome) : 0;
+    if (game::aligned_ptr(b) && mapped(env, b + off::kPhysHomePos, 12))
+      at = b + off::kPhysHomePos;
   }
   const auto p = env.mem->read<Vec3>(at);
   if (!p)
@@ -519,15 +506,17 @@ bool home_of(const game::GameEnv& env, uptr actor, Vec3& out) noexcept {
 
 // Where a Vec3f of the actor's blackboard is kept, by name ("WarpPos"), or 0.
 uptr blackboard_vec3_at(const game::GameEnv& env, uptr actor, std::string_view name) noexcept {
-  const uptr comps = env.read_ptr(actor + 0x270);
-  const uptr first = game::aligned_ptr(comps) ? env.read_ptr(comps) : 0;
-  const uptr bb = game::aligned_ptr(first) && mapped(env, first, 0x18) ? env.read_ptr(first + 0x10) : 0;
-  if (!game::aligned_ptr(bb) || !mapped(env, bb, kBbVec3Values + 8))
+  const uptr comps = env.read_ptr(actor, off::kActorComponents);
+  const uptr first = game::aligned_ptr(comps) ? env.read_ptr(comps, off::kCompBlackboard) : 0;
+  const uptr bb =
+      game::aligned_ptr(first) && mapped(env, first, 0x18) ? env.read_ptr(first, off::kBbHolderBb) : 0;
+  if (!game::aligned_ptr(bb) || !mapped(env, bb, off::kBbVec3.off + off::kBbValues.end()))
     return 0;
-  const u32 n = env.read_or<u32>(bb + kBbVec3Count);
+  const u32 n = env.read_or(bb + off::kBbVec3, off::kBbNameCount);
   if (!n || n > 64)
     return 0;
-  const uptr names = env.read_ptr(bb + kBbVec3Names), values = env.read_ptr(bb + kBbVec3Values);
+  const uptr names = env.read_ptr(bb + off::kBbVec3, off::kBbNames);
+  const uptr values = env.read_ptr(bb + off::kBbVec3, off::kBbValues);
   if (!game::aligned_ptr(names) || values < 0x1000u || !mapped(env, names, n * 8u) || !mapped(env, values, n * 12u))
     return 0;
   for (u32 i = 0; i < n; ++i) {
@@ -549,23 +538,24 @@ bool blackboard_vec3(const game::GameEnv& env, uptr actor, std::string_view name
   return out.bounded(game::kPlausibleCoord);
 }
 
-// A horse's last landing (QueryRidableGetLastLandingMtx): its ridable [comps+0x3A0], whose [+0x78]
-// gives a matrix (3 rows of 4) at +0xC through its slot 4 (add x0, x0, #0xc; ret); NaN: none yet.
+// A horse's last landing (QueryRidableGetLastLandingMtx): its ridable's landing object gives a matrix
+// (3 rows of 4) through its vtable slot 4 (add x0, x0, #0xc; ret); NaN: none yet.
 bool last_landing(const game::GameEnv& env, uptr actor, Vec3& out) noexcept {
-  const uptr comps = env.read_ptr(actor + 0x270);
-  const uptr rid = game::aligned_ptr(comps) && mapped(env, comps, 0x3A8) ? env.read_ptr(comps + 0x3A0) : 0;
-  const uptr land = game::aligned_ptr(rid) && mapped(env, rid, 0x80) ? env.read_ptr(rid + 0x78) : 0;
+  const uptr comps = env.read_ptr(actor, off::kActorComponents);
+  const uptr rid =
+      game::aligned_ptr(comps) && mapped(env, comps, 0x3A8) ? env.read_ptr(comps, off::kCompRidable) : 0;
+  const uptr land =
+      game::aligned_ptr(rid) && mapped(env, rid, 0x80) ? env.read_ptr(rid, off::kRidableLanding) : 0;
   if (!game::aligned_ptr(land) || !mapped(env, land, 0x3C))
     return false;
   const uptr vt = env.read_ptr(land);
-  const uptr get = vt >= 0x1000u && mapped(env, vt, 0x28) ? env.read_ptr(vt + 0x20) : 0;
+  const uptr get = vt >= 0x1000u && mapped(env, vt, 0x28) ? env.read_ptr(vt + off::kLandingGetSlot) : 0;
   if (get < 0x1000u || env.read_or<u32>(get) != 0x91003000u || env.read_or<u32>(get + 4) != 0xD65F03C0u)
     return false;
-  std::array<f32, 12> m{};
-  if (!env.mem->read_bytes(land + 0xC, bytes_of(m)))
+  const auto matrix = env.read_opt(land, off::kLandingMatrix);
+  if (!matrix || !((*matrix)[0] == (*matrix)[0]))
     return false;
-  if (!(m[0] == m[0]))
-    return false;
+  const auto& m = *matrix;
   out = {m[3], m[7], m[11]};
   return out.bounded(game::kPlausibleCoord);
 }
@@ -656,7 +646,7 @@ bool DrownViewFeature::lock_set(bool on) noexcept {
       counter_ok(env, in->counters[g.active], in->counting_unit())) {
     const Counter& c = in->counters[g.active];
     g.lock_index = c.index;
-    g.lock_value = env.read_or<f32>(c.node + kCountNow);
+    g.lock_value = env.read_or(c.node, off::kAiNodeValue);
   }
   return true;
 }
@@ -759,17 +749,17 @@ bool DrownViewFeature::address(uptr& addr, bool& is_f32) noexcept {
   is_f32 = true;
   if (g.active >= 0 && static_cast<usize>(g.active) < in->counters.size() &&
       counter_ok(env, in->counters[g.active], unit)) {
-    addr = in->counters[g.active].node + kCountNow;
+    addr = in->counters[g.active].node + off::kAiNodeValue;
     return true;
   }
   for (const Counter& c : in->counters)
     if (g.last_index >= 0 && c.index == g.last_index && counter_ok(env, c, unit)) {
-      addr = c.node + kCountNow;
+      addr = c.node + off::kAiNodeValue;
       return true;
     }
   for (const Counter& c : in->counters)
     if (counter_ok(env, c, unit)) {
-      addr = c.node + kCountNow;
+      addr = c.node + off::kAiNodeValue;
       return true;
     }
   if (unit) {

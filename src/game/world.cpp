@@ -1,15 +1,9 @@
 #include "game/world.hpp"
 
 #include "game/env.hpp"
+#include "game/offsets.hpp"
 
 namespace gz::game {
-
-namespace {
-
-constexpr u32 kWmClock = 0x578;
-constexpr u32 kClockGetTimeSlot = 0x30;
-
-}  // namespace
 
 uptr world_manager() noexcept {
   const auto& env = active_env();
@@ -18,14 +12,14 @@ uptr world_manager() noexcept {
 }
 
 uptr world_clock() noexcept {
-  const auto clock = active_env().ptr(world_manager()).follow(kWmClock);
-  return clock ? clock->addr() : 0;
+  const auto& env = active_env();
+  return env.read_ptr(world_manager(), off::kWmClock);
 }
 
 std::optional<u32> world_time_seconds() noexcept {
   const auto& env = active_env();
   const uptr clock = world_clock();
-  auto* get_time = env.virtual_fn<u32(uptr)>(clock, kClockGetTimeSlot);
+  auto* get_time = env.virtual_fn<u32(uptr)>(clock, off::kClockGetTimeSlot);
   if (!get_time)
     return std::nullopt;
   const i32 t = static_cast<i32>(get_time(clock)) % static_cast<i32>(kDaySeconds);
@@ -36,7 +30,7 @@ bool set_world_time_seconds(u32 seconds) noexcept {
   const auto& env = active_env();
   const uptr wm = world_manager();
   // (only a manager whose clock slot can be read, as the read)
-  return wm && env.mem->is_mapped(wm + kWmClock, 8, platform::MemPerm::Read) &&
+  return wm && env.mem->is_mapped(wm + off::kWmClock, 8, platform::MemPerm::Read) &&
          env.call<void(uptr, u32)>(env.build->wm_set_time, wm, seconds % kDaySeconds);
 }
 

@@ -20,27 +20,20 @@
 
 // Hookshot storage (1.0; read live).
 //
-// Link's AI component A = [[actor+0x270]+0x3D8] keeps a small hash map of records: buckets at [A+0x20],
-// 0x38 bytes each (+0 the key, +8 how many records, +0x10 the records), count A+0x2C. In the hookshot's
-// record: +0xD8 u8 1 while a shot runs; +0xDE u8 the hook state (0 idle, 2 flying out, 3 pulling, 4
-// coming back); +0xE0 u8 1 = ready (a shot clears it as it starts and sets it again when it ends, not
-// always: a shot that ends with Link climbing a net leaves it clear too, so storage is told by the hook
-// state instead); +0xAC the spot the shot aimed at. A hit on the shot's first frame (a bomb's DamageM)
+// Link's AI records component keeps a small hash map of records (buckets of a key, how many records
+// and the records). In the hookshot's record: whether a shot runs; the hook state (0 idle, 2 flying
+// out, 3 pulling, 4 coming back); ready (a shot clears it as it starts and sets it again when it ends,
+// not always: a shot that ends with Link climbing a net leaves it clear too, so storage is told by the
+// hook state instead); the spot the shot aimed at. A hit on the shot's first frame (a bomb's DamageM)
 // ends it before the hook flies: that is storage.
 //
 // Force: on the frame a shot starts without storage held it writes a medium hit into Link's hit
-// component H = [actor+0x270]+0x2B8: the words a real bomb's DamageM wrote there (recorded live on 1.0),
-// with the frame numbers made current, the bomb put in front of Link and his own pointers. The level
-// alone (H+0x2D1 = 2) isn't enough: the reaction selector also reads the hit's contact records.
+// component H (the base component): the words a real bomb's DamageM wrote there (recorded live on
+// 1.0), with the frame numbers made current, the bomb put in front of Link and his own pointers. The
+// level alone (2) isn't enough: the reaction selector also reads the hit's contact records.
 namespace gz::features {
 
 namespace {
-
-using game::hsoff::kRecActive;
-using game::hsoff::kRecReady;
-using game::hsoff::kRecStart;
-using game::hsoff::kRecState;
-using game::hsoff::kRecTarget;
 
 constexpr usize kHSize = 0x1D20;
 
@@ -77,7 +70,6 @@ constexpr Vec3 kRecDir{-0.911341f, 0.339585f, 0.232677f};
 constexpr Vec3 kRecPush{-2.687742f, -0.546574f, -0.596417f};
 
 constexpr std::string_view kHookName = "Shootable_Hook";
-constexpr u32 kHookState = 0x2C;  // 4, 5 out; 6 put away
 constexpr u32 kHookOutFirst = 4;
 constexpr u32 kHookOutLast = 5;
 constexpr usize kMaxHooks = 8;
@@ -95,8 +87,8 @@ uptr weapon_record(u32 key) noexcept {
   return game::hookshot_weapon_record(game::active_env(), key);
 }
 
-u8 u8_at(uptr a) noexcept { return game::active_env().read_or<u8>(a); }
-Vec3 vec_at(uptr a) noexcept { return game::active_env().read_or<Vec3>(a); }
+u8 u8_at(uptr base, game::Field<u8> f) noexcept { return game::active_env().read_or(base, f); }
+Vec3 vec_at(uptr base, game::Field<Vec3> f) noexcept { return game::active_env().read_or(base, f); }
 
 // (x, z) turned by the complex number (cr, ci).
 Vec3 turn(Vec3 in, f32 cr, f32 ci) noexcept { return {in.x * cr - in.z * ci, in.y, in.x * ci + in.z * cr}; }
@@ -108,7 +100,7 @@ bool medium_hit() noexcept {
     return false;
   const uptr actor = game::link_actor();
   const uptr h = actor ? env.follow(actor, {game::off::kActorComponents, game::off::kCompBase}).value_or(0) : 0;
-  const auto pos = actor ? env.read_opt<Vec3>(actor + game::off::kActorPos) : std::nullopt;
+  const auto pos = actor ? env.read_opt(actor, game::off::kActorPos) : std::nullopt;
   const auto facing = game::link_facing();
   if (!h || (h & 7u) != 0 || !env.mem->is_mapped(h, kHSize, platform::MemPerm::ReadWrite) || !pos ||
       !facing) {
@@ -176,10 +168,10 @@ std::optional<Vec3> hook_out_pos() noexcept {
   std::array<uptr, kMaxHooks> hooks{};
   const usize n = game::actors_named(kHookName, hooks);
   for (const uptr hook : std::span(hooks).first(n)) {
-    const u32 state = game::active_env().read_or<u32>(hook + kHookState);
+    const u32 state = game::active_env().read_or(hook, game::off::kActorState);
     if (state < kHookOutFirst || state > kHookOutLast)
       continue;
-    const Vec3 p = vec_at(hook + game::off::kActorPos);
+    const Vec3 p = vec_at(hook, game::off::kActorPos);
     if (near_link(p, *link))
       return p;
   }
@@ -243,9 +235,9 @@ std::optional<HookshotState> HsStoreFeature::read_state() const noexcept {
   hs.stored = h > 0;
   for (const auto& w : game::kHookshotWeapons) {
     if (const uptr rec = weapon_record(w.key)) {
-      hs.active = u8_at(rec + kRecActive) != 0;
-      hs.hook_state = u8_at(rec + kRecState);
-      hs.aim_pos = vec_at(rec + kRecTarget);
+      hs.active = u8_at(rec, game::off::kHookRecActive) != 0;
+      hs.hook_state = u8_at(rec, game::off::kHookRecState);
+      hs.aim_pos = vec_at(rec, game::off::kHookRecTarget);
       break;
     }
   }
@@ -261,9 +253,9 @@ void HsStoreFeature::weapon_frame(usize i) noexcept {
     w.last_active = w.shot_on = false;
     return;
   }
-  const bool active = u8_at(rec + kRecActive) != 0;
-  const bool ready = u8_at(rec + kRecReady) != 0;
-  const u8 state = u8_at(rec + kRecState);
+  const bool active = u8_at(rec, game::off::kHookRecActive) != 0;
+  const bool ready = u8_at(rec, game::off::kHookRecReady) != 0;
+  const u8 state = u8_at(rec, game::off::kHookRecState);
   if (!active && ready)
     w.stored = false;
 
@@ -299,7 +291,7 @@ void HsStoreFeature::weapon_frame(usize i) noexcept {
   const int have = (w.stored && !active && !ready) ? 1 : 0;
   if (have != w.have && w.have >= 0) {
     if (have) {
-      const Vec3 t = vec_at(rec + kRecTarget);
+      const Vec3 t = vec_at(rec, game::off::kHookRecTarget);
       platform::log_printf("hs storage: %s on, aimed at %.2f, %.2f, %.2f", name, static_cast<double>(t.x),
                            static_cast<double>(t.y), static_cast<double>(t.z));
       render::post_notice("hookshot storage");
@@ -317,7 +309,7 @@ void HsStoreFeature::hook_track_frame() noexcept {
   uptr rec = 0;
   for (usize i = 0; i < game::kHookshotWeapons.size() && !active; ++i) {
     rec = weapon_record(game::kHookshotWeapons[i].key);
-    active = rec && u8_at(rec + kRecActive) != 0;
+    active = rec && u8_at(rec, game::off::kHookRecActive) != 0;
   }
   if (!active) {
     hook_shot_on_ = false;
@@ -326,7 +318,7 @@ void HsStoreFeature::hook_track_frame() noexcept {
   const auto p = hook_out_pos();
   if (!p)
     return;
-  const f32 d = (*p - vec_at(rec + kRecStart)).len_sq();
+  const f32 d = (*p - vec_at(rec, game::off::kHookRecStart)).len_sq();
   if (!hook_shot_on_ || d >= hook_far_dist_) {  // a new shot starts again from its first point
     hook_far_ = *p;
     hook_far_dist_ = d;
@@ -387,15 +379,15 @@ void HsStoreFeature::on_overlay(render::Overlay3D& ov) noexcept {
   bool have_start = false;
   for (usize i = 0; i < game::kHookshotWeapons.size(); ++i) {
     const uptr rec = weapon_record(game::kHookshotWeapons[i].key);
-    if (!rec || !(u8_at(rec + kRecActive) || track_[i].have > 0))
+    if (!rec || !(u8_at(rec, game::off::kHookRecActive) || track_[i].have > 0))
       continue;
-    const Vec3 a = vec_at(rec + kRecStart);
-    const Vec3 b = vec_at(rec + kRecTarget);
+    const Vec3 a = vec_at(rec, game::off::kHookRecStart);
+    const Vec3 b = vec_at(rec, game::off::kHookRecTarget);
     if (!near_link(a, *link) || !near_link(b, *link))
       continue;
     line(a, b, kColHookAim);
     cross(b, kAimCross, kColHookAim);
-    if (u8_at(rec + kRecActive)) {
+    if (u8_at(rec, game::off::kHookRecActive)) {
       start = a;
       have_start = true;
     }
@@ -406,11 +398,11 @@ void HsStoreFeature::on_overlay(render::Overlay3D& ov) noexcept {
   const usize n = game::actors_named(kHookName, hooks);
   for (int pass = 0; pass < 2; ++pass) {
     for (const uptr hook : std::span(hooks).first(n)) {
-      const u32 state = game::active_env().read_or<u32>(hook + kHookState);
+      const u32 state = game::active_env().read_or(hook, game::off::kActorState);
       const bool hook_out = state >= kHookOutFirst && state <= kHookOutLast;
       if (hook_out != (pass == 0))
         continue;
-      const Vec3 p = vec_at(hook + game::off::kActorPos);
+      const Vec3 p = vec_at(hook, game::off::kActorPos);
       if (!near_link(p, *link))
         continue;
       if (hook_out) {

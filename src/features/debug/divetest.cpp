@@ -12,6 +12,7 @@
 #include "features/link/levitate.hpp"
 #include "game/env.hpp"
 #include "game/link.hpp"
+#include "game/offsets.hpp"
 #include "platform/log.hpp"
 #include "platform/time.hpp"
 #include "render/ui_frame.hpp"
@@ -20,7 +21,6 @@ namespace gz::features {
 
 namespace {
 
-constexpr u32 kLinkVelocity = 0x388;  // Link's actor: velocity x, y, z (units/s), as the y speed watch
 
 struct Drop {
   f32 height;  // units above the surface
@@ -57,7 +57,7 @@ std::span<const Drop> drops(int test) noexcept {
 bool speeds(f32& vy, f32& vh) noexcept {
   const auto& env = game::active_env();
   const uptr link = game::link_actor();
-  const auto v = link && env ? env.read_opt<Vec3>(link + kLinkVelocity) : std::nullopt;
+  const auto v = link && env ? env.read_opt(link, game::off::kLinkVelocity) : std::nullopt;
   if (!v)
     return false;
   vy = v->y;

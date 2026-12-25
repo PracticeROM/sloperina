@@ -63,18 +63,7 @@ constexpr f32 kSightBelow = -7.5f;
 constexpr f32 kSightAbove = 7.5f;
 constexpr f32 kSightAngle = 90.0f;
 
-constexpr u32 kComponentsParamTable = 0xA8u;
-constexpr u32 kTableCount = 0x30u;
-constexpr u32 kTableEntries = 0x38u;
-constexpr u32 kEntryHolder = 0x08u;
-constexpr u32 kHolderParam = 0x150u;
 constexpr u32 kHashSecurityGuardParam = 0x6160B32Au;
-constexpr u32 kAlertClose = 0x58u;
-constexpr u32 kAlertUseCustomLos = 0xFDu;
-constexpr u32 kCloseLight = 0x3Cu;
-constexpr u32 kCloseDark = 0x38u;
-constexpr u32 kComponentsBsa = 0x188u;
-constexpr u32 kBsaBrainVerb = 0x28u;
 constexpr u32 kVerbAlerted = 5;
 constexpr u32 kVerbDiscovered = 51;
 constexpr u32 kVerbNotice = 54;
@@ -132,26 +121,26 @@ constinit State g{};
 bool readable(const game::GameEnv& env, uptr addr, usize size) noexcept {
   return addr && (addr & 3u) == 0 && env.mem->is_mapped(addr, size, platform::MemPerm::Read);
 }
-uptr ptr_at(const game::GameEnv& env, uptr addr) noexcept {
-  return readable(env, addr, 8) ? env.read_or<uptr>(addr) : 0;
+uptr ptr_at(const game::GameEnv& env, uptr base, game::Field<uptr> f) noexcept {
+  return readable(env, base + f, 8) ? env.read_ptr(base, f) : 0;
 }
 
 // Whether the actor has a SecurityGuardParam of its own (not the getter's shared default).
 bool is_guard(const game::GameEnv& env, uptr actor) noexcept {
-  const uptr components = ptr_at(env, actor + game::off::kActorComponents);
-  const uptr table = ptr_at(env, components + kComponentsParamTable);
-  if (!readable(env, table + kTableEntries, 8))
+  const uptr components = ptr_at(env, actor, game::off::kActorComponents);
+  const uptr table = ptr_at(env, components, game::off::kCompParamTable);
+  if (!readable(env, table + game::off::kParamTableEntries, 8))
     return false;
-  const i32 count = env.read_or<i32>(table + kTableCount);
-  const uptr entries = env.read_or<uptr>(table + kTableEntries);
+  const i32 count = env.read_or(table, game::off::kParamTableCount);
+  const uptr entries = env.read_or(table, game::off::kParamTableEntries);
   if (count <= 0 || count > 4096 || !readable(env, entries, static_cast<usize>(count) * 8u))
     return false;
   for (i32 i = 0; i < count; ++i) {
     const uptr e = env.read_or<uptr>(entries + static_cast<uptr>(i) * 8u);
-    if (!readable(env, e, kEntryHolder + 8) || env.read_or<u32>(e) != kHashSecurityGuardParam)
+    if (!readable(env, e, game::off::kParamEntryHolder.end()) || env.read_or<u32>(e) != kHashSecurityGuardParam)
       continue;
-    const uptr holder = env.read_or<uptr>(e + kEntryHolder);
-    return ptr_at(env, holder + kHolderParam) != 0;
+    const uptr holder = env.read_or(e, game::off::kParamEntryHolder);
+    return ptr_at(env, holder, game::off::kParamHolderParam) != 0;
   }
   return false;
 }
@@ -170,7 +159,7 @@ bool read_guard(const game::GameEnv& env, uptr actor, std::string_view name, Gua
   if (!param)
     return false;
   const uptr alert_mode = game::call_game<uptr(uptr)>(env.main_base, env.build->guard_alert_mode, param);
-  const auto pos = env.read_opt<Vec3>(actor + game::off::kActorPos);
+  const auto pos = env.read_opt(actor, game::off::kActorPos);
   if (!pos)
     return false;
   gd = Guard{};
@@ -179,16 +168,16 @@ bool read_guard(const game::GameEnv& env, uptr actor, std::string_view name, Gua
   gd.feet = *pos;
   gd.on_duty = game::call_game<bool(uptr)>(env.main_base, env.build->guard_on_duty, actor);
   gd.dark = game::call_game<bool(uptr)>(env.main_base, env.build->guard_in_dark, actor);
-  gd.custom = readable(env, alert_mode, kAlertUseCustomLos + 1) &&
-              env.read_or<u8>(alert_mode + kAlertUseCustomLos) != 0;
-  const uptr close = ptr_at(env, alert_mode + kAlertClose);
-  const uptr close_at = close + (gd.dark ? kCloseDark : kCloseLight);
-  gd.close = close && readable(env, close_at, 4) ? env.read_or<f32>(close_at) : 0.0f;
+  gd.custom = readable(env, alert_mode, game::off::kGuardAlertUseCustomLos.end()) &&
+              env.read_or(alert_mode, game::off::kGuardAlertUseCustomLos) != 0;
+  const uptr close = ptr_at(env, alert_mode, game::off::kGuardAlertClose);
+  const auto close_f = gd.dark ? game::off::kGuardCloseDark : game::off::kGuardCloseLight;
+  gd.close = close && readable(env, close + close_f, sizeof(f32)) ? env.read_or(close, close_f) : 0.0f;
   if (!(gd.close >= 0.0f && gd.close < 50.0f))
     gd.close = 0.0f;
-  const uptr components = ptr_at(env, actor + game::off::kActorComponents);
-  const uptr bsa = ptr_at(env, components + kComponentsBsa);
-  gd.verb = readable(env, bsa + kBsaBrainVerb, 4) ? env.read_or<u32>(bsa + kBsaBrainVerb) : 0;
+  const uptr components = ptr_at(env, actor, game::off::kActorComponents);
+  const uptr bsa = ptr_at(env, components, game::off::kCompBsa);
+  gd.verb = readable(env, bsa + game::off::kBsaBrainVerb, 4) ? env.read_or(bsa, game::off::kBsaBrainVerb) : 0;
 
   if (const auto m = game::actor_bone_matrix(actor, "Head")) {
     gd.head_known = true;
@@ -197,7 +186,7 @@ bool read_guard(const game::GameEnv& env, uptr actor, std::string_view name, Gua
       for (usize c = 0; c < 3; ++c)
         gd.rows[r * 3 + c] = (*m)[r * 4 + c];
   } else {
-    gd.rows = env.read_or<std::array<f32, 9>>(actor + game::off::kActorRot);
+    gd.rows = env.read_or(actor, game::off::kActorRot);
     gd.head = {pos->x, pos->y + 1.6f, pos->z};
   }
   // The front: the head's +Y; the body's +Z without a head.
@@ -347,7 +336,6 @@ std::span<const railowner_t> owners_of(u64 instance) noexcept {
     ++hi;
   return {lo, hi};
 }
-
 
 // The NPC actors near Link (or the actor browser's spot) that are guards; the one the browser is
 // on first, and those with a choice of their own wherever they are.

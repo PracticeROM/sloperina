@@ -12,25 +12,12 @@ class IFileSystem;
 
 namespace gz::features {
 
-// Caption manager layout constants (shared with host unit tests).
+// Caption manager values (shared with host unit tests); its layout is in game/offsets.hpp.
 namespace caption_abi {
-inline constexpr usize kCapSize = 0x98;
-inline constexpr usize kCapListN0 = 0x08;  // s32: the entries of the normal slots (slot_00..05)
-inline constexpr usize kCapList0 = 0x10;   // Entry *[]
-inline constexpr usize kCapListN1 = 0x48;  // the Master Quest ones (slot_06..11)
-inline constexpr usize kCapList1 = 0x50;
-inline constexpr u8 kCapEntryDone = 5;       // an entry's state (+0x00): read, its picture made
-inline constexpr usize kCapEntrySlot = 0x04;  // s32: an entry's slot in its list (0..5)
-inline constexpr usize kCapEntrySize = 0x5A0;
-inline constexpr usize kCapLatest = 0x88;   // s32: the latest save's slot; -1: the newest caption's
-inline constexpr usize kCapState = 0x8C;    // u8: 0 empty, 1 reading, 2 sorting, 3 busy, 4 loaded
-inline constexpr usize kCapRequest = 0x8D;  // u8: bit 0, a load is asked for
-inline constexpr usize kCapExists = 0x8E;   // u8: a save is in the normal list
+inline constexpr u8 kCapEntryDone = 5;  // kCapEntryState: read, its picture made
 inline constexpr u8 kCapLoaded = 4;
-inline constexpr usize kCapMqMode = 0x91;  // which six slots the menus show
 // From when the reading starts: 30 s of the game's frames at 60 a second.
 inline constexpr u32 kReloadGiveUpFrames = 30 * 60;
-inline constexpr usize kLoadListList = 0x2B0;  // the Load list screen's list (0: not built)
 inline constexpr u32 kHideFrames = 3;  // rows hidden this long before their pictures are freed
 inline constexpr u32 kCaptionSlots = 12;
 }  // namespace caption_abi

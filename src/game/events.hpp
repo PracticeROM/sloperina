@@ -10,7 +10,7 @@
 namespace gz::game {
 
 // Whether an event (talking, a chest, a cutscene, a loading zone) is running: the event manager's
-// +0x68 (FINDINGS "The event manager"); nullopt when it can't be read.
+// off::kEventMgrEvent (FINDINGS "The event manager"); nullopt when it can't be read.
 std::optional<bool> read_event_running() noexcept;
 inline bool event_running() noexcept { return read_event_running().value_or(false); }
 

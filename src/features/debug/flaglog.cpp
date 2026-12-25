@@ -25,6 +25,7 @@
 #include "render/ui_frame.hpp"
 
 #include "game/generated/flagnames.h"
+#include "game/offsets.hpp"
 
 namespace gz::features {
 
@@ -65,8 +66,6 @@ constexpr usize kMaxStrings = 128;
 
 // GameData object header: bit 0 of the reset bits, cleared on an area change; the save file, 0 for
 // the save slot.
-constexpr u32 kFieldResetBits = 0x08;
-constexpr u32 kFieldSaveFile = 0x10;
 
 constexpr std::array<game::GdKind, 4> kKinds = {game::GdKind::Bool, game::GdKind::Int,
                                                 game::GdKind::Enum, game::GdKind::Float};
@@ -542,7 +541,7 @@ void take_strings(const game::GameData& gd, const game::GameEnv& env) noexcept {
   if (!type)
     return;
   for (u32 slot = 0; slot < type->table_size && !g.strings.full(); ++slot) {
-    const auto pair = env.mem->read<std::array<u32, 2>>(type->table + static_cast<usize>(slot) * 8u);
+    const auto pair = env.mem->read<std::array<u32, 2>>(type->table + static_cast<usize>(slot) * game::off::kGdKeySize);
     if (!pair)
       continue;
     const u32 hash = (*pair)[0], index = (*pair)[1];
@@ -584,7 +583,8 @@ bool take_copy() noexcept {
       return false;
     }
     for (u32 slot = 0; slot < type->table_size; ++slot) {
-      const auto pair = env.mem->read<std::array<u32, 2>>(type->table + static_cast<usize>(slot) * 8u);
+      const uptr key = type->table + static_cast<usize>(slot) * game::off::kGdKeySize;
+      const auto pair = env.mem->read<std::array<u32, 2>>(key);
       if (pair && (*pair)[0] && (*pair)[1] < type->count)
         hash_of[(*pair)[1]] = (*pair)[0];
     }
@@ -595,8 +595,8 @@ bool take_copy() noexcept {
       if (!hash || g.fields.full() || !watched(hash, status))
         continue;
       const uptr object = type->objects + static_cast<usize>(index) * lay.stride;
-      const u32 reset_bits = env.mem->read<u32>(object + kFieldResetBits).value_or(1);
-      const i32 save_file = env.mem->read<i32>(object + kFieldSaveFile).value_or(-1);
+      const u32 reset_bits = env.read_or(object, game::off::kGdFieldResetBits, 1);
+      const i32 save_file = env.read_or(object, game::off::kGdFieldSaveFile, -1);
       if (save_file != 0 || (reset_bits & 1u))
         continue;
       Tracked& f = *g.fields.emplace_back();

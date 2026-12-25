@@ -20,6 +20,7 @@
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
 #include "game/generated/memfilefields.h"
+#include "game/offsets.hpp"
 #include "game/patch_abi.hpp"
 #include "game/phive.hpp"
 #include "platform/memory.hpp"
@@ -131,9 +132,9 @@ alignas(16) u8 gd_mgr_mem[0xE00];
 alignas(16) u8 gd_desc0_mem[0x80];
 alignas(16) u32 tbl_int[16], tbl_bool[32], tbl_float[8], tbl_enum[8], tbl_str[16], tbl_uint[8], tbl_vec3[8];
 alignas(16) u8 obj_int[8][0x28], obj_bool[16][0x18], obj_float[2][0x28], obj_enum[2][0x38];
-alignas(16) u8 obj_str[8][game::kStrStride];
+alignas(16) u8 obj_str[8][game::off::kGdStringStride];
 alignas(16) char str_bufs[8][64];
-alignas(16) u8 obj_uint[4][GD_UINT_STRIDE], obj_vec3[4][game::kGdVec3Stride];
+alignas(16) u8 obj_uint[4][GD_UINT_STRIDE], obj_vec3[4][game::off::kGdVec3Stride];
 
 alignas(16) u8 wm_mem[0x600], clock_mem[0x80], clock_vt[0x40];
 alignas(16) u8 navi_scene_mem[0x500], navi_mem[0x40];
@@ -295,13 +296,15 @@ struct TypeAt {
   u32* table;
   u32 table_size;
 };
-const TypeAt T_INT{game::kGdIntType, 0x28, 0x1C, &obj_int[0][0], tbl_int, 8};
-const TypeAt T_BOOL{game::kGdBoolType, 0x18, 0x16, &obj_bool[0][0], tbl_bool, 16};
-const TypeAt T_FLOAT{game::kGdFloatType, 0x28, 0x1C, &obj_float[0][0], tbl_float, 4};
-const TypeAt T_ENUM{game::kGdEnumType, 0x38, 0x1C, &obj_enum[0][0], tbl_enum, 4};
-const TypeAt T_STR{game::kGdStringType, game::kStrStride, game::kStrValue, &obj_str[0][0], tbl_str, 8};
+const TypeAt T_INT{game::off::kGdIntType.off, 0x28, 0x1C, &obj_int[0][0], tbl_int, 8};
+const TypeAt T_BOOL{game::off::kGdBoolType.off, 0x18, 0x16, &obj_bool[0][0], tbl_bool, 16};
+const TypeAt T_FLOAT{game::off::kGdFloatType.off, 0x28, 0x1C, &obj_float[0][0], tbl_float, 4};
+const TypeAt T_ENUM{game::off::kGdEnumType.off, 0x38, 0x1C, &obj_enum[0][0], tbl_enum, 4};
+const TypeAt T_STR{game::off::kGdStringType.off, game::off::kGdStringStride, game::off::kGdStringValue.off,
+                   &obj_str[0][0], tbl_str, 8};
 const TypeAt T_UINT{GD_UINT_TYPE, GD_UINT_STRIDE, GD_UINT_VALUE, &obj_uint[0][0], tbl_uint, 4};
-const TypeAt T_VEC3{game::kGdVec3Type, game::kGdVec3Stride, game::kGdVec3ValOff, &obj_vec3[0][0], tbl_vec3, 4};
+const TypeAt T_VEC3{game::off::kGdVec3Type.off, game::off::kGdVec3Stride, game::off::kGdVec3Value.off, &obj_vec3[0][0],
+                    tbl_vec3, 4};
 
 void set_type(const TypeAt& t, uptr vtable, u32 count) {
   game::GdTypeEntry e{vtable, count, 0, reinterpret_cast<uptr>(t.objects), reinterpret_cast<uptr>(t.table), 0,
@@ -609,8 +612,8 @@ void init_env() {
   add_entry(T_FLOAT, 0, 0x22222222u, 0);
   add_entry(T_ENUM, 0, 0x33333333u, 0);
   for (u32 i = 0; i < 6; i++) {
-    put_ptr(obj_str[i] + game::kStrValue, str_bufs[i]);
-    put<u32>(obj_str[i] + game::kStrValue + sizeof(uptr), 64);
+    put_ptr(obj_str[i] + game::off::kGdStringValue.off, str_bufs[i]);
+    put<u32>(obj_str[i] + game::off::kGdStringValue.off + sizeof(uptr), 64);
   }
   add_entry(T_STR, 0, GD_STR_MAP, 0);
   add_entry(T_STR, 1, GD_STR_SPAWN, 0);

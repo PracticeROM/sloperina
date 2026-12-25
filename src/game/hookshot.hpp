@@ -29,14 +29,6 @@ inline constexpr std::array<HookshotWeaponInfo, 2> kHookshotWeapons{{
     {kHookshotKey, "hookshot"},
 }};
 
-namespace hsoff {
-inline constexpr u32 kRecStart = 0xA0;   // Vec3: where the shot started (Link's hand)
-inline constexpr u32 kRecTarget = 0xAC;  // Vec3: the aimed spot
-inline constexpr u32 kRecActive = 0xD8;
-inline constexpr u32 kRecState = 0xDE;
-inline constexpr u32 kRecReady = 0xE0;
-}  // namespace hsoff
-
 enum class HookshotRefKind : u8 {
   Empty = 0,
   Link = 1,

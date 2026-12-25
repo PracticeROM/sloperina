@@ -6,11 +6,13 @@
 
 #include "fakes/fake_fs.hpp"
 #include "features/saves/savebackup.hpp"
+#include "game/offsets.hpp"
 #include "platform/input.hpp"
 
 using namespace gz;
 using namespace gz::features;
 using namespace gz::features::caption_abi;
+using namespace gz::game::off;
 
 namespace {
 
@@ -50,7 +52,7 @@ i32 get32(const void* p, usize off) {
 u8* entry_of(int slot) {
   for (int i = 0; i < 6; ++i) {
     u8* e = g_entries[(slot >= 6 ? 6 : 0) + i];
-    if (get32(e, kCapEntrySlot) == slot % 6)
+    if (get32(e, kCapEntrySlot.off) == slot % 6)
       return e;
   }
   return nullptr;
@@ -77,9 +79,9 @@ bool stub_mapped(uptr a, usize n) noexcept {
 void stub_empty(uptr p) noexcept {
   assert(p == reinterpret_cast<uptr>(g_mgr));
   ++g_empty_calls;
-  g_mgr[kCapState] = 0;
+  g_mgr[kCapState.off] = 0;
   if (g_empty_clears_mq)  // as the 1.0.0 routine does
-    g_mgr[kCapMqMode] = 0;
+    g_mgr[kCapMqMode.off] = 0;
   for (int i = 0; i < 12; ++i)
     g_entries[i][0] = 0;
 }
@@ -92,7 +94,7 @@ void stub_request(uptr p) noexcept {
   assert(p == reinterpret_cast<uptr>(g_mgr));
   ++g_request_calls;
   if (g_reader_avail)
-    g_mgr[kCapRequest] |= 1u;
+    g_mgr[kCapRequest.off] |= 1u;
 }
 uptr stub_find_list() noexcept { return g_list_open ? reinterpret_cast<uptr>(g_screen_words) : 0; }
 uptr stub_find_confirm() noexcept {
@@ -103,7 +105,7 @@ void stub_hide(uptr p) noexcept {
   ++g_hide_calls;
 }
 bool stub_refresh() noexcept {
-  assert(g_mgr[kCapState] == kCapLoaded);
+  assert(g_mgr[kCapState.off] == kCapLoaded);
   ++g_refresh_calls;
   return true;
 }
@@ -145,16 +147,16 @@ void reset_case(CaptionReloader& cr, bool base_clears_mq, bool mq) {
       u8* e = reinterpret_cast<u8*>(g_entry_words[l * 6 + i]);
       g_entries[l * 6 + i] = e;
       e[0] = kCapEntryDone;
-      put32(e, kCapEntrySlot, kSlotAt[(i + l) % 6]);
+      put32(e, kCapEntrySlot.off, kSlotAt[(i + l) % 6]);
     }
-    put32(g_mgr, l ? kCapListN1 : kCapListN0, 6);
+    put32(g_mgr, l ? kCapListN1.off : kCapListN0.off, 6);
     const uptr p = reinterpret_cast<uptr>(&g_entries[l * 6]);
-    std::memcpy(g_mgr + (l ? kCapList1 : kCapList0), &p, 8);
+    std::memcpy(g_mgr + (l ? kCapList1.off : kCapList0.off), &p, 8);
   }
-  g_mgr[kCapState] = kCapLoaded;
-  g_mgr[kCapMqMode] = mq ? 1 : 0;
+  g_mgr[kCapState.off] = kCapLoaded;
+  g_mgr[kCapMqMode.off] = mq ? 1 : 0;
   const uptr list = reinterpret_cast<uptr>(&g_fake_list);
-  std::memcpy(reinterpret_cast<u8*>(g_screen_words) + kLoadListList, &list, 8);
+  std::memcpy(reinterpret_cast<u8*>(g_screen_words) + kLoadListList.off, &list, 8);
 
   cr.reset();
   cr.set_ops(&kOps);
@@ -170,8 +172,8 @@ void reset_case(CaptionReloader& cr, bool base_clears_mq, bool mq) {
 void finish_reading(CaptionReloader& cr) {
   for (int i = 0; i < 12; ++i)
     g_entries[i][0] = kCapEntryDone;
-  g_mgr[kCapState] = kCapLoaded;
-  g_mgr[kCapRequest] = 0;
+  g_mgr[kCapState.off] = kCapLoaded;
+  g_mgr[kCapRequest.off] = 0;
   cr.tick();
   assert(!cr.active() && !cr.holding_input() && g_notices == 1);
   assert(std::strcmp(g_last_notice, "the game's Load list now shows the restored save") == 0);
@@ -185,8 +187,8 @@ void test_build(bool base_clears_mq, bool mq) {
   cr.request(false, 0);
   cr.tick();
   assert(g_empty_calls == 1 && g_request_calls == 1 && cr.step() == CaptionReloader::Step::Reading);
-  assert(g_mgr[kCapMqMode] == (mq ? 1 : 0));
-  assert(get32(g_mgr, kCapLatest) == -1);
+  assert(g_mgr[kCapMqMode.off] == (mq ? 1 : 0));
+  assert(get32(g_mgr, kCapLatest.off) == -1);
   finish_reading(cr);
   assert(g_refresh_calls == 0);
 
@@ -203,7 +205,7 @@ void test_build(bool base_clears_mq, bool mq) {
   }
   cr.tick();
   assert(g_empty_calls == 1 && cr.step() == CaptionReloader::Step::Reading);
-  assert(g_mgr[kCapMqMode] == (mq ? 1 : 0));
+  assert(g_mgr[kCapMqMode.off] == (mq ? 1 : 0));
   finish_reading(cr);
   assert(g_refresh_calls == 1);
 
@@ -218,13 +220,13 @@ void test_build(bool base_clears_mq, bool mq) {
     if (slot != 1 && slot != 8)
       assert(entry_of(slot)[0] == kCapEntryDone);
   assert(g_entries[1][0] == kCapEntryDone);  // list position 1 holds slot_00
-  assert(g_mgr[kCapState] == 1 && (g_mgr[kCapRequest] & 1u) && g_mgr[kCapExists] == 0);
-  assert(get32(g_mgr, kCapLatest) == -1 && g_mgr[kCapMqMode] == (mq ? 1 : 0));
+  assert(g_mgr[kCapState.off] == 1 && (g_mgr[kCapRequest.off] & 1u) && g_mgr[kCapExists.off] == 0);
+  assert(get32(g_mgr, kCapLatest.off) == -1 && g_mgr[kCapMqMode.off] == (mq ? 1 : 0));
   finish_reading(cr);
 
   // A changed slot with no entry: the whole list instead.
   reset_case(cr, base_clears_mq, mq);
-  put32(g_entries[3], kCapEntrySlot, 9);
+  put32(g_entries[3], kCapEntrySlot.off, 9);
   cr.request(true, 1u << 1);
   cr.tick();
   assert(g_entry_calls == 0 && g_empty_calls == 1 && g_request_calls == 1);
@@ -237,10 +239,10 @@ void test_build(bool base_clears_mq, bool mq) {
   cr.tick();
   assert(g_empty_calls == 0);
   g_busy = false;
-  g_mgr[kCapState] = 3;
+  g_mgr[kCapState.off] = 3;
   cr.tick();
   assert(g_empty_calls == 0);
-  g_mgr[kCapState] = kCapLoaded;
+  g_mgr[kCapState.off] = kCapLoaded;
   g_entries[4][0] = 2;
   cr.tick();
   assert(g_empty_calls == 0);
@@ -274,7 +276,7 @@ void test_build(bool base_clears_mq, bool mq) {
 
   // State 0 counts as settled.
   reset_case(cr, base_clears_mq, mq);
-  g_mgr[kCapState] = 0;
+  g_mgr[kCapState.off] = 0;
   cr.request(false, 0);
   cr.tick();
   assert(g_empty_calls == 1 && cr.step() == CaptionReloader::Step::Reading);
@@ -295,8 +297,8 @@ void test_build(bool base_clears_mq, bool mq) {
   reset_case(cr, base_clears_mq, mq);
   cr.request(false, 0);
   cr.tick();
-  g_mgr[kCapState] = kCapLoaded;
-  g_mgr[kCapRequest] = 0;
+  g_mgr[kCapState.off] = kCapLoaded;
+  g_mgr[kCapRequest.off] = 0;
   cr.tick();
   assert(cr.active());
   finish_reading(cr);

@@ -20,6 +20,7 @@
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
 #include "game/link.hpp"
+#include "game/offsets.hpp"
 #include "game/phive.hpp"
 #include "platform/input.hpp"
 #include "platform/log.hpp"
@@ -28,15 +29,12 @@
 
 namespace gz::features {
 
+namespace off = game::off;
+
 namespace {
 
-constexpr usize kRecordPosSize = 24;
-constexpr usize kMotionSize = 48;
-constexpr usize kMotionWords = 12;
-constexpr usize kRecordSize = kRecordPosSize + kMotionSize;
-constexpr u32 kRecordRequestedVel = 0x24;  // (z, x, y) floats
-constexpr u32 kRecordTurn = 0x34;
-constexpr u32 kRecordCollidedVel = 0x3C;
+constexpr usize kMotionSize = off::kMotionRecSize - off::kMotionRecPosSize;
+constexpr usize kMotionWords = kMotionSize / 4;
 
 constexpr f64 kFollowTolerance = 3.0;
 constexpr f64 kRiseRamp = 0.35;
@@ -132,7 +130,7 @@ constinit LevitateFeature g_levitate{};
 bool LevitateFeature::record_at_follows_link(uptr addr) const noexcept {
   if (!addr || (addr & 7u) != 0)
     return false;
-  if (!is_mapped_rw(addr, kRecordSize))
+  if (!is_mapped_rw(addr, off::kMotionRecSize))
     return false;
   const auto drawn = game::link_drawn_pos();
   if (!drawn.has_value())
@@ -149,7 +147,7 @@ bool LevitateFeature::record_follows_link() const noexcept {
 
 uptr LevitateFeature::ensure_record() noexcept {
   const uptr current = game::cct_motion_record();
-  if (current == 0 || !is_mapped_rw(current, kRecordSize)) {
+  if (current == 0 || !is_mapped_rw(current, off::kMotionRecSize)) {
     record_ = 0;
     return 0;
   }
@@ -182,10 +180,13 @@ void LevitateFeature::write_record(uptr addr, f64 x, f64 y, f64 z, f32 vx, f32 v
   std::array<u8, kMotionSize> motion = kCapturedMotion;
   const std::array<f32, 3> velocity = {vz, vx, vy};
   const f32 no_turn = 0.0f;
-  std::memcpy(motion.data() + (kRecordRequestedVel - kRecordPosSize), velocity.data(), sizeof(velocity));
-  std::memcpy(motion.data() + (kRecordTurn - kRecordPosSize), &no_turn, sizeof(no_turn));
-  std::memcpy(motion.data() + (kRecordCollidedVel - kRecordPosSize), velocity.data(), sizeof(velocity));
-  std::memcpy(reinterpret_cast<void*>(addr + kRecordPosSize), motion.data(), sizeof(motion));
+  const auto put = [&]<typename T>(game::Field<T> f, const T& v) {
+    store_le(motion.data() + (f.off - off::kMotionRecPosSize), v);
+  };
+  put(off::kMotionRecRequestedVel, velocity);
+  put(off::kMotionRecTurn, no_turn);
+  put(off::kMotionRecCollidedVel, velocity);
+  std::memcpy(reinterpret_cast<void*>(addr + off::kMotionRecPosSize), motion.data(), sizeof(motion));
 }
 
 LinkRecordStatus LevitateFeature::record_status() noexcept {
@@ -195,7 +196,7 @@ LinkRecordStatus LevitateFeature::record_status() noexcept {
 bool LevitateFeature::record_turn(f64 radians) noexcept {
   if (!ensure_record() || !record_has_motion_)
     return false;
-  *reinterpret_cast<volatile f32*>(record_ + kRecordTurn) = static_cast<f32>(radians * 60.0);
+  *reinterpret_cast<volatile f32*>(record_ + off::kMotionRecTurn) = static_cast<f32>(radians * 60.0);
   return true;
 }
 
@@ -295,9 +296,9 @@ void LevitateFeature::drop() noexcept {
                          reset ? "queued" : "unavailable");
 
     if (record_ && record_has_motion_ && record_follows_link() &&
-        plausible_motion(record_ + kRecordPosSize)) {
-      *reinterpret_cast<volatile f32*>(record_ + 0x2C) = 0.0f;
-      *reinterpret_cast<volatile f32*>(record_ + 0x44) = 0.0f;
+        plausible_motion(record_ + off::kMotionRecPosSize)) {
+      *reinterpret_cast<volatile f32*>(record_ + off::kMotionRecRequestedVel + 8u) = 0.0f;
+      *reinterpret_cast<volatile f32*>(record_ + off::kMotionRecCollidedVel + 8u) = 0.0f;
     }
     moving_link_ = false;
   }
@@ -449,7 +450,7 @@ void LevitateFeature::float_step(f64 dt, bool menu_open) noexcept {
 
   bool cleared = true;
   for (usize i = 0; i < kMotionWords; ++i)
-    cleared &= reinterpret_cast<const volatile u32*>(record_ + kRecordPosSize)[i] == 0;
+    cleared &= reinterpret_cast<const volatile u32*>(record_ + off::kMotionRecPosSize)[i] == 0;
   write_record(record_, pos_x_, pos_y_, pos_z_, static_cast<f32>(vel_x_), static_cast<f32>(vel_y_),
                static_cast<f32>(vel_z_), record_has_motion_ && cleared);
 
@@ -511,7 +512,7 @@ void LevitateFeature::walls_stop() noexcept {
 
 void LevitateFeature::walls_step(f64 dt, bool double_speed) noexcept {
   auto* pos = reinterpret_cast<volatile f64*>(record_);
-  const auto* requested = reinterpret_cast<const volatile f32*>(record_ + kRecordRequestedVel);
+  const auto* requested = reinterpret_cast<const volatile f32*>(record_ + off::kMotionRecRequestedVel);
   f64 cx = pos[0];
   f64 cz = pos[2];
   const Vec3 drawn = game::link_drawn_pos().value_or(Vec3{});
@@ -730,7 +731,7 @@ void LevitateFeature::on_frame(bool menu_open) noexcept {
   handle_toggle(menu_open);
 
   const uptr current = game::cct_motion_record();
-  const bool current_ok = current != 0 && is_mapped_rw(current, kRecordSize);
+  const bool current_ok = current != 0 && is_mapped_rw(current, off::kMotionRecSize);
   const bool mapped = record_ != 0 && current == record_ && current_ok;
   const bool moved_away = record_ != 0 && current_ok && current != record_;
   if (record_ && (!mapped || moved_away ||

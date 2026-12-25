@@ -44,7 +44,7 @@ struct SafetyAddresses {
 std::optional<SafetyState> read_safety_state(platform::IMemory& mem, uptr main_base,
                                              const BuildOffsets& build) noexcept;
 
-// Returns addresses of flags (+0x50) and name_hash (+0x54) for debug > memory.
+// Returns addresses of flags (off::kSafetyFlags) and name_hash (off::kSafetyNameHash) for debug > memory.
 std::optional<SafetyAddresses> safety_addresses() noexcept;
 
 // Looks up one of the 28 RSDB GameSafetySetting names by MurmurHash3_32 hash.

@@ -13,6 +13,7 @@
 #include "core/types.hpp"
 #include "game/hookshot.hpp"
 #include "game/link.hpp"
+#include "game/offsets.hpp"
 #include "game/world.hpp"
 #include "platform/fs.hpp"
 #include "platform/memory.hpp"
@@ -35,6 +36,19 @@ bool write_pod(platform::IMemory& mem, uptr addr, const T& v) noexcept {
   return mem.write_bytes(addr, bytes_of(v)).has_value();
 }
 
+// The same copies at base + field, of a value the field's size (e.g. a std::array for a Vec3 field).
+template <typename T, typename F>
+  requires(sizeof(T) == sizeof(F))
+bool read_pod(platform::IMemory& mem, uptr base, game::Field<F> f, T& out) noexcept {
+  return read_pod(mem, base + f, out);
+}
+
+template <typename T, typename F>
+  requires(sizeof(T) == sizeof(F))
+bool write_pod(platform::IMemory& mem, uptr base, game::Field<F> f, const T& v) noexcept {
+  return write_pod(mem, base + f, v);
+}
+
 // Plausible world-space coordinates (rejects NaN and absurd magnitudes).
 inline bool finite_coord(f32 v) noexcept { return v == v && v > -1e9f && v < 1e9f; }
 
@@ -55,13 +69,13 @@ inline constexpr usize kMemfileBbPoolMax = 128u << 10;
 inline constexpr usize kHeldNameLen = 64;
 inline constexpr usize kHeldBbMax = 4096;
 
-inline constexpr usize kCameraBytes = 0x914u - 0x450u;
+inline constexpr usize kCameraBytes = game::off::kCamStateEnd - game::off::kCamStateBegin.off;
 inline constexpr usize kCameraCompHead = 0x2F0u;
 inline constexpr usize kCameraTurnBytes = 0x60u;
 inline constexpr usize kCameraActionsMax = 16;
 inline constexpr usize kActionBytes = 0x200u;
 
-inline constexpr usize kSavePosSlotBytes = 0x14u;
+inline constexpr usize kSavePosSlotBytes = game::off::kAutoSaveSlotSize;
 inline constexpr usize kPlayerRestartBytes = 0x2Cu;
 inline constexpr u32 kGdSaveMagic = 0x01020304u;
 inline constexpr u32 kGdMaxSaveBuf = 4u << 20;

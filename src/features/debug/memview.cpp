@@ -16,6 +16,7 @@
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
 #include "game/link.hpp"
+#include "game/offsets.hpp"
 #include "platform/log.hpp"
 #include "render/ui_frame.hpp"
 
@@ -43,9 +44,6 @@ constexpr std::array<WatchType, 5> kViewWatch = {
 constexpr std::array<std::string_view, 2> kArrowHints = {
     {"L: scroll up a row (held: keeps going)", "L: scroll down a row (held: keeps going)"}};
 
-// Link's status object: [[link + 8] + 0x6A0].
-constexpr uptr kActorStatePtr = 0x8;
-constexpr uptr kStateParamsPtr = 0x6A0;
 
 uptr at_main() noexcept {
   const auto env = game::active_env();
@@ -64,10 +62,10 @@ uptr at_status() noexcept {
   const uptr link = game::link_actor();
   if (!env.valid() || !link)
     return 0;
-  const auto state = env.mem->read_ptr(link + kActorStatePtr);
+  const auto state = env.read_opt(link, game::off::kActorStatus);
   if (!state || !*state)
     return 0;
-  const auto params = env.mem->read_ptr(*state + kStateParamsPtr);
+  const auto params = env.read_opt(*state, game::off::kStatusLife);
   return params ? *params : 0;
 }
 

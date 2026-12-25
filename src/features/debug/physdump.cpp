@@ -21,18 +21,10 @@ namespace gz::features {
 
 namespace {
 
-constexpr u32 kBodySize = 0xC0u;
-constexpr u32 kBodiesPerBlock = 42u;
 constexpr u32 kMaxBodies = 16384u;
 constexpr usize kSeenSlots = 16384u;
 constexpr u32 kRecordMax = 0x2000u;  // the largest record: a motion block, a shape
 
-// The physics manager -> the holder of its two worlds -> each world, its bodies and its motions.
-constexpr u32 kMgrWorlds = 0xC0, kWorldsWrap = 0xC8, kWrapWorld = 0xE0;
-constexpr u32 kWorldBodyBlocks = 0x48, kWorldBodyCapacity = 0x130;
-constexpr u32 kWorldMotionBlocks = 0x708, kWorldMotionCapacity = 0x798;
-constexpr u32 kBodyShape = 0x78, kBodyOwner = 0xB8;
-constexpr u32 kShapeSize = 0x8;
 
 enum Tag : u32 {
   kTagMgr = 1,
@@ -72,8 +64,7 @@ bool mapped(uptr p, usize size) noexcept {
 }
 
 uptr rd(uptr p, usize o) noexcept { return p ? game::read_or<uptr>(game::active_env().mem, p + o) : 0; }
-
-std::optional<u32> rd32(uptr p) noexcept { return game::read_opt<u32>(game::active_env().mem, p); }
+uptr rd(uptr p, game::Field<uptr> f) noexcept { return p ? game::read_or(game::active_env().mem, p, f) : 0; }
 
 // False if seen before.
 bool mark(uptr p) noexcept {
@@ -127,36 +118,39 @@ void dump_world(uptr world) noexcept {
   if (!game::plausible_heap_ptr(world))
     return;
   put(world, 0x1000, kTagWorld);
-  const auto cap = rd32(world + kWorldBodyCapacity);
+  auto* const mem = game::active_env().mem;
+  const auto cap = game::read_opt(mem, world, game::off::kHknpWorldBodyCap);
   if (!cap || *cap > kMaxBodies)
     return;
-  const uptr blocks = rd(world, kWorldBodyBlocks);
-  const u32 n_blocks = (*cap + kBodiesPerBlock - 1) / kBodiesPerBlock;
+  const uptr blocks = rd(world, game::off::kHknpWorldBodies);
+  const u32 n_blocks = (*cap + game::off::kHknpBodiesPerBlock - 1) / game::off::kHknpBodiesPerBlock;
   put(blocks, n_blocks * 8, kTagBlocks);
   for (u32 b = 0; b < n_blocks; ++b) {
     const uptr block = rd(blocks, b * 8u);
     if (!game::plausible_heap_ptr(block))
       continue;
-    put(block, kBodiesPerBlock * kBodySize, kTagBlock);
-    for (u32 i = 0; i < kBodiesPerBlock; ++i) {
-      const uptr body = block + i * kBodySize;
-      const uptr shape = rd(body, kBodyShape);
-      const auto shape_size = game::plausible_heap_ptr(shape) ? rd32(shape + kShapeSize) : std::nullopt;
+    put(block, game::off::kHknpBodiesPerBlock * game::off::kHknpBodySize, kTagBlock);
+    for (u32 i = 0; i < game::off::kHknpBodiesPerBlock; ++i) {
+      const uptr body = block + i * game::off::kHknpBodySize;
+      const uptr shape = rd(body, game::off::kHknpBodyShape);
+      const auto shape_size =
+          game::plausible_heap_ptr(shape) ? game::read_opt(mem, shape, game::off::kShapeSize) : std::nullopt;
       if (shape_size && *shape_size >= 0x80 && *shape_size <= 0x2000)
         put(shape, *shape_size, kTagL3);
-      for (u32 o = 0; o < kBodySize; o += 8) {
+      for (u32 o = 0; o < game::off::kHknpBodySize; o += 8) {
         const uptr q = rd(body, o);
         if (game::plausible_heap_ptr(q))
-          put_tree(q, 0x180, kTagL1, o == kBodyOwner ? 2 : 1, 0x100);
+          put_tree(q, 0x180, kTagL1, o == game::off::kHknpBodyOwner.off ? 2 : 1, 0x100);
       }
     }
   }
-  if (const auto motion_cap = rd32(world + kWorldMotionCapacity); motion_cap && *motion_cap < 65536) {
-    const uptr mblocks = rd(world, kWorldMotionBlocks);
+  const auto motion_cap = game::read_opt(mem, world, game::off::kHknpWorldMotionCap);
+  if (motion_cap && *motion_cap < 65536) {
+    const uptr mblocks = rd(world, game::off::kHknpWorldMotions);
     const u32 n = (*motion_cap + 63) / 64;
     put(mblocks, n * 8, kTagMotions);
     for (u32 b = 0; b < n; ++b)
-      put(rd(mblocks, b * 8u), 64 * 0x80, kTagMotionBlock);
+      put(rd(mblocks, b * 8u), game::off::kHknpMotionsPerBlock * game::off::kHknpMotionSize, kTagMotionBlock);
   }
 }
 
@@ -187,12 +181,12 @@ bool PhysDumpFeature::dump(std::string_view name, int& records, i64& bytes) noex
   const uptr holder = rd(env.main_base + env.build->phive_mgr_ptr, 0);
   const uptr mgr = holder ? rd(holder, 0) : 0;
   put(mgr, 0x200, kTagMgr);
-  const uptr pworld = rd(mgr, kMgrWorlds);
+  const uptr pworld = rd(mgr, game::off::kPhiveMgrWorlds);
   put(pworld, 0x200, kTagMgr);
-  for (usize w = 0; w < 2; ++w) {
-    const uptr wrap = rd(pworld, kWorldsWrap + w * 8);
+  for (u32 w = 0; w < 2; ++w) {
+    const uptr wrap = rd(pworld, game::off::kPhiveWorldsWrap[w]);
     put(wrap, 0x200, kTagMgr);
-    dump_world(rd(wrap, kWrapWorld));
+    dump_world(rd(wrap, game::off::kPhiveWrapWorld));
   }
   // The actors: each one's head and components, Link's marked.
   const uptr link = game::link_actor();

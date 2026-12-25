@@ -42,7 +42,7 @@ bool cct_body_add_vertical_velocity(uptr body, f32 dy, Vec3* before = nullptr) n
 std::optional<bool> cct_on_ground(uptr expected_actor) noexcept;
 bool cct_clear_fall_distance(uptr expected_actor) noexcept;
 
-// Link's live Havok motion record (hknpMotion + 0x10: position doubles + 48-byte motion state).
+// Link's live Havok motion record (hknpMotion + off::kHknpMotionRecord: position doubles, then the motion state).
 uptr cct_motion_record() noexcept;
 
 // Havok world traversal helpers (world_idx: 0 = entities, 1 = sensors).

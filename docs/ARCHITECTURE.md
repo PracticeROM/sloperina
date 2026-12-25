@@ -122,7 +122,7 @@ src/
 │   ├── env.hpp / env.cpp         # GameEnv (IMemory*, main_base, BuildOffsets*, call/singleton/virtual_fn/has_vtable/read_cstr,
 │   │                             # read_opt/read_or/read_ptr, follow/follow_main/read_at pointer chains), active_env(),
 │   │                             # call_game<Sig>(), scene_components() (current scene component table)
-│   ├── offsets.hpp               # gz::game::off: struct-member offsets identical in every build (actor, components, probe)
+│   ├── offsets.hpp               # gz::game::off: offsets inside game objects (members, strides, sizes, vtable slots), identical in every build
 │   ├── world.hpp / .cpp          # WorldManager singleton & clock: time of day get/set
 │   ├── patch_abi.hpp             # Shared IPS patch magic/version & lock/patch bit constants
 │   ├── romfs.hpp / romfs.cpp     # Reading "content:" RomFS files & SARC archive lookup

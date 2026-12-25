@@ -1,6 +1,7 @@
 #include "features/views/savepos.hpp"
 
 #include <array>
+#include <bit>
 #include <cmath>
 #include <optional>
 
@@ -14,8 +15,8 @@
 #include "render/overlay3d.hpp"
 #include "render/overlay_palette.hpp"
 
-// AutoSaveMgr is entry 12 of the current scene's components. It holds two slots: B (+0x178), which
-// Link's restart point is handed on to, and A (+0x198), which wins when it is valid. Each frame the
+// AutoSaveMgr is one of the current scene's components. It holds two slots: B, which Link's restart
+// point is handed on to, and A, which wins when it is valid. Each frame the
 // game copies the winner to PlayerStatus.SavePos, and a save stores that. Each is drawn as a ring
 // on the ground, an arrow the way Link will face and a pole; the one a save keeps has a cross on
 // its pole.
@@ -32,10 +33,8 @@ namespace {
 
 enum Slot : usize { kSlotA, kSlotB, kSlots };
 
-constexpr u32 kSceneAutoSave = 12;
-constexpr std::array<u32, kSlots> kSlotOffset = {0x198u, 0x178u};
-constexpr u32 kSlotSize = 0x14u;  // f32 yaw, f32 x, y, z, u8 valid
-constexpr u32 kSlotValid = 0x10u;
+constexpr std::array<game::Field<game::Bytes>, kSlots> kSlotOffset = {game::off::kAutoSaveSlotA,
+                                                                      game::off::kAutoSaveSlotB};
 
 constexpr f32 kLineW = 2.4f;
 constexpr f32 kRingR = 0.4f;
@@ -51,17 +50,9 @@ constexpr u32 kSearchGap = 4;      // frames between searches while SavePos move
 constexpr u32 kSearchRefresh = 60; // and while it doesn't and he's on it
 constexpr f32 kOnPoint = 0.15f;    // Link this close to the point stands on it, as on a load
 constexpr f32 kOcarinaPole = 1.0f;
-constexpr u32 kActorPos = 0x31Cu;
 
-// What the restart point update reads: Link's player component is [[actor+0x270]+0x358].
-constexpr u32 kComponentsPlayer = 0x358u;
-constexpr u32 kComponentsBody = 0x3A8u;  // +0x38 == 1: standing on a body
-constexpr u32 kActorFacingX = 0x330u;
-constexpr u32 kActorFacingZ = 0x348u;
-constexpr u32 kPlayerGround = 0x13D0u;
-constexpr u32 kPlayerForced = 0x1948u;   // f32, NaN unless an area sensor forces the point
+// What the restart point update reads.
 constexpr u32 kNanBits = 0x7FC00000u;
-constexpr u32 kEventRunning = 0x68u;     // [main+event_state_ptr] +this
 
 constexpr u32 kGroundStanding = 1u << 2;
 constexpr u32 kGroundNoValidNear = 1u << 24;
@@ -107,11 +98,11 @@ uptr autosave_mgr(const game::GameEnv& env) noexcept {
     return g.cached_mgr;
   g.cached_scene = comps->scene;
   g.cached_mgr = 0;
-  const uptr m = comps->at(env, kSceneAutoSave);
+  const uptr m = comps->at(env, game::off::kSceneAutoSave);
   if (env.has_vtable(m, env.build->vt_autosave)) {
     g.cached_mgr = m;
     platform::log_printf("save position: AutoSaveMgr %#lx (scene entry %u)",
-                         static_cast<unsigned long>(m), static_cast<unsigned>(kSceneAutoSave));
+                         static_cast<unsigned long>(m), static_cast<unsigned>(game::off::kSceneAutoSave));
   }
   return g.cached_mgr;
 }
@@ -119,14 +110,14 @@ uptr autosave_mgr(const game::GameEnv& env) noexcept {
 bool read_slots(const game::GameEnv& env, std::array<SlotPos, kSlots>& slots) noexcept {
   const uptr mgr = autosave_mgr(env);
   if (!mgr || !env.mem->is_mapped(mgr + kSlotOffset[kSlotB],
-                                  kSlotOffset[kSlotA] + kSlotSize - kSlotOffset[kSlotB],
+                                  kSlotOffset[kSlotA].off + game::off::kAutoSaveSlotSize - kSlotOffset[kSlotB].off,
                                   platform::MemPerm::Read))
     return false;
   for (usize s = 0; s < kSlots; ++s) {
     const uptr at = mgr + kSlotOffset[s];
-    slots[s].yaw = env.read_or<f32>(at);
-    slots[s].pos = env.read_or<Vec3>(at + 4u);
-    slots[s].valid = env.read_or<u8>(at + kSlotValid) != 0;
+    slots[s].yaw = env.read_or(at, game::off::kAutoSaveSlotYaw);
+    slots[s].pos = env.read_or(at, game::off::kAutoSaveSlotPos);
+    slots[s].valid = env.read_or(at, game::off::kAutoSaveSlotValid) != 0;
   }
   return true;
 }
@@ -205,7 +196,7 @@ void run_search(const game::GameEnv& env, Search& s, uptr actor, Vec3 from, bool
 // every kSearchRefresh frames).
 void update_search(const game::GameEnv& env, Search& s, Vec3 from) noexcept {
   const uptr actor = game::link_actor();
-  const auto link = actor ? env.read_opt<Vec3>(actor + kActorPos) : std::nullopt;
+  const auto link = actor ? env.read_opt(actor, game::off::kActorPos) : std::nullopt;
   if (!link) {
     s.done = false;
     return;
@@ -228,24 +219,24 @@ void load_marker(render::Overlay3D& ov, const Search& s, u32 rgb) noexcept {
 
 // --- where the ocarina would put slot B ------------------------------------------------------
 
-// Link's state id ([[components+0x188]+0x1C0] +0x28, or +0x4C when that is 0x11A), or -1.
+// Link's state id (his main action's verb, or its id when the verb is 0x11A), or -1.
 int link_state(const game::GameEnv& env, uptr components) noexcept {
-  const uptr holder = env.read_ptr(components + 0x188u);
-  const uptr state = holder ? env.read_ptr(holder + 0x1C0u) : 0;
-  auto id = state ? env.read_opt<u32>(state + 0x28u) : std::nullopt;
+  const uptr holder = env.read_ptr(components, game::off::kCompBsa);
+  const uptr state = holder ? env.read_ptr(holder, game::off::kBsaActionSlots) : 0;
+  auto id = state ? env.read_opt(state, game::off::kActionVerb) : std::nullopt;
   if (id && *id == 0x11Au)
-    id = env.read_opt<u32>(state + 0x4Cu);
+    return env.read_or(state, game::off::kActionId, -1);
   return id ? static_cast<int>(*id) : -1;
 }
 
 bool standing_on_body(const game::GameEnv& env, uptr components) noexcept {
-  const uptr body = env.read_ptr(components + kComponentsBody);
-  return body && env.read_or<u32>(body + 0x38u) == 1u;
+  const uptr body = env.read_ptr(components, game::off::kCompBody);
+  return body && env.read_or(body, game::off::kBodyStanding) == 1u;
 }
 
 bool event_running(const game::GameEnv& env) noexcept {
   const uptr events = env.read_ptr(env.main_base + env.build->event_state_ptr);
-  return !events || env.read_ptr(events + kEventRunning) != 0;
+  return !events || env.read_ptr(events, game::off::kEventStateRunning) != 0;
 }
 
 bool state_holds_point(int state) noexcept {
@@ -255,12 +246,12 @@ bool state_holds_point(int state) noexcept {
 
 // The game would move the restart point to Link now but for the ground not being valid.
 bool only_ground_holds_point(const game::GameEnv& env, uptr components, u32 ground,
-                             u32 forced) noexcept {
+                             f32 forced) noexcept {
   if (!(ground & (kGroundNoValidNear | kGroundMarkedNotKept)))
     return false;
   if (!(ground & kGroundStanding) || (ground & kGroundHoldsOtherwise))
     return false;
-  if (forced != kNanBits)
+  if (std::bit_cast<u32>(forced) != kNanBits)
     return false;
   return !event_running(env) && !standing_on_body(env, components) &&
          !state_holds_point(link_state(env, components));
@@ -269,15 +260,15 @@ bool only_ground_holds_point(const game::GameEnv& env, uptr components, u32 grou
 void note_ocarina(const game::GameEnv& env) noexcept {
   g.ocarina_shown = false;
   const uptr actor = game::link_actor();
-  const uptr components = actor ? env.read_ptr(actor + game::off::kActorComponents) : 0;
-  const uptr player = components ? env.read_ptr(components + kComponentsPlayer) : 0;
+  const uptr components = actor ? env.read_ptr(actor, game::off::kActorComponents) : 0;
+  const uptr player = components ? env.read_ptr(components, game::off::kCompPlayer) : 0;
   if (!player)
     return;
-  const auto ground = env.read_opt<u32>(player + kPlayerGround);
-  const auto forced = env.read_opt<u32>(player + kPlayerForced);
-  const auto pos = env.read_opt<Vec3>(actor + kActorPos);
-  const auto fx = env.read_opt<f32>(actor + kActorFacingX);
-  const auto fz = env.read_opt<f32>(actor + kActorFacingZ);
+  const auto ground = env.read_opt(player, game::off::kPlayerOnGround);
+  const auto forced = env.read_opt(player, game::off::kPlayerForcedRestart);
+  const auto pos = env.read_opt(actor, game::off::kActorPos);
+  const auto fx = env.read_opt(actor, game::off::kActorFacingX);
+  const auto fz = env.read_opt(actor, game::off::kActorFacingZ);
   if (!ground || !forced || !pos || !fx || !fz ||
       !only_ground_holds_point(env, components, *ground, *forced))
     return;
@@ -337,7 +328,6 @@ void here_text(StringSink& out) noexcept {
 constinit SavePosFeature g_savepos{};
 
 bool savepos_link_state(FixedString<48>& out) noexcept {
-  constexpr u32 kLinkState = 0x1DC;
   out.clear();
   const auto& env = game::active_env();
   const uptr mgr = env ? autosave_mgr(env) : 0;
@@ -345,7 +335,7 @@ bool savepos_link_state(FixedString<48>& out) noexcept {
     return false;
   FixedString<48> text{};
   for (usize i = 0; i < 32; ++i) {
-    const auto c = env.mem->read<char>(mgr + kLinkState + i);
+    const auto c = env.mem->read<char>(mgr + game::off::kAutoSaveLinkState + i);
     if (!c || *c < 0x21 || *c > 0x7E) {
       if (c && *c == 0 && i > 0) {
         out = text;

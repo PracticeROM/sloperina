@@ -18,6 +18,7 @@
 #include "core/string.hpp"
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
+#include "game/offsets.hpp"
 #include "game/pouch.hpp"
 #include "game/save_commit.hpp"
 #include "platform/fs.hpp"
@@ -27,6 +28,8 @@
 #include "render/ui_frame.hpp"
 
 namespace gz::features {
+
+namespace off = game::off;
 
 namespace {
 
@@ -594,8 +597,8 @@ void CaptionReloader::stop(const char* how) noexcept {
 
 i32 CaptionReloader::list_entries(const u8* m, int l, i32 max_n,
                                   const u8* const*& entries) const noexcept {
-  const i32 n = load_le<i32>(m + (l ? caption_abi::kCapListN1 : caption_abi::kCapListN0));
-  const uptr list = load_le<uptr>(m + (l ? caption_abi::kCapList1 : caption_abi::kCapList0));
+  const i32 n = game::load(m, l ? off::kCapListN1 : off::kCapListN0);
+  const uptr list = game::load(m, l ? off::kCapList1 : off::kCapList0);
   entries = reinterpret_cast<const u8* const*>(list);
   if (n < 0 || n > max_n || (n && !ops_->is_mapped(list, static_cast<usize>(n) * 8u)))
     return -1;
@@ -604,7 +607,7 @@ i32 CaptionReloader::list_entries(const u8* m, int l, i32 max_n,
 
 // What the game's WaitCaptionMgrStable waits for: empty, or loaded with every entry done.
 bool CaptionReloader::captions_settled(const u8* m) const noexcept {
-  const u8 state = m[caption_abi::kCapState];
+  const u8 state = game::load(m, off::kCapState);
   if (state == 0)
     return true;
   if (state != caption_abi::kCapLoaded)
@@ -616,7 +619,7 @@ bool CaptionReloader::captions_settled(const u8* m) const noexcept {
       return false;
     for (i32 i = 0; i < n; ++i) {
       const uptr e = reinterpret_cast<uptr>(entries[i]);
-      if (!e || !ops_->is_mapped(e, 4) || entries[i][0] != caption_abi::kCapEntryDone)
+      if (!e || !ops_->is_mapped(e, 4) || game::load(entries[i], off::kCapEntryState) != caption_abi::kCapEntryDone)
         return false;
     }
   }
@@ -637,9 +640,9 @@ uptr CaptionReloader::open_load_list() const noexcept {
   const uptr screen = ops_->find_load_list();
   if (!screen || ops_->find_confirm())
     return 0;
-  if (!ops_->is_mapped(screen + caption_abi::kLoadListList, 8))
+  if (!ops_->is_mapped(screen + off::kLoadListList, 8))
     return 0;
-  return load_le<uptr>(reinterpret_cast<const u8*>(screen + caption_abi::kLoadListList)) ? screen
+  return game::load(reinterpret_cast<const u8*>(screen), off::kLoadListList) ? screen
                                                                                          : 0;
 }
 
@@ -660,13 +663,13 @@ void CaptionReloader::time_reading(const u8* m) noexcept {
     for (i32 i = 0; i < n && k < kTimedEntries; ++i, ++k) {
       const uptr e = reinterpret_cast<uptr>(entries[i]);
       if (entry_done_at_[k] < 0 && e && ops_->is_mapped(e, 4) &&
-          entries[i][0] == caption_abi::kCapEntryDone)
+          game::load(entries[i], off::kCapEntryState) == caption_abi::kCapEntryDone)
         entry_done_at_[k] = static_cast<i16>(frames_);
     }
   }
-  if (sorting_at_ < 0 && m[caption_abi::kCapState] == 2)
+  if (sorting_at_ < 0 && game::load(m, off::kCapState) == 2)
     sorting_at_ = static_cast<i16>(frames_);
-  if (loaded_at_ < 0 && m[caption_abi::kCapState] == caption_abi::kCapLoaded)
+  if (loaded_at_ < 0 && game::load(m, off::kCapState) == caption_abi::kCapLoaded)
     loaded_at_ = static_cast<i16>(frames_);
 }
 
@@ -682,14 +685,14 @@ void CaptionReloader::log_timing() const noexcept {
 // isn't done); false (nothing changed) if that can't be done: the whole list then.
 bool CaptionReloader::start_partial(u8* m) noexcept {
   if (!changed_known_ || !ops_->has_empty_entry() ||
-      m[caption_abi::kCapState] != caption_abi::kCapLoaded)
+      game::load(m, off::kCapState) != caption_abi::kCapLoaded)
     return false;
   std::array<uptr, kCaptionSlots> entry{};
   for (u32 slot = 0; slot < kCaptionSlots; ++slot) {
     if (!(changed_slots_ & (1u << slot)))
       continue;
-    // The list's entry for that slot: by the slot it holds (+0x04), as the lists are sorted once
-    // read.
+    // The list's entry for that slot: by the slot it holds (kCapEntrySlot), as the lists are sorted
+    // once read.
     const int list = slot >= kCaptionSlots / 2;
     const i32 index = static_cast<i32>(slot % (kCaptionSlots / 2));
     const u8* const* entries = nullptr;
@@ -698,8 +701,8 @@ bool CaptionReloader::start_partial(u8* m) noexcept {
       return false;
     for (i32 i = 0; i < n && !entry[slot]; ++i) {
       const uptr e = reinterpret_cast<uptr>(entries[i]);
-      if (e && ops_->is_mapped(e, caption_abi::kCapEntrySize) &&
-          load_le<i32>(entries[i] + caption_abi::kCapEntrySlot) == index)
+      if (e && ops_->is_mapped(e, off::kCapEntrySize) &&
+          game::load(entries[i], off::kCapEntrySlot) == index)
         entry[slot] = e;
     }
     if (!entry[slot])
@@ -713,10 +716,10 @@ bool CaptionReloader::start_partial(u8* m) noexcept {
                               slot >= kCaptionSlots / 2);
     ++read;
   }
-  m[caption_abi::kCapExists] = 0;                  // set again as the entries are gone through
-  store_le<i32>(m + caption_abi::kCapLatest, -1);  // the newest restored save is the latest
-  m[caption_abi::kCapRequest] |= 1u;               // as a request leaves it (state 2 clears it)
-  m[caption_abi::kCapState] = 1;                   // reading
+  game::store(m, off::kCapExists, 0);   // set again as the entries are gone through
+  game::store(m, off::kCapLatest, -1);  // the newest restored save is the latest
+  game::store(m, off::kCapRequest, game::load(m, off::kCapRequest) | 1u);  // as a request leaves it (state 2 clears it)
+  game::store(m, off::kCapState, 1);    // reading
   step_ = Step::Reading;
   start_timing();
   ops_->log("save restore: the game's Load list: %d changed slot(s) being read again (mask %03x)",
@@ -729,10 +732,10 @@ void CaptionReloader::start_reading(u8* m) noexcept {
   if (start_partial(m))
     return;
   // The 1.0.0 empty routine also clears the list's Master Quest selector: kept, as 1.1.1 does.
-  const u8 mq_mode = m[caption_abi::kCapMqMode];
+  const u8 mq_mode = game::load(m, off::kCapMqMode);
   ops_->caption_empty(reinterpret_cast<uptr>(m));  // every entry emptied: state 0, for the request
-  m[caption_abi::kCapMqMode] = mq_mode;
-  store_le<i32>(m + caption_abi::kCapLatest, -1);  // the newest restored save is the latest
+  game::store(m, off::kCapMqMode, mq_mode);
+  game::store(m, off::kCapLatest, -1);  // the newest restored save is the latest
   step_ = Step::Asking;
   start_timing();
 }
@@ -742,7 +745,7 @@ void CaptionReloader::tick() noexcept {
     return;
   ++frames_;
   const uptr mgr = ops_->caption_mgr();
-  if (!mgr || !ops_->is_mapped(mgr, caption_abi::kCapSize)) {
+  if (!mgr || !ops_->is_mapped(mgr, off::kCapSize)) {
     stop("wasn't reloaded: its CaptionMgr wasn't found");  // not menu text
     ops_->notice("restart the game to see the restored save in its Load screen");
     return;
@@ -750,8 +753,8 @@ void CaptionReloader::tick() noexcept {
   auto* m = reinterpret_cast<u8*>(mgr);
   if (frames_ > caption_abi::kReloadGiveUpFrames) {
     ops_->log("save restore: CaptionMgr state %u, request %u",
-              static_cast<unsigned>(m[caption_abi::kCapState]),
-              static_cast<unsigned>(m[caption_abi::kCapRequest]));
+              static_cast<unsigned>(game::load(m, off::kCapState)),
+              static_cast<unsigned>(game::load(m, off::kCapRequest)));
     stop("didn't reload in time");  // not menu text
     ops_->notice("restart the game to see the restored save in its Load screen");
     return;
@@ -763,7 +766,7 @@ void CaptionReloader::tick() noexcept {
       frames_ = 0;
     if (ops_->copy_busy() || !captions_settled(m))
       return;
-    if (changed_known_ && !changed_slots_ && m[caption_abi::kCapState] == caption_abi::kCapLoaded) {
+    if (changed_known_ && !changed_slots_ && game::load(m, off::kCapState) == caption_abi::kCapLoaded) {
       stop("needn't be read again: no slot's caption changed");  // not menu text
       return;
     }
@@ -772,7 +775,7 @@ void CaptionReloader::tick() noexcept {
       if (!screen)
         return;  // the Save list, a save, game over, "Load this save?": once it's gone
       ops_->hide_load_rows(
-          load_le<uptr>(reinterpret_cast<const u8*>(screen + caption_abi::kLoadListList)));
+          game::load(reinterpret_cast<const u8*>(screen), off::kLoadListList));
       hold_input_ = true;
       in_place_ = true;
       hidden_frames_ = 0;
@@ -789,14 +792,14 @@ void CaptionReloader::tick() noexcept {
   }
   if (step_ == Step::Asking) {  // until the game's own request takes (its save reader free)
     ops_->caption_request(mgr);
-    if (!(m[caption_abi::kCapRequest] & 1u))
+    if (!(game::load(m, off::kCapRequest) & 1u))
       return;
     ops_->log("save restore: the game's Load list is being read again");
     step_ = Step::Reading;
     return;
   }
   time_reading(m);
-  if (m[caption_abi::kCapState] == caption_abi::kCapLoaded && captions_settled(m)) {
+  if (game::load(m, off::kCapState) == caption_abi::kCapLoaded && captions_settled(m)) {
     log_timing();
     if (in_place_) {  // its rows back, bound to the new captions (if it's still open)
       const bool refreshed = open_load_list() && ops_->refresh_load_list();

@@ -9,6 +9,7 @@
 #include "features/views/drownview.hpp"
 #include "game/actors.hpp"
 #include "game/env.hpp"
+#include "game/offsets.hpp"
 #include "game/patch_abi.hpp"
 #include "game/phive.hpp"
 #include "platform/log.hpp"
@@ -16,6 +17,8 @@
 #include "render/overlay_palette.hpp"
 
 namespace gz::features {
+
+namespace off = game::off;
 
 // While the slot is set, the stub calls trail_step for every character body's every substep
 // (maybe on a physics thread). It is set while a switched-on cucco fades out or is hidden after
@@ -44,15 +47,7 @@ constexpr f32 kNormalLen = 0.25f;
 constexpr usize kMaxContacts = 32;
 constexpr f32 kTargetR = 0.25f;
 
-constexpr u32 kWorldBodyBlocks = 0x48;
-constexpr u32 kWorldBodyCapacity = 0x130;
-constexpr u32 kBodySize = 0xC0;
-constexpr u32 kBodiesPerBlock = 42;
 constexpr u32 kMaxBodies = 20000;
-constexpr u32 kBodyPos = 0x30;
-constexpr u32 kBodyMotion = 0x80;
-constexpr u32 kBodyOwner = 0xB8;
-constexpr u32 kOwnerActor = 0x108;
 
 constexpr u32 kEven = 0xFFFF8C1Au;    // orange: the trail's frames 1, 3, 5...
 constexpr u32 kOdd = 0xFF33D9FFu;     // cyan: its frames 2, 4, 6...
@@ -119,7 +114,7 @@ struct Local {
 
 constinit Shared s{};
 constinit Local l{};
-constinit std::array<u8, kBodiesPerBlock * kBodySize> g_block{};
+constinit std::array<u8, off::kHknpBodiesPerBlock * off::kHknpBodySize> g_block{};
 
 u32 raw_frame() noexcept { return *reinterpret_cast<const volatile u32*>(s.frame_addr); }
 
@@ -129,10 +124,10 @@ void copy_body(u32 f) noexcept {
   if (f > kTrailFrames || !c)
     return;
   // On the physics thread: asks the kernel directly (SafeMem's cache belongs to the game thread).
-  const auto r = platform::region_at(c + kBodyPos);
-  if (!r || !r->perm.has(MemPerm::Read) || c + kBodyPos + 12 > r->end())
+  const auto r = platform::region_at(c + off::kHknpBodyPos);
+  if (!r || !r->perm.has(MemPerm::Read) || c + off::kHknpBodyPos.end() > r->end())
     return;
-  const auto* p = reinterpret_cast<const volatile f32*>(c + kBodyPos);
+  const auto* p = reinterpret_cast<const volatile f32*>(c + off::kHknpBodyPos);
   s.cucco_at[f] = {p[0], p[1], p[2]};
   s.bodies_ok.fetch_or(1u << f, std::memory_order_release);
 }
@@ -153,8 +148,9 @@ void trail_step(uptr motion, f64 x, f64 y, f64 z) noexcept {
   int st = s.state.load();
   if (st != kArmed && st != kCapturing)
     return;
-  const auto* p = reinterpret_cast<const volatile f64*>(motion + 0x10);
-  const auto* v = reinterpret_cast<const volatile f32*>(motion + 0x4C);  // z, x, y
+  const auto* p = reinterpret_cast<const volatile f64*>(motion + off::kHknpMotionRecord);
+  const auto* v = reinterpret_cast<const volatile f32*>(motion + off::kHknpMotionRecord +
+                                                       off::kMotionRecCollidedVel);  // z, x, y
   const f32 vx = v[1], vy = v[2], vz = v[0];
   if (st == kArmed) {
     const f32 sp2 = vx * vx + vy * vy + vz * vz;
@@ -194,31 +190,31 @@ uptr find_cucco_body(const game::GameEnv& env, uptr actor) noexcept {
   int shown = 0;
   for (u32 w = 0; w < 2; ++w) {
     const uptr world = game::phive_world_ptr(w);
-    const u32 capacity = world ? env.mem->read<u32>(world + kWorldBodyCapacity).value_or(0) : 0;
+    const u32 capacity = world ? env.read_or(world, off::kHknpWorldBodyCap) : 0;
     if (!capacity || capacity > kMaxBodies)
       continue;
-    const uptr blocks = env.read_ptr(world + kWorldBodyBlocks);
-    const u32 n_blocks = (capacity + kBodiesPerBlock - 1) / kBodiesPerBlock;
+    const uptr blocks = env.read_ptr(world, off::kHknpWorldBodies);
+    const u32 n_blocks = (capacity + off::kHknpBodiesPerBlock - 1) / off::kHknpBodiesPerBlock;
     if (!blocks || !env.mem->is_mapped(blocks, n_blocks * 8u, MemPerm::Read))
       continue;
     for (u32 b = 0; b < n_blocks; ++b) {
       const uptr block = env.read_ptr(blocks + b * 8u);
       if (!block || !env.mem->read_bytes(block, g_block))
         continue;
-      for (u32 i = 0; i < kBodiesPerBlock && b * kBodiesPerBlock + i < capacity; ++i) {
-        const u8* body = g_block.data() + i * kBodySize;
-        const uptr owner = load_le<uptr>(body + kBodyOwner);
-        if (!owner || env.read_ptr(env.read_ptr(owner + kOwnerActor) + 8) != actor)
+      for (u32 i = 0; i < off::kHknpBodiesPerBlock && b * off::kHknpBodiesPerBlock + i < capacity; ++i) {
+        const u8* body = g_block.data() + i * off::kHknpBodySize;
+        const uptr owner = game::load(body, off::kHknpBodyOwner);
+        if (!owner || env.read_ptr(env.read_ptr(owner, off::kPhiveBodyActorRef), off::kActorRefActor) != actor)
           continue;
-        const auto p = load_le<std::array<f32, 3>>(body + kBodyPos);
+        const Vec3 p = game::load(body, off::kHknpBodyPos);
         if (shown++ < 8)
           platform::log_printf("trail: cucco body %#lx world %u motion %u at (%.3f, %.3f, %.3f)",
-                               static_cast<unsigned long>(block + i * kBodySize), w,
-                               static_cast<unsigned>(load_le<u32>(body + kBodyMotion)),
-                               static_cast<double>(p[0]), static_cast<double>(p[1]),
-                               static_cast<double>(p[2]));
+                               static_cast<unsigned long>(block + i * off::kHknpBodySize), w,
+                               static_cast<unsigned>(game::load(body, off::kHknpBodyMotion)),
+                               static_cast<double>(p.x), static_cast<double>(p.y),
+                               static_cast<double>(p.z));
         if (w == 0 && !found)
-          found = block + i * kBodySize;
+          found = block + i * off::kHknpBodySize;
       }
     }
   }
@@ -458,7 +454,7 @@ void TrailFeature::on_frame(bool /*menu_open*/) noexcept {
   }
   if (st == kArmed || st == kCapturing) {
     const uptr record = game::cct_motion_record();
-    s.armed_motion.store(record ? record - 0x10 : 0);
+    s.armed_motion.store(record ? record - off::kHknpMotionRecord.off : 0);
   }
   if (st == kArmed && was != kArmed) {
     l.armed_cucco = watched;
@@ -474,7 +470,7 @@ void TrailFeature::on_frame(bool /*menu_open*/) noexcept {
                          s.n_calls.load(), s.n_link.load(), static_cast<double>(fast_sqrtf(s.fastest2.load())),
                          static_cast<double>(fast_sqrtf(s.longest2.load())),
                          static_cast<unsigned long>(s.armed_motion.load()),
-                         static_cast<unsigned long>(record_now ? record_now - 0x10 : 0),
+                         static_cast<unsigned long>(record_now ? record_now - off::kHknpMotionRecord.off : 0),
                          static_cast<unsigned long>(s.other_motion.load()));
   }
   set_slot(env, st == kArmed || st == kCapturing ? reinterpret_cast<uptr>(&trail_step) : 0);

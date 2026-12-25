@@ -8,6 +8,7 @@
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
 #include "game/link.hpp"
+#include "game/offsets.hpp"
 #include "game/patch_abi.hpp"
 #include "platform/libc_imports.hpp"
 #include "platform/log.hpp"
@@ -41,7 +42,7 @@ uptr pouch_manager() noexcept {
 }
 
 bool call_screen_refresh(const GameEnv& env, uptr screen) noexcept {
-  const auto fn = env.follow(screen, {0, static_cast<u32>(kUiRefreshSlot) * 8u});
+  const auto fn = env.follow(screen, {0, off::kUiRefreshSlot});
   if (!fn)
     return false;
   using RefreshFn = void (*)(uptr);
@@ -99,11 +100,7 @@ bool pouch_remove_now(std::string_view item) noexcept {
   return true;
 }
 
-// The UI manager's screens: a u32 count at +0x8, then a pointer to the array of screen pointers.
-constexpr u32 kUiMgrScreenCount = 0x8;
-constexpr u32 kUiMgrScreens = 0x10;
 constexpr u32 kUiMaxScreens = 256;
-constexpr u32 kHudDpadWidget = 0x330;  // the HUD screen's D-pad widget pointer
 
 namespace {
 
@@ -113,12 +110,12 @@ uptr find_screen(const GameEnv& env, Pick pick) noexcept {
   auto ui_mgr = env.singleton(env.build->ui_mgr_ptr);
   if (!ui_mgr.has_value())
     return 0;
-  auto count = ui_mgr->read_at<u32>(kUiMgrScreenCount);
-  auto arr = ui_mgr->follow(kUiMgrScreens);
-  if (!count.has_value() || !arr.has_value())
+  auto count = env.read_opt(ui_mgr->addr(), off::kUiMgrScreenCount);
+  const uptr arr = env.read_ptr(ui_mgr->addr(), off::kUiMgrScreens);
+  if (!count.has_value() || !arr)
     return 0;
   for (u32 i = 0; i < *count && i < kUiMaxScreens; ++i) {
-    auto scr = arr->follow(static_cast<isize>(i) * 8);
+    auto scr = env.ptr(arr).follow(static_cast<isize>(i) * 8);
     if (scr.has_value() && scr->addr() && pick(*scr))
       return scr->addr();
   }
@@ -152,12 +149,9 @@ bool hud_refresh_now() noexcept {
   if (!env)
     return false;
   const uptr want_vt = env.main_base + env.build->vt_dpad;
-  const uptr scr = find_screen(env, [want_vt](const auto& screen) noexcept {
-    auto widget = screen.follow(kHudDpadWidget);
-    if (!widget.has_value() || !widget->addr())
-      return false;
-    auto vt = widget->template read_at<uptr>(0);
-    return vt.has_value() && *vt == want_vt;
+  const uptr scr = find_screen(env, [&](const auto& screen) noexcept {
+    const uptr widget = env.read_ptr(screen.addr(), off::kHudDpadWidget);
+    return widget != 0 && env.read_ptr(widget) == want_vt;
   });
   return scr != 0 && call_screen_refresh(env, scr);
 }
@@ -286,9 +280,6 @@ bool upgrade_level_has(UpgradeKind kind, usize level, std::string_view item) noe
 
 namespace {
 
-constexpr u32 kEquipComponentLink = 0x18;   // component +0x18: its owner actor (Link)
-constexpr u32 kEquipOwnerComponent = 0x470;
-
 uptr pouch_equip_owner() noexcept {
   const auto& env = active_env();
   const uptr owner = pouch_manager();
@@ -308,15 +299,15 @@ uptr link_equip_component() noexcept {
   const uptr owner = pouch_equip_owner();
   if (!owner)
     return 0;
-  const auto component = env.mem->read_ptr(owner + kEquipOwnerComponent);
-  if (!component.has_value() || !*component)
+  const uptr component = env.read_ptr(owner, off::kEquipOwnerComponent);
+  if (!component)
     return 0;
-  const auto vt = env.mem->read_ptr(*component);
-  const auto actor = env.mem->read_ptr(*component + kEquipComponentLink);
+  const auto vt = env.mem->read_ptr(component);
+  const auto actor = env.read_opt(component, off::kComponentActor);
   if (!vt.has_value() || *vt != env.main_base + env.build->vt_equip || !actor.has_value() ||
       *actor != link)
     return 0;
-  return *component;
+  return component;
 }
 
 uptr link_equip_owner() noexcept { return link_equip_component() ? pouch_equip_owner() : 0; }

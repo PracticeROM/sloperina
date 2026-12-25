@@ -11,6 +11,7 @@
 #include "core/string.hpp"
 #include "core/types.hpp"
 #include "game/build_info.hpp"
+#include "game/offsets.hpp"
 #include "platform/memory.hpp"
 
 namespace gz::game {
@@ -42,6 +43,23 @@ T read_or(platform::IMemory* mem, uptr addr, T fallback = T{}) noexcept {
 // The pointer stored at addr (8-aligned), or 0.
 inline uptr read_ptr(platform::IMemory* mem, uptr addr) noexcept {
   return mem ? mem->read_ptr(addr).value_or(0) : 0;
+}
+
+// Typed field access: the value at base + field, of the field's type.
+template <typename T>
+std::optional<T> read_opt(platform::IMemory* mem, uptr base, Field<T> f) noexcept {
+  return read_opt<T>(mem, base + f.off);
+}
+template <typename T>
+T read_or(platform::IMemory* mem, uptr base, Field<T> f, std::type_identity_t<T> fallback = T{}) noexcept {
+  return read_opt<T>(mem, base + f.off).value_or(fallback);
+}
+inline uptr read_ptr(platform::IMemory* mem, uptr base, Field<uptr> f) noexcept {
+  return read_ptr(mem, base + f.off);
+}
+template <typename T, FieldValue<T> V>
+bool write(platform::IMemory* mem, uptr base, Field<T> f, const V& v) noexcept {
+  return mem && mem->write<T>(base + f.off, static_cast<T>(v)).has_value();
 }
 
 // Checked, typed call into a game function at (main_base + offset).
@@ -86,6 +104,11 @@ struct GameEnv {
     if (!mem)
       return {};
     return platform::GamePtr<T>(mem, addr);
+  }
+
+  template <typename T>
+  constexpr platform::GamePtr<T> ptr(uptr base, Field<T> f) const noexcept {
+    return ptr<T>(base + f.off);
   }
 
   template <typename T = void>
@@ -167,6 +190,19 @@ struct GameEnv {
     return game::read_or<T>(mem, addr, fallback);
   }
   uptr read_ptr(uptr addr) const noexcept { return game::read_ptr(mem, addr); }
+  template <typename T>
+  std::optional<T> read_opt(uptr base, Field<T> f) const noexcept {
+    return game::read_opt(mem, base, f);
+  }
+  template <typename T>
+  T read_or(uptr base, Field<T> f, std::type_identity_t<T> fallback = T{}) const noexcept {
+    return game::read_or(mem, base, f, fallback);
+  }
+  uptr read_ptr(uptr base, Field<uptr> f) const noexcept { return game::read_ptr(mem, base, f); }
+  template <typename T, FieldValue<T> V>
+  bool write(uptr base, Field<T> f, const V& v) const noexcept {
+    return game::write(mem, base, f, v);
+  }
 
   // Follows a pointer chain: the pointer at base + offs[0], then the pointer at that + offs[1],
   // and so on. nullopt when a read fails or a pointer read is below 0x1000.
@@ -179,17 +215,31 @@ struct GameEnv {
     }
     return p;
   }
+  std::optional<uptr> follow(uptr base, std::initializer_list<Field<uptr>> offs) const noexcept {
+    uptr p = base;
+    for (const Field<uptr> off : offs) {
+      p = read_ptr(p, off);
+      if (p < 0x1000u)
+        return std::nullopt;
+    }
+    return p;
+  }
   // follow() starting at the global at main_base + global_off; nullopt when global_off is 0.
   std::optional<uptr> follow_main(u32 global_off, std::initializer_list<u32> offs) const noexcept {
     if (!valid() || global_off == 0)
       return std::nullopt;
     return follow(main_base + global_off, offs);
   }
-  // The T at last bytes into the object follow(base, offs) reaches.
+  std::optional<uptr> follow_main(u32 global_off, std::initializer_list<Field<uptr>> offs) const noexcept {
+    if (!valid() || global_off == 0)
+      return std::nullopt;
+    return follow(main_base + global_off, offs);
+  }
+  // The field `last` of the object follow(base, offs) reaches.
   template <typename T>
-  std::optional<T> read_at(uptr base, std::initializer_list<u32> offs, u32 last) const noexcept {
+  std::optional<T> read_at(uptr base, std::initializer_list<Field<uptr>> offs, Field<T> last) const noexcept {
     const auto p = follow(base, offs);
-    return p ? read_opt<T>(*p + last) : std::nullopt;
+    return p ? read_opt(*p, last) : std::nullopt;
   }
 
   template <usize N>
@@ -201,8 +251,8 @@ struct GameEnv {
 GameEnv& active_env() noexcept;
 void set_active_env(GameEnv env) noexcept;
 
-// The current scene's component table ([[main+scene_mgr_ptr]+0x1F0]: count at +0x50, pointer
-// array at +0x58), shared by the SafetyMgr / AutoSaveMgr / WarpMgr / GameData-component lookups.
+// The current scene's component table (off::kSceneMgrCurrent, off::kSceneCompCount,
+// off::kSceneComps), shared by the SafetyMgr / AutoSaveMgr / WarpMgr / GameData-component lookups.
 struct SceneComponents {
   uptr scene = 0;
   uptr table = 0;
@@ -217,7 +267,7 @@ struct SceneComponents {
   // The component with the vtable at main_base + vt_off and its index, checking `hint` first.
   std::optional<Found> find(const GameEnv& env, u32 vt_off, std::optional<u32> hint = std::nullopt) const noexcept;
 };
-// The current scene, [[main+scene_mgr_ptr]+0x1F0], or 0.
+// The current scene, [[main+scene_mgr_ptr]+off::kSceneMgrCurrent], or 0.
 uptr current_scene(const GameEnv& env) noexcept;
 std::optional<SceneComponents> scene_components(const GameEnv& env) noexcept;
 // The component table of `scene`.
