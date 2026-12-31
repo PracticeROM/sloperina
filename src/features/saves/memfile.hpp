@@ -392,7 +392,8 @@ void memfile_set_core_hooks(const MemfileCoreHooks* hooks) noexcept;
 // The actor an actor handle points at (generation-checked), or 0.
 uptr memfile_handle_actor(platform::IMemory& mem, uptr handle) noexcept;
 
-// Actor, Blackboard, Cucco & Held-Actor engine (implemented in memfile_actors.cpp).
+// Actor, Blackboard, Cucco & Held-Actor engine (implemented in memfile_actors.cpp, memfile_blackboard.cpp,
+// memfile_cucco.cpp and memfile_held.cpp).
 bool capture_bb_blob(uptr bb, std::span<u8> dst, u32& len_out) noexcept;
 bool restore_bb_blob(uptr bb, std::span<const u8> src) noexcept;
 // Scene actors and their Cuccos into `slot`; false only when out of memory.
@@ -431,6 +432,9 @@ bool begin_hookshot_restore(const MemfileSlot& slot) noexcept;
 bool step_hookshot_restore(const MemfileSlot& slot, usize slot_idx, i32 phase_frames, bool in_place) noexcept;
 
 // The player camera (implemented in memfile_camera.cpp).
+// The actor whose camera component it is: the camera holder's when it has a valid one, else Link's
+// (`link` is asked only then); 0 when neither has one.
+uptr memfile_camera_actor(uptr (*link)() noexcept) noexcept;
 // Saves the camera state, its component, its AI action nodes and the drawn view into `st`.
 void memfile_camera_take(MemfileSlot& st) noexcept;
 // Writes the saved orbit and view back (false when the camera isn't found).

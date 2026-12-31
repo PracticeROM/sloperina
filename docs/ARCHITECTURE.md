@@ -123,6 +123,7 @@ src/
 │   │                             # read_opt/read_or/read_ptr, follow/follow_main/read_at pointer chains), active_env(),
 │   │                             # call_game<Sig>(), scene_components() (current scene component table)
 │   ├── offsets.hpp               # gz::game::off: struct-member offsets identical in every build (actor, components, probe)
+│   ├── cucco.hpp                 # Cucco actor names; its drowning module's name & counter node indices
 │   ├── world.hpp / .cpp          # WorldManager singleton & clock: time of day get/set
 │   ├── patch_abi.hpp             # Shared IPS patch magic/version & lock/patch bit constants
 │   ├── romfs.hpp / romfs.cpp     # Reading "content:" RomFS files & SARC archive lookup
@@ -215,7 +216,12 @@ src/
 │   ├── saves/
 │   │   ├── memfile.hpp / .cpp    # Memfile snapshot engine; its save/load steps an enum Phase, each with its frame counts
 │   │   ├── memfile_szm.cpp       # .szm binary format encode/decode
-│   │   ├── memfile_actors.hpp/.cpp # Actor, Blackboard, held-actor & Cucco state capture/restore
+│   │   ├── memfile_actors.hpp/.cpp # Scene actor capture/restore; the jobs that follow a load (.hpp: host-test hooks)
+│   │   ├── memfile_actors_internal.hpp # Game layout, guest memory access & helpers shared by the five files here
+│   │   ├── memfile_actor_helpers.cpp # Hookable game calls; actor fields, components & ActorMgr tree access
+│   │   ├── memfile_blackboard.cpp # Blackboard lookups & blob capture/restore
+│   │   ├── memfile_cucco.cpp     # Cucco home, drowning, fade & water contact: capture, post-load drown jobs
+│   │   ├── memfile_held.cpp      # The actor Link holds: capture, find or spawn, bind
 │   │   ├── memfile_camera.cpp    # Player camera component capture & post-load restore
 │   │   ├── memfile_hookshot.cpp  # Hookshot storage capture & post-load restore (1.0.0)
 │   │   ├── memfile_browser.cpp   # SD folder/file browser & slot/import/delete UI pages
@@ -394,12 +400,12 @@ Concrete freestanding, NVN, and architectural notes to keep in mind for ongoing 
   - All Layer 5 features access guest memory and build offsets through `game::active_env()` (zero direct `platform::safe_mem()` calls in `src/features/`), `GameData` provides `consteval GdField<T>` typed handles, and `BuildOffsets` uses `ReqOff`/`OptOff` so missing offsets are a `consteval` compile error for both `1.0.0` and `1.1.1`.
   - Layer 3 (`render/nvn_hook`) exposes `NvnTraceHooks` for `features/debug/frametrace`, and Layer 4 (`app/feature`) exposes optional `on_module_init`, `on_input(InputArbitrator&)`, `on_frame_end()`, and `on_ui_frame()` hooks — no `L3 -> L5` dependency, and `L4 -> L5` only where the frame loop and remote control name a feature (see the note under 1.3).
   - `platform::IFileSystem` path joining with Horizon mount prefixes (e.g. `"save:"`) must always insert `'/'` (`"save:/child"`, not `"save:child"`).
-  - Each practice/debug capability is a single-responsibility bolt-on `Feature` (39 total registered in `src/features/registry.cpp`), with `SmallFn<Sig, 24>` / `SmallAction<24>` powering zero-heap menu callbacks, `ChoiceData` enum overloads, and dynamic `on_enter` pages; `memfile` is split into 6 files (`memfile`, `memfile_szm`, `memfile_actors`, `memfile_camera`, `memfile_hookshot`, `memfile_browser`).
+  - Each practice/debug capability is a single-responsibility bolt-on `Feature` (39 total registered in `src/features/registry.cpp`), with `SmallFn<Sig, 24>` / `SmallAction<24>` powering zero-heap menu callbacks, `ChoiceData` enum overloads, and dynamic `on_enter` pages; `memfile` is split into 10 files (`memfile`, `memfile_szm`, `memfile_actors`, `memfile_actor_helpers`, `memfile_blackboard`, `memfile_cucco`, `memfile_held`, `memfile_camera`, `memfile_hookshot`, `memfile_browser`).
 - **Dual remote protocol support:** `src/app/remote.cpp` supports both `tools/remote.py`'s `sd:/sloperinaGZ/remote/cmd.txt` -> `out.txt` (`id <tag>`, `<frame> <tag> <line> ok|err ...`, `<frame> <tag> end`) and direct `sd:/sloperinaGZ/remote_cmd.txt` -> `remote_out.txt`.
 - **Generated tables & host test caching:** Generated C11 tables live in `src/game/generated/` with C++23 `std::span` adapters (`gz::game::data::*`), `tools/gendata.py` and `tools/actornames.py` emit there directly, and `GD_STR_*` constants live in `data.h` to avoid circular header dependencies. `Makefile` tracks header dependencies via `-MMD -MP`, caches shared host library objects (`.SECONDARY: $(HOST_LIB_OBJS)`) into `obj/host_lib/libhost.a`, and links each of the 14 unit test binaries against the archive.
 
 ### 4.4 Known Architectural Gaps & Tracked Divergences
 The following deviations between the current implementation and the target architecture above are tracked for cleanup:
-- **Layer 2 facades:** actor component lookups read the actor's component table with the offsets in `game/offsets.hpp`, and event-flow inspection and skipping live in `game/events`. The memfile-specific blackboard and actor-tree walks stay in `memfile_actors.cpp`. Memory-region queries go through the `platform/regions.cpp` helpers; only `platform/` calls `svc::query_memory` directly.
+- **Layer 2 facades:** actor component lookups read the actor's component table with the offsets in `game/offsets.hpp`, and event-flow inspection and skipping live in `game/events`. The memfile-specific blackboard and actor-tree walks stay in `memfile_blackboard.cpp` and `memfile_actors_internal.hpp`. Memory-region queries go through the `platform/regions.cpp` helpers; only `platform/` calls `svc::query_memory` directly.
 - **`.data` & stack budget conventions:** a polymorphic `Feature` global lands in `.data` (its vptr is non-zero), so large per-feature storage lives in separate all-zero `constinit` globals (`MemfileStore`, `WatchesStore`, marker / settings I/O buffers) reached through a `store()` accessor; any non-zero default member initialiser in such storage moves it to `.data`, so prefer zero defaults (e.g. `std::optional`, inverted `hidden` flags).
 - **GOT hook ordering:** `got_hook<Fn>(..., Fn& next, ...)` writes the trampoline before swapping the slot, so a replacement never runs with `next` unset; use it rather than assigning a returned trampoline after the fact.
