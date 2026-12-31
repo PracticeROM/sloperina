@@ -14,6 +14,7 @@
 #include "features/saves/memfile.hpp"
 #include "features/views/watches.hpp"
 #include "game/actors.hpp"
+#include "game/cucco.hpp"
 #include "game/env.hpp"
 #include "game/link.hpp"
 #include "platform/log.hpp"
@@ -51,14 +52,14 @@ constexpr u32 kRecheck = 60;
 constexpr usize kNodesMax = 12;
 constexpr usize kInfos = 8;
 
-// Node indices in each module's file.
-constexpr u16 kCuccoInWater = 35;  // 30 in the water first
-constexpr u16 kCuccoLook = 125;    // up to 120 turning to the land it'll jump for
-constexpr u16 kCuccoJump = 77;     // each jump (3), up to 600 till it lands
-constexpr u16 kCuccoJumpAir = 119;  // 10 in the air before it checks where it landed
-constexpr u16 kCuccoSink = 14;     // still in the water: it fades out (6) and after 60 it's put back
-constexpr u16 kCuccoFadeIn = 18;
-constexpr u16 kCuccoLand = 31;
+// Node indices in each module's file (a cucco's: game/cucco.hpp).
+using game::kCuccoNodeFadeIn;
+using game::kCuccoNodeInWater;
+using game::kCuccoNodeJump;
+using game::kCuccoNodeJumpAir;
+using game::kCuccoNodeLand;
+using game::kCuccoNodeLook;
+using game::kCuccoNodeSink;
 constexpr u16 kDogSink = 3;          // 60, then it's put back at home (no fade)
 constexpr u16 kHorseStruggle = 17;  // then it fades out
 constexpr u16 kHorseFadeOut = 18;   // 30, then it's hidden
@@ -179,7 +180,7 @@ DrownKind drown_def(const game::GameEnv& env, uptr ctrl, uptr& def, uptr& back) 
     if (!name)
       continue;
     const std::string_view s = name->view();
-    if (istarts_with(s, "Kokko.action.interruptdrown.module"))
+    if (istarts_with(s, game::kCuccoDrownModule))
       kind = kDrownCucco, def = d;
     else if (istarts_with(s, "Animal_Dog.action.InterruptDrown.module"))
       kind = kDrownDog, def = d;
@@ -400,9 +401,9 @@ void watch_step(const game::GameEnv& env) noexcept {
     const bool changed = c.last >= 0 && v != c.last;
     const f32 d = changed ? v - c.last : 0;
     c.delta = d < 0 ? -d : d;
-    if (in->kind == kDrownCucco && c.index == kCuccoJump && changed && (c.quiet > 2 || v < c.last))
+    if (in->kind == kDrownCucco && c.index == kCuccoNodeJump && changed && (c.quiet > 2 || v < c.last))
       ++g.jumps;
-    if (in->kind == kDrownCucco && c.index == kCuccoInWater && changed && c.quiet > 2)
+    if (in->kind == kDrownCucco && c.index == kCuccoNodeInWater && changed && c.quiet > 2)
       g.jumps = 0;
     c.quiet = changed ? 0 : c.quiet + 1;
     c.last = v;
@@ -410,9 +411,9 @@ void watch_step(const game::GameEnv& env) noexcept {
       best = static_cast<int>(i);
   }
   // A jump's air time runs inside the jump: the jump it is.
-  if (locked_slot < 0 && best >= 0 && in->kind == kDrownCucco && in->counters[best].index == kCuccoJumpAir)
+  if (locked_slot < 0 && best >= 0 && in->kind == kDrownCucco && in->counters[best].index == kCuccoNodeJumpAir)
     for (usize i = 0; i < in->counters.size(); ++i)
-      if (in->counters[i].index == kCuccoJump && in->counters[i].quiet <= 1)
+      if (in->counters[i].index == kCuccoNodeJump && in->counters[i].quiet <= 1)
         best = static_cast<int>(i);
   if (g.locked && g.lock_index < 0 && best >= 0) {
     g.lock_index = in->counters[best].index;
@@ -448,14 +449,14 @@ f32 left_of(const game::GameEnv& env, const Info& in, int index, f32 fallback, b
 Stage stage(const Info& in, int index, bool running, f32 sunk) noexcept {
   switch (in.kind) {
     case kDrownCucco:
-      if (running && (index == kCuccoInWater || index == kCuccoLook || index == kCuccoJump ||
-                      index == kCuccoJumpAir))
+      if (running && (index == kCuccoNodeInWater || index == kCuccoNodeLook || index == kCuccoNodeJump ||
+                      index == kCuccoNodeJumpAir))
         return kStDrowning;
-      if (running && index == kCuccoSink)
+      if (running && index == kCuccoNodeSink)
         return sunk < kCuccoFadeLen ? kStFading : kStGone;
-      if ((index == kCuccoSink || index == kCuccoFadeIn || index == kCuccoLand) && g.since < kShowBack)
+      if ((index == kCuccoNodeSink || index == kCuccoNodeFadeIn || index == kCuccoNodeLand) && g.since < kShowBack)
         return kStBack;
-      if ((index == kCuccoJump || index == kCuccoJumpAir) && g.since < kShowBack)
+      if ((index == kCuccoNodeJump || index == kCuccoNodeJumpAir) && g.since < kShowBack)
         return kStOut;
       return kStNone;
     case kDrownDog:
@@ -493,8 +494,8 @@ Now now_of(const game::GameEnv& env, const Info& in) noexcept {
   const f32 rate = per_frame();
   n.scale = rate > 0 ? 1 / rate : 1;
   n.counts = n.running ? left_of(env, in, n.index, 0, false) : 0;
-  n.sunk = in.kind == kDrownCucco && n.index == kCuccoSink
-               ? left_of(env, in, kCuccoSink, kCuccoSinkLen, true) - n.counts
+  n.sunk = in.kind == kDrownCucco && n.index == kCuccoNodeSink
+               ? left_of(env, in, kCuccoNodeSink, kCuccoSinkLen, true) - n.counts
                : 0;
   n.st = stage(in, n.index, n.running, n.sunk);
   return n;
@@ -680,9 +681,9 @@ void DrownViewFeature::text(DrownWatch which, StringSink& out) noexcept {
   const Now n = now_of(env, *in);
   const f32 left = n.counts * n.scale;
   if (which == kDwState) {
-    if (n.st == kStDrowning && in->kind == kDrownCucco && n.index == kCuccoInWater) {
+    if (n.st == kStDrowning && in->kind == kDrownCucco && n.index == kCuccoNodeInWater) {
       out.append(app::tr("in the water"));
-    } else if (n.st == kStDrowning && in->kind == kDrownCucco && n.index == kCuccoLook) {
+    } else if (n.st == kStDrowning && in->kind == kDrownCucco && n.index == kCuccoNodeLook) {
       out.append(app::tr("looking for land"));
     } else if (n.st == kStDrowning && in->kind == kDrownCucco) {
       const int jump = std::clamp(g.jumps, 1, kCuccoJumps);
@@ -723,7 +724,7 @@ void DrownViewFeature::text(DrownWatch which, StringSink& out) noexcept {
     case kDwDrown:
       if (n.st != kStDrowning)
         out.cat("0");
-      else if (in->kind == kDrownCucco && n.index != kCuccoInWater && n.index != kCuccoLook)
+      else if (in->kind == kDrownCucco && n.index != kCuccoNodeInWater && n.index != kCuccoNodeLook)
         out.cat("-");
       else
         put_frames(out, left);
