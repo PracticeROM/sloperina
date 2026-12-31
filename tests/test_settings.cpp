@@ -154,11 +154,34 @@ void test_legacy_migration_and_clamping() {
   assert(value_of(fs.read_text(kSettingsPath), "language") == "en");
 }
 
+// settings > high precision watch: off at first, saved and read back.
+void test_precision_settings() {
+  auto& cs = core_settings();
+  test::FakeFileSystem fs;
+  cs.high_precision_watch = false;
+  assert(load_settings(fs).has_value());
+  assert(!cs.high_precision_watch);
+
+  cs.high_precision_watch = true;
+  assert(save_settings(fs).has_value());
+  const auto saved = fs.read_text(kSettingsPath);
+  assert(value_of(saved, "high_precision_watch") == "1");
+  assert(load_settings(fs).has_value());
+  assert(cs.high_precision_watch);
+
+  cs.high_precision_watch = false;
+  assert(save_settings(fs).has_value());
+  assert(value_of(fs.read_text(kSettingsPath), "high_precision_watch") == "0");
+  assert(load_settings(fs).has_value());
+  assert(!cs.high_precision_watch);
+}
+
 }  // namespace
 
 int main() {
   test_round_trip_and_debounce();
   test_legacy_migration_and_clamping();
+  test_precision_settings();
   std::printf("test_settings: all checks passed\n");
   return 0;
 }

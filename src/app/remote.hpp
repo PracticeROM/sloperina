@@ -64,9 +64,10 @@ struct RemoteWait {
 //
 // A script is kept between frames: "wait <frames>", "wait until <condition>", "talk", "choose",
 // "pause", "step", "run" and the verbs that wait (place, spawn, title) leave the rest of the script
-// for later frames, and "repeat <n>" / "repeat until <condition>" ... "end" blocks loop. At most
-// kLinesPerTick lines run per call so a long script never stalls the game. While frame advance
-// holds the game, tick() is called with `held` set: only "step" and "run" let frames through.
+// for later frames, and "repeat <n>" / "repeat until <condition>" / "while <condition>" ... "end"
+// blocks loop. At most kLinesPerTick lines run per call so a long script never stalls the game.
+// While frame advance holds the game, tick() is called with `held` set: only "step" and "run" let
+// frames through.
 class RemoteController {
  public:
   static constexpr usize kScriptMax = 65536;
@@ -77,7 +78,7 @@ class RemoteController {
   // remote_cmd.txt is looked for on every this many looks that find no cmd.txt (once a second idle),
   // so the direct protocol adds one file open a second to cmd.txt's ten.
   static constexpr u32 kDirectPollEvery = 10;
-  static constexpr usize kOutMax = 8192;  // the reply buffer
+  static constexpr usize kOutMax = 8736;  // the reply buffer: kDirectShortMax + the longest line
   // The longest direct answer written whole, with no line "end": a first part of a longer one is
   // written once the buffer holds more than this (the reply buffer less the longest line).
   static constexpr usize kDirectShortMax = 7712;
@@ -113,12 +114,15 @@ class RemoteController {
   void paused_by_tool() noexcept;
 
  private:
+  // Fixed: repeat <n>; Until: repeat until <condition> (checked at the end, like do-while); While:
+  // while <condition> (checked on entry and at the end, like while).
+  enum class LoopKind : u8 { Fixed, Until, While };
   struct RepeatFrame {
     u32 cursor = 0;
     u32 line_no = 0;
-    i32 left = 0;     // repeat: rounds still to go; repeat until: the most rounds
-    i32 rounds = 0;   // repeat until: rounds so far
-    bool until = false;
+    i32 left = 0;    // Fixed: rounds still to go; Until / While: the most rounds
+    i32 rounds = 0;  // Until / While: rounds so far
+    LoopKind kind = LoopKind::Fixed;
   };
 
   // talk: A through the message windows; choose: the cursor to option `choose`, then A.
@@ -141,13 +145,15 @@ class RemoteController {
   void start_script(usize len) noexcept;
   // The script's next line with something on it, or nullopt at its end.
   std::optional<std::string_view> next_line() noexcept;
+  // Skips a loop block whose opening line was just read, through its matching `end`.
+  bool skip_to_matching_end() noexcept;
   void run_lines(bool held) noexcept;
   void run_line(std::string_view line) noexcept;
   // Whether the line last run is still waiting; emits its result when the wait is over.
   bool waiting(bool held) noexcept;
   void game_frame() noexcept;
   void stop_script() noexcept;
-  // Handles "repeat" / "repeat until" / "end"; returns false for any other line.
+  // Handles "repeat" / "repeat until" / "while" / "end"; returns false for any other line.
   bool run_control_line(std::string_view verb, std::string_view args, StringSink& out,
                         bool& ok) noexcept;
   // The script verbs that wait or change how the script runs; each returns whether it worked.
@@ -215,6 +221,7 @@ class RemoteController {
 
   Talk talk_{};
   i32 trace_left_ = 0;
+  bool trace_full_ = false;
   std::array<u16, kCommandCount> fire_pending_{};  // fire while held: 1 + frames, on the next frame
 
   u32 input_frames_ = 0;  // > 0: frames the scripted input still lasts; 0: until changed

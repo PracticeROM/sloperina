@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 
+#include "fakes/fake_mem.hpp"
 #include "features/saves/memfile.hpp"
 #include "features/saves/memfile_actors.hpp"
 #include "game/builds.hpp"
@@ -18,45 +19,6 @@ using namespace gz;
 using namespace gz::features;
 
 namespace {
-
-class HostMemory final : public platform::IMemory {
- public:
-  void add(const void* p, usize n, bool write = true) { regions_.push_back({reinterpret_cast<uptr>(p), n, write}); }
-  void clear() { regions_.clear(); }
-  void begin_frame() noexcept override {}
-  bool is_mapped(uptr addr, usize size, platform::MemPerms perm) noexcept override {
-    const bool want_w = (perm.raw() & static_cast<u32>(platform::MemPerm::Write)) != 0;
-    return find(addr, size, want_w);
-  }
-  Result<void, platform::MemError> read_bytes(uptr addr, std::span<u8> out) noexcept override {
-    if (!find(addr, out.size(), false))
-      return Err(platform::MemError::Unmapped);
-    std::memcpy(out.data(), reinterpret_cast<const void*>(addr), out.size());
-    return {};
-  }
-  Result<void, platform::MemError> write_bytes(uptr addr, std::span<const u8> in) noexcept override {
-    if (!find(addr, in.size(), true))
-      return Err(platform::MemError::Unmapped);
-    std::memcpy(reinterpret_cast<void*>(addr), in.data(), in.size());
-    return {};
-  }
-
- private:
-  struct Region {
-    uptr base;
-    usize size;
-    bool write;
-  };
-  bool find(uptr addr, usize size, bool write) const noexcept {
-    if (addr < 0x1000u || addr + size < addr)
-      return false;
-    for (const auto& r : regions_)
-      if (addr >= r.base && addr + size <= r.base + r.size && (!write || r.write))
-        return true;
-    return false;
-  }
-  std::vector<Region> regions_;
-};
 
 // Same offsets as the code under test (the game's own, 1.0.0 and 1.1.1).
 constexpr u32 A_NAME = 0x20, A_STATE = 0x2C, A_COMPONENTS = 0x270, A_POS = 0x31C, A_ROT = 0x328;
@@ -74,7 +36,7 @@ constexpr u32 ACTION_VERB_LIFT = 0x2B, ACTION_VERB_DROWN = 0x9D;
 constexpr u16 NODE_IN_WATER = 35, NODE_LOOK = 125, NODE_JUMP = 77, NODE_JUMP_AIR = 119, NODE_SINK = 14,
               NODE_FADE_IN = 18;
 
-HostMemory g_mem;
+test::HostMemory g_mem;
 const game::BuildOffsets& kBuild = game::kBuilds[1];
 alignas(8) uptr g_amgr_slot = 0;  // main + actor_mgr_ptr
 uptr g_main = 0;

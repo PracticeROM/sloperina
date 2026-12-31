@@ -18,8 +18,12 @@ struct LinkFacing {
   f64 fz = 0.0;
 };
 
-// Link's motion and action state. Fields that can't be read stay -1 (has_velocity false).
+// Link's motion and action state. Fields that can't be read stay -1; the has_* flags say whether
+// Link, his facing, player component and velocity were found.
 struct LinkState {
+  bool has_link = false;
+  bool has_facing = false;
+  bool has_player = false;
   bool has_velocity = false;
   Vec3 velocity{};
   f32 facing = 0.0f;  // degrees, 0 = +z
@@ -39,6 +43,8 @@ std::optional<LinkFacing> link_facing() noexcept;
 platform::GamePtr<i32> link_magic_meter() noexcept;
 platform::GamePtr<f32> link_js_height_ptr() noexcept;
 u32 frame_counter() noexcept;
+// The frame counter, or nullopt without a valid environment/readable counter.
+std::optional<u32> frame_counter_opt() noexcept;
 // The same, read directly (main's static data, always mapped), touching no shared state: for any
 // thread, as the log's stamp.
 u32 frame_counter_direct() noexcept;

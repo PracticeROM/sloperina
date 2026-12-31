@@ -205,6 +205,9 @@ void float_text(f32 value, i32 type, StringSink& out) noexcept {
     putf(out, "%d", static_cast<int>(value < 0 ? value - 0.5f : value + 0.5f));
   } else if (type == kFloatX32) {
     putf(out, "0x%08x", static_cast<unsigned>(std::bit_cast<u32>(value)));
+  } else if (app::core_settings().high_precision_watch) {
+    // the game's own f32, all of it: a place reads back as the one asked for
+    putf(out, "%.9g", static_cast<double>(value));
   } else {
     putf(out, "%.2f", static_cast<double>(value));
   }
@@ -224,7 +227,10 @@ void angle_text(f32 degrees, i32 type, StringSink& out) noexcept {
       putf(out, "%.3f", static_cast<double>(degrees / kDegreesPerRadian));
       break;
     default:
-      putf(out, "%.1f", static_cast<double>(degrees));
+      if (app::core_settings().high_precision_watch)
+        putf(out, "%.9g", static_cast<double>(degrees));
+      else
+        putf(out, "%.1f", static_cast<double>(degrees));
       break;
   }
 }

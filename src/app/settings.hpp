@@ -74,6 +74,8 @@ struct CoreSettings {
   bool frame_advance_in_pause = false;
   bool pause_display = true;
   bool remote_control = false;
+  // the watches' numbers in full (9 significant digits), rather than 2 decimals (1 for an angle)
+  bool high_precision_watch = false;
   bool system_keyboard = true;
   bool hide_in_game_menus = true;
   bool hide_over_item_wheel = false;
