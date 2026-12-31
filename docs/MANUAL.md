@@ -510,6 +510,12 @@ Under **save archives** (these work whether or not **enable** is on):
 | **archive now** | Opens the keyboard to name the archive, with the save's location filled in (up to 30 characters). On **ok** it copies the save folder, as the game last saved it, to `sloperinaGZ/save-archives/[<folder>/]#<number> - <name> - <date>`, e.g. `#007 - Before Volvagia - 18-11-2026 21-30` (the date is day-month-year, then the time), in the folder chosen with **save new archives here** (its line shows it, e.g. `archive now  to Any% run`). With the name left empty, the location is used. Progress since the last save isn't in the save folder yet, so save first to archive it. **return** cancels. Named archives are never deleted automatically. |
 | **next number** | The number the next archive gets: one more than the highest in its folder, going up by one after each archive. Change it to number one again or to leave a gap; two archives can share a number. |
 
+Under **safety section**:
+
+| Item | What it does |
+|---|---|
+| **end safety section** | Ends the section a minigame, a boss fight or a story section has put you in, as the game does when it's over, so saving and warping work again. The game may autosave as it ends. Does nothing outside a section, and a later step of the quest can start a new one. Saving stays off in the escape from Ganon's Castle, which the game blocks separately. The **safety** and **safety flags** watches show the section. |
+
 **manage archives** has two folders:
 
 - **named archives** (`save-archives/`): under the folder's path, a row of buttons, picked with D-pad left / right,

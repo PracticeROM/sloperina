@@ -135,6 +135,16 @@ std::optional<SafetyAddresses> safety_addresses() noexcept {
   };
 }
 
+bool end_safety_section() noexcept {
+  const auto& env = active_env();
+  if (!env)
+    return false;
+  const auto state = read_safety_state(*env.mem, env.main_base, *env.build);
+  if (!state || !(state->flags.has(SafetyFlag::Active) || state->flags.has(SafetyFlag::Minigame)))
+    return false;
+  return env.call<void(uptr)>(env.build->safety_leave_section, state->manager);
+}
+
 std::string_view safety_setting_name(u32 name_hash) noexcept {
   return find_named_hash(kSafetySettings, name_hash).value_or(std::string_view{});
 }

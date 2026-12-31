@@ -117,6 +117,7 @@ struct BuildOffsets {
   ReqOff guard_los_angle;
   ReqOff bone_find;
   ReqOff vt_safety_mgr;
+  ReqOff safety_leave_section;  // GameSafetyMgr::leaveSection(mgr)
   OptOff hs_hit_vt;
   OptOff hs_actor_link_bind;
   OptOff hs_vt_hitcheck;

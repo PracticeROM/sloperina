@@ -1613,18 +1613,29 @@ and **safety flags** watches read it (`game/safety_mgr.cpp`).
   `Work/Game/GameSafetySetting/<name>.game__GameSafetySetting.gyml`, not the whole path. All 28 names are in
   `game/safety_mgr.cpp`; the test (`tests/test_safety.cpp`) hashes each one.
 - **`+0x50` (u16): that setting's switches, packed** by `main+0x3285B50`..`0x3285C40`, which looks the row up by the
-  hash. Bit 0: a Challenge entered an `IsMiniGame: true` step (`main+0x2CF1160` sets it and writes the hash). Bit 3:
-  a safety section is active. Then the row's fields: bit 5 `IsCheckSafetyArea`, 6 `IsDisableSave`, 7 `IsDisableWarp`,
-  8 `IsDisableAutoPlacement`, 9 `IsDisableOpenTreasureBox`, 10 `IsDisableGrab`, 11 `IsDisableBoot`,
-  12 `IsDisableTimeProgress`, 13 `DoSaveWhenEnd`, 14 `IsDisableLoadingPause`, 15 `IsNoDispErrorForTemporarySave`.
+  hash. Bit 0: a new row is waiting to be applied by the next update (set by every enter, among them a Challenge
+  entering an `IsMiniGame: true` step, `main+0x2CF1160`). Bit 1: stop asked for. Bit 2: look the no-escape anchor up
+  again. Bit 3: a safety section is active. Bit 4: the out-of-area event was sent. Then the row's fields: bit 5
+  `IsCheckSafetyArea`, 6 `IsDisableSave`, 7 `IsDisableWarp`, 8 `IsDisableAutoPlacement`, 9 `IsDisableOpenTreasureBox`,
+  10 `IsDisableGrab`, 11 `IsDisableBoot`, 12 `IsDisableTimeProgress`, 13 `DoSaveWhenEnd`, 14 `IsDisableLoadingPause`,
+  15 `IsNoDispErrorForTemporarySave`.
 - **A field left out of a row has its default, and several defaults are true.** `IsDisableSave` is (read at
   `main+0x5A2288`), which is why only `Common_DisableWarp` writes `IsDisableSave: false`.
 - **In game (1.1.1):** with a `MiniGame_TimeStop` challenge running, `+0x54` read `0xFAE899F0` (that name's hash)
   and `+0x50` read `0x14C8`: bits 3, 6, 7, 10 and 12. The row sets `IsDisableTimeProgress: true` and
   `DoSaveWhenEnd`, `IsCheckSafetyArea` and `IsDisableBoot` to false and leaves the rest out, so `IsDisableWarp` and
   `IsDisableGrab` default to true as well. The manager's first word was `main+0x4BA1058`.
-- **Not known:** bits 1, 2 and 4; why bit 0 was clear in that read (the step may not have been an `IsMiniGame` one);
-  what the two values hold when no section is active.
+- **Enter:** `main+0x3286280(mgr, hash)` (1.0.0 `0x3227200`) writes `+0x54` and sets bit 0, unless that row is
+  already the one applied. The update (slot 6) then packs the row, sets bit 3 and clears bit 0; it waits while
+  `Sequence_HoldRangeSafetyRequest` is set.
+- **Leave:** `main+0x32862A0(mgr)` (1.0.0 `0x3227220`), what `GameSafetyMgrStopSafety`, `TriggerGameSafetyStop` and
+  `OneshotLeaveGameSafetySection` call. It zeroes `+0x54` and `+0x58` (the temporary save's row), clears bit 0, sets
+  bit 1 and releases the section's custom event entry (`+0x60`). The next update masks the flags with `0x3055` (so
+  bit 6 can stay set with no section active), asks AutoSaveMgr for an autosave if bit 13 was set, lets the time run
+  again if bit 12 was, and clears the no-escape area.
+- **Saving is off only with bits 3 and 6 both set**, warping with 3 and 7. The final escape's temporary storage mode
+  (`System_IsSaveTemporaryStorage`) blocks normal saves separately.
+- Enter, leave and the update are from the 1.0.0 disassembly; 1.1.1's leave is the same code. Not yet tried in game.
 - **1.0.0** (22nd November 2026, from a memory dump): the vtable is `main+0x4B3BE08` (v131072's matched: its entries
   are v131072's 0x5F080 lower, and slot 8 returns `GameSafetyMgr`). The packing (`0x3226AD0`) and the minigame bit's
   setter (`0x2C9D3B0`) match v131072's whole but for relocated addresses and another object's fields, so `+0x50` and

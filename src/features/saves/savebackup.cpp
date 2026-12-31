@@ -19,6 +19,7 @@
 #include "game/env.hpp"
 #include "game/gamedata.hpp"
 #include "game/pouch.hpp"
+#include "game/safety_mgr.hpp"
 #include "game/save_commit.hpp"
 #include "platform/fs.hpp"
 #include "platform/input.hpp"
@@ -1749,6 +1750,11 @@ void SaveBackupFeature::on_menu(app::MenuBuilder& root) noexcept {
           .indent(2)  // archive now's
           .hint("the next archive's #: one more than the highest so far, then up by one each time")
           .log_label("next archive number")
+          .end_group()
+          .heading("safety section")
+          .action("end safety section", []() noexcept { (void)game::end_safety_section(); })
+          .hint("end what a minigame, boss or story section disables, so saving and warping work "
+                "again (the game may autosave)")
           .end_group()
           .back("return")
           .dynamic_value("", [this](StringSink& out) noexcept { format_status(out); })
