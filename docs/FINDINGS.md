@@ -1736,7 +1736,8 @@ and **safety flags** watches read it (`game/safety_mgr.cpp`).
 - **What a stored shot does depends on the wall it meets:**
   - **Pull** (state 0 → 3): the hook glides out to the aimed spot and Link is pulled there.
   - **Dink:** the game runs it as a normal shot (0 → 2) and the hook bounces off within a frame or two (the mod
-    logs it as "fake"). What decides pull or dink isn't known yet.
+    logs it as "fake"). The material test and ordered contact selection are described below; actor-specific
+    cases remain unresolved.
   - **Clip through a climbable wall or ladder:** the hook can stop about 0.2 behind the wall's face. The pull
     ends in front of it, but the climb then snaps Link to the hook's depth, behind the face; he lets go and falls
     behind the wall. Hookshot targets have no climb, so they don't clip.
@@ -1750,6 +1751,197 @@ and **safety flags** watches read it (`game/safety_mgr.cpp`).
 - **Levitating with through walls off** also gives storage, without a hit: levitate holds Link still with
   collision on, the physics reports him standing on something (`[[actor+0x270]+0x358]+0x13D0` bit 0) but not
   grounded (bit 2), so items work in the air and a hookshot shot is cancelled on its first frame.
+
+#### Load HSS and detecting held storage (1.0.0; read live)
+
+- **Load HSS:** loading a save two frames after letting go of the hookshot button can leave the Bullet at
+  Link's feet rather than at the intended target. What it does on the next shot depends on what overlaps
+  the capsule at that point: a regular floor gives a dink; standing at a ledge with a hookshotable face can
+  give a pull. A test in the air with Hover Boots gave no useful pull. The stored position is in world
+  coordinates; it is not a position relative to Link that follows him as he moves.
+- **Forcing Load HSS** (`features/link/hsstore.cpp`): on the fresh shot's active edge the mod takes
+  Link's actor position (his feet), before any movement from the shot. Once the hook is flying out
+  (record state 2), it presses B for one update, using the game's cancellation/retraction. When the
+  action ends it uses the existing native storage setter at the saved point. The setup and application
+  must belong to the same Link, scene and weapon record; a shot using storage is left alone. It needs
+  neither the forced bomb hit above nor an actual save load. Both the Hookshot and Longshot can be set
+  this way on 1.0.0.
+- **Reading held storage** (`game/hookshot.cpp`, `read_hookshot_storage`): the ready byte alone is
+  ambiguous (see the net example above). For 1.0.0, an idle record must have its storage bit set
+  (`rec+0xD9 & 0x20`), a valid linked hook and Bullet, Bullet enabled in mode 2, the main body suppressed
+  and zero linear velocity. The position read from `bullet+0x4C` is the held point, not necessarily the
+  record's old target at `rec+0xAC`. Contact is separate: valid held storage can have no contacts at all.
+  If the required data cannot be read, the check reports unknown. On the other supported layout without
+  these Bullet offsets, the mod retains the existing shot-history check.
+- **Legitimate Load HSS:** a live two-frame reload showed why the above check could miss real storage.
+  The interrupted shot ends before ordinary flight; the Bullet is already at Link's feet, enabled and
+  suppressed, with ready clear, but can still have the last shot's velocity. Once the load settles the
+  velocity is zero and ready can now be 1. Neither a cleared ready byte before the reload nor a set
+  ready byte after it gives the right answer on its own.
+  - On the early shot's end, during `Sequence_IsLoadingBanc` or `System_IsSaveLoading`, take a candidate only
+    if the idle record has the storage bit, the correct enabled Bullet and suppressed body, and its
+    position is within 0.001 m of Link's feet. Velocity must be readable and finite, but need not yet
+    be zero. This is not counted as held storage.
+  - The save-loading flag was seen 13–14 updates after the candidate. The mod waits for an actual
+    save-load and for both loading flags to clear, with bounded waits (120 updates before seeing the
+    save flag, 600 total after it). The same record, Bullet, Link, scene and point must still match. A
+    new shot, changed identity or changed position discards the candidate. The normal idle-storage
+    check then requires zero velocity and confirms storage at the same point (within 1 mm), even if
+    ready is set. No storage is written by this detection path.
+- **Changing maps:** crossing an ordinary area boundary can set ready to 1 without using HSS. Keep
+  the last confirmed point and geometry while the weapon is unavailable. When it can be read again,
+  allow ready = 1 only with continuity of the record, Bullet and stored point (within 1 mm) as well as
+  the normal idle-storage evidence. Re-read the Bullet contact set in the new map; never copy the old
+  map's verdict. The HUD distinguishes unverified carried storage from live storage. The retained
+  state is discarded on a new shot or explicit reset. Verified by carrying storage between Death
+  Mountain Trail and Death Mountain Crater, including returning to the original area.
+
+#### The hookshot collision capsule and material test (1.0.0; disassembled and read live)
+
+- **The shape:** the Bullet's shape pointer is at `bullet+0xE8`. The checked capsule layout has scale
+  at `shape+0x10`, its two endpoint vectors at `+0xC0` and `+0xCC`, and its radius at `+0xD8`.
+  For the live hookshot the scaled radius is **0.075 m**, the distance between the rounded end centres
+  is **0.20 m**, and the full length is **0.35 m**. The native capsule constructor is at
+  `main+0x16E5140`. Read the geometry from the validated shape rather than assuming these dimensions
+  for every weapon/build.
+- **Position and rotation:** the Bullet point is one end centre of the capsule, not its geometric
+  midpoint. For stationary HSS at `p`, the end centres observed are `p` and `p + (0, 0, 0.20)` m.
+  The axis is along world Z, independent of Link's facing; turning Link by 90 degrees does not rotate
+  the stationary capsule. The live hitbox reads the Bullet's rotation (the third axis of its 3x3
+  rotation matrix gives the other end). The old hook actor marker lies near one end, not necessarily
+  the centre of the volume. A point or a line at that marker does not show the full collision volume.
+- **Contacts:** the live set at `bullet+0xF0` can have more than one processed pair. The mod checks
+  its bounded array or linked storage before trusting the result. No entries is no contact; an
+  incomplete or unreadable set is unknown, not a miss. Current held-status display uses the first
+  processed pair (`pair+0x44` for the material word). This is deliberately kept separate from the
+  native ordered selection used by the aim predictor.
+- **Hookshotable material:** `main+0x2FE09D0` reads byte `+0xD` of a 16-byte material record and tests
+  mask `0x11` (equivalently `(word_at_0xC & 0x1100) != 0`). This replaces lists of individual full
+  material words. Words such as `0x100`, `0x1000`, `0x1100` and `0x1200` satisfy it; other bits do not
+  have to match. This tests the material, not every condition necessary for a pull.
+- **Which pair is selected:** the native iterator at `main+0x6CE310` skips an entry with bit 1 at
+  `entry+8` or bit 2 of the pair flags at `pair+0x5C`. Its result builder at `main+0x2FEEA00` chooses
+  the 16-byte material at `pair+0x38` if entry bit 0 is set, otherwise `pair+0x28`; the word used by
+  the hookshotability test is 0xC into that material. Thus a query needs the right pair, side and
+  order, not merely a hookshotable material somewhere in a list. See `game/hss_native_material.hpp`.
+- **Surface tests:** climbable walls, vines, ladders, small and large chests, wooden hookshot targets
+  and Pierre were tested along with ordinary walls and empty space. At a boundary the capsule can
+  intersect both a hookshotable and a non-hookshotable collider. This explains why sampling a point
+  on a wall, or finding just any eligible material nearby, is insufficient.
+- **Actors:** a ReDead hit with a regular hookshot can remain frozen at the stored position; the live
+  display showed clank, then no contact when it unfroze and moved, and clank again when lured back.
+  The stored point did not follow it. Tests on Iron Knuckles gave direct pulls despite a displayed
+  clank (also tested the black variants in Ganon's Castle). Gibdos in the Market did not produce a
+  useful stored pull in the attempted setups. The static material rule is not a general rule for
+  enemies; actor-specific selection is not yet resolved.
+
+#### Editing held HSS with the item wheel open (1.0.0; disassembled and tested in Lichii)
+
+- **What the pause changes.** The L/R item wheel requests [GamePause](#91-pausing-the-pause-manager).
+  The usual Bullet physics update stops. The editor can move the capsule during the pause, but
+  an empty or stale contact set after the move cannot describe the new point.
+- **Refreshing one Bullet.** `refresh_paused_hookshot_contacts` in `game/hookshot.cpp` invokes
+  the game's `BulletController::update` at `main+0x386C380` under the Bullet manager's light
+  semaphore at `manager+0x80`, as the synchronous native loop does. It checks the item-wheel state,
+  the registered idle Bullet, its capsule position and contact-set layout. The normal Hookshot
+  and Longshot both have a contact receiver at `physics root+0x678`, reached through `bullet+0x130`.
+  That receiver has vtable `main+0x4BCB998` and was confirmed on both weapons in Lichii.
+- **What the HUD reports.** A successful refresh reads the moved Bullet's native contact set at
+  once, while the wheel is still open. The material and actor limits above apply. When the
+  refresh cannot run, the HUD shows **pending** until a gameplay physics update can supply
+  contacts. The log gives the reason under `HSS item wheel contact` when it changes.
+- **Controls and drawing.** The editor consumes the shortcut buttons while leaving the held R
+  input visible to the game. The item wheel stays open during the edit. The capsule overlay
+  redraws at the new point using the saved camera of the paused overlay. See the
+  [editor controls](HOOKSHOT-STORAGE.md#editing-a-stored-point).
+
+#### Predicting HSS while aiming (1.0.0; disassembly and live comparison)
+
+- **What position to query:** for the early-cancel storage setup the point is near Link's hands at
+  release, not where the reticle points in the distance, nor Link's feet (the latter is Load HSS).
+  The game updates the attachment pose when the shot starts. The estimator reads Link's feet, camera
+  direction and the two weapon attachment bones (`Weapon_L`, `Weapon_R`) while aiming. It predicts
+  the release position in local coordinates and transforms it into world coordinates; it cannot
+  read the exact future pose before that frame has happened.
+  - A small pose correction (`game/hss_release_pose.hpp`) was fitted to 259 forced setups, with 29
+    separate setups held out. It uses eight local features (sine/cosine of pitch and six local bone
+    coordinates), with linear and quadratic terms. It has no map, world position or material lookup
+    in the fit. Outside the observed pose range it fades out; its extra correction is capped at
+    0.07 m. On the 29 held-out poses, mean position error fell from 1.96 to 1.27 cm, and maximum
+    error from 6.53 to 3.93 cm. This remains an estimator, not a recovered native animation function.
+- **Why fire once:** the native collision filter used by the shot must first be seen in a real query.
+  The observer checks the Bullet and contact-set identities and captures the native mode-4 filter
+  binding from the stationary narrowphase route. Until that is available the aim HUD asks to fire
+  the hookshot once. The predictor is then available for ordinary aiming or with Force HSS on;
+  no force mode is required. It does not use the aim ray as a substitute.
+- **Native query route:** the code in `game/hss_native_predictor.cpp` uses the verified stationary
+  capsule and filter in an existing locked world-query context. The observer sites on 1.0.0 are
+  `main+0x39CB48C` (after native narrowphase) and `main+0x490458`. The private query has its own
+  collectors; it neither moves the live Bullet nor inserts contacts into its set.
+  - The stationary broadphase enumerates candidate body IDs with world vtable slot `+0x410`
+    (`main+0x1890C6C`); the body resolver uses slot `+0x118` (`main+0x1796108`). It checks the ID
+    and body identity, then runs the corresponding native per-target narrowphase at
+    `main+0x16F18E8`, in target-local coordinates.
+  - Follow the stationary dispatcher's two collectors, contact ordering and selection (including
+    mode 3), and resolve target material through `main+0x484540`. Project the first eligible
+    pair/side using the iterator and material rules above. The broadphase, narrowphase and
+    ordering checks live in `game/hss_native_broadphase.hpp`, `hss_native_narrow.hpp` and
+    `hss_native_pipeline.hpp`. An independent overlap is used as a guard near surfaces, not as
+    a replacement for the ordered result. No raycast fallback remains.
+  - Unsupported query routes, changing identities, collector overflow or results no longer matching
+    the current estimate are not safe evidence of a miss. Return unknown. This route has been
+    checked for the standard Hookshot while grounded and aiming, not Longshot, airborne setups,
+    or the different point used by Force Load HSS.
+- **Moving and rotating bodies:** motion is checked before the narrow test. If a
+  broadphase candidate fails that check, the ordered list is incomplete and the
+  prediction is unknown even if another body produced an eligible contact.
+  See the experimental aim tolerance in
+  [Hookshot storage tools](HOOKSHOT-STORAGE.md#predicting-hss-before-the-shot).
+- **False unknowns in water:** the broadphase can return a non-solid volume and the live
+  pair list can put it ahead of a wall. The ordered query skips verified volumes before
+  the solid narrow test. The private overlap has a separate owner layout, so it needs
+  its own check to keep the same volume from vetoing a miss. The held HUD continues
+  to the next pair. See [Water volumes](HOOKSHOT-STORAGE.md#predicting-hss-before-the-shot)
+  for the observed signature and limits.
+- **Waiting for hookshot:** after a point-blank ladder climb or a fall interrupting a shot,
+  ready can stay 0 on an idle record. For aim only, accept that record with the standard
+  Hookshot's validated Bullet disabled and in Hookshot mode. Active shots, storage and
+  unreadable controller state still rule out this fallback. No write to ready.
+- **Boundaries and confidence:** the nominal label comes from the ordered query at the estimated
+  point. In the experimental per-frame build, check six more capsules in the same physics
+  update displaced along ±X, ±Y and ±Z (horizontal offsets
+  0.025–0.035 m; vertical 0.025–0.060 m, depending on the pitch-derived uncertainty budget).
+  They probe how a small error in the estimate affects the contact, not seven independent shots.
+  Agreement gives 7/7 checks; differing nearby results give mixed nearby checks. A near or otherwise
+  tentative result is uncertain; a resolved central estimate without full corroboration can be
+  strong estimate. The main label remains the central result; a majority of surrounding samples
+  is not allowed to override it. These labels do not express numerical chances of success.
+- **7/7 trials (experimental):** across five test locations, the last pre-fire contact
+  prediction was correct in 101/102 trials (99.0%) where confidence stayed at 7/7
+  checks after settling.
+- **Mixed trials (experimental):** with mixed nearby checks, a central prediction that stayed
+  the same before release was correct in 67/71 trials (94.4%). Fluctuating predictions were
+  considerably less reliable. This measures the predictor on those setups, not the chance
+  of getting storage or a rule the game uses to select a contact.
+- **Keeping the prediction current:** collision work runs in the game's query context, not in a
+  separate high-frequency polling loop. Request once per game frame at every aiming speed and
+  run the full batch for eligible central results without carrying checks across frames.
+  Native availability, identity and freshness gates still apply. A one-frame lead is allowed on fast, smooth
+  successive aim samples; stale/too-distant results are discarded. The contact label and optional
+  confidence line are independent so confidence changes alone need not flash the main label.
+  While the L/R item menu is open keep the last eligible prediction; bridge up to two game frames
+  on return only when the same record, Bullet, contact set and point still match.
+- **Checks and limits:** exact-point comparisons of the private query against the live contact set
+  and ordered selection isolate query accuracy from release-pose error. One ordered comparison run
+  matched 13/13 paired observations (four selected key/material/body matches, nine empty results).
+  For example, replay of
+  `log2(2).txt` gave 17/17 determinate exact-point matches against the held HUD and 31/31 held
+  classifications agreeing with direct pull versus normal flight. The corresponding aim results
+  still included tentative and wrong nominal predictions near boundaries. Normal flight alone
+  cannot distinguish dink and miss, so the latter distinction in replay uses live contact as a
+  comparison, not independent proof of the game's outcome. Desktop tests cover the decoding,
+  eligibility, identity and result-selection rules, but do not execute the game's engine. See
+  [Hookshot storage tools](HOOKSHOT-STORAGE.md) for the live tests and build notes.
 
 ### 9.17 GameData serialization, UInt/Vector3 layouts, WorldMgr, NaviMgr, CCT rotation and Sequence flags (1.0.0; 1.1.1 in brackets)
 - **`GameDataMgr` binary save/load:** `gd_request_save` is at `main+0x36FED60` [`main+0x37617B0`] and `gd_request_load`

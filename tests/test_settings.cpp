@@ -8,6 +8,7 @@
 #include "app/lang.hpp"
 #include "app/settings.hpp"
 #include "fakes/fake_fs.hpp"
+#include "features/link/hsstore.hpp"
 #include "features/link/levitate.hpp"
 #include "features/saves/savebackup.hpp"
 #include "features/scene/warp.hpp"
@@ -51,6 +52,17 @@ void test_round_trip_and_debounce() {
   core_settings().menu_scale = 48;
   core_settings().menu_position = render::MenuPosition::BottomRight;
   core_settings().frame_advance = true;
+  auto& hss = features::hsstore_feature();
+  assert(!hss.show_status && !hss.show_status_coordinates);
+  assert(!hss.show_overlay && !hss.show_hookshot_hitbox && !hss.show_predictor);
+  assert(!hss.show_aim_coordinates && !hss.show_aim_confidence);
+  hss.show_status = true;
+  hss.show_status_coordinates = true;
+  hss.show_overlay = true;
+  hss.show_predictor = true;
+  features::hsstore_feature().show_aim_coordinates = true;
+  features::hsstore_feature().show_aim_confidence = true;
+  features::hsstore_feature().show_hookshot_hitbox = true;
   binds().set_mask(Command::MenuOpen, btn::L | btn::R);
 
   assert(save_settings(fs).has_value());
@@ -58,15 +70,34 @@ void test_round_trip_and_debounce() {
   assert(saved.find("menu_size=3\n") != std::string::npos);
   assert(saved.find("menu_position=3\n") != std::string::npos);
   assert(saved.find("frame_advance=1\n") != std::string::npos);
+  assert(value_of(saved, "hookshot_status_shown") == "1");
+  assert(!value_of(saved, "hookshot_predict_wall"));
+  assert(value_of(saved,"hookshot_status_coordinates")=="1");
+  assert(value_of(saved,"hookshot_hook_shown")=="1");
+  assert(value_of(saved,"hookshot_aim_diagnostic")=="1");
+  assert(value_of(saved,"hookshot_aim_coordinates")=="1");
+  assert(value_of(saved,"hookshot_aim_confidence")=="1");
+  assert(value_of(saved,"hookshot_body_hitbox_shown")=="1");
 
   core_settings().menu_scale = 32;
   core_settings().menu_position = render::MenuPosition::TopLeft;
   core_settings().frame_advance = false;
+  hss.show_status = false;
+  hss.show_status_coordinates = false;
+  hss.show_overlay = false;
+  hss.show_predictor = false;
+  features::hsstore_feature().show_aim_coordinates = false;
+  features::hsstore_feature().show_aim_confidence = false;
+  features::hsstore_feature().show_hookshot_hitbox = false;
   binds().reset_defaults();
   assert(load_settings(fs).has_value());
   assert(core_settings().menu_scale == 48);
   assert(core_settings().menu_position == render::MenuPosition::BottomRight);
   assert(core_settings().frame_advance == true);
+  assert(hss.show_status && hss.show_status_coordinates);
+  assert(hss.show_overlay && hss.show_predictor);
+  assert(features::hsstore_feature().show_aim_coordinates && features::hsstore_feature().show_aim_confidence);
+  assert(features::hsstore_feature().show_hookshot_hitbox);
   assert(binds().mask(Command::MenuOpen) == (btn::L | btn::R));
   binds().reset_defaults();
 
@@ -79,10 +110,10 @@ void test_round_trip_and_debounce() {
   run_frames(fs, 300, true);
   assert(value_of(fs.read_text(kSettingsPath), "arrival_cutscenes") == "1");
 
-  binds().set_bind(Command::Ragdoll, kBindNone);
+  binds().set_bind(Command::Ragdoll, pack_bind(btn_idx::Y));
   run_frames(fs, 120, true);
   assert(value_of(fs.read_text(kSettingsPath), "arrival_cutscenes") == "0");
-  assert(value_of(fs.read_text(kSettingsPath), "bind_ragdoll") == "unbound");
+  assert(value_of(fs.read_text(kSettingsPath), "bind_ragdoll") == "Y");
   binds().reset_defaults();
 }
 
@@ -134,10 +165,10 @@ void test_legacy_migration_and_clamping() {
   const auto& iv = features::interactview_feature();
   assert(!iv.parts[0] && iv.parts[1] && !iv.parts[2] && iv.parts[3]);
 
-  // Migrated from version 0: rewritten with version 2, old/unknown keys dropped.
+  // Migrated from version 0: rewritten with the current version, old/unknown keys dropped.
   run_frames(fs, 120, false);
   const std::string out = fs.read_text(kSettingsPath);
-  assert(value_of(out, "settings_version") == "2" && value_of(out, "frame_advance") == "0");
+  assert(value_of(out, "settings_version") == "6" && value_of(out, "frame_advance") == "0");
   assert(value_of(out, "watch_list") == "0:0:0,1:0:0,2:0:0,17:0:0");
   assert(value_of(out, "watch_label_1") == "height");
   assert(!value_of(out, "unknown_key") && !value_of(out, "frame_advance_button") &&
@@ -154,11 +185,75 @@ void test_legacy_migration_and_clamping() {
   assert(value_of(fs.read_text(kSettingsPath), "language") == "en");
 }
 
+void test_hss_bind_migration() {
+  test::FakeFileSystem fs;
+  put(fs, kSettingsPath,
+      "settings_version=3\nbind_ragdoll=unbound\nbind_hover=R3\n"
+      "bind_hss_push=R3 + d-up\nbind_hss_decrease_step=R3 + d-left\n"
+      "bind_hss_increase_step=R3 + d-right\nbind_hss_set_new_point=R3 + d-down\n");
+  binds().reset_defaults();
+  assert(load_settings(fs).has_value());
+  const u32 push = btn::R | btn::X;
+  const u32 point = push | btn::A;
+  assert(binds().mask(Command::Ragdoll) == btn::R3);
+  assert(binds().mask(Command::Hover) == btn::R3);
+  assert(binds().mask(Command::HssPushForward) == (push | btn::DUp));
+  assert(binds().mask(Command::HssDecreaseStep) == (point | btn::DLeft));
+  assert(binds().mask(Command::HssIncreaseStep) == (point | btn::DRight));
+  assert(binds().mask(Command::HssCreatePointHere) == (point | btn::DUp));
+  assert(binds().mask(Command::HssSetPointAtLink) == (point | btn::DDown));
+  run_frames(fs, 120, false);
+  const auto saved = fs.read_text(kSettingsPath);
+  assert(value_of(saved, "settings_version") == "6");
+  assert(value_of(saved, "bind_ragdoll") == "R3");
+  assert(value_of(saved, "bind_hss_push") == "R + X + d-up");
+
+  put(fs, kSettingsPath,
+      "settings_version=4\nbind_hss_push=R + A + X + d-up\n"
+      "bind_hss_decrease_step=R + X + A + d-left\n"
+      "bind_hss_increase_step=R + X + A + d-right\nbind_hss_set_new_point=R + X + A + d-down\n");
+  binds().reset_defaults();
+  assert(load_settings(fs).has_value());
+  assert(binds().mask(Command::HssPushForward) == (push | btn::DUp));
+  assert(binds().mask(Command::HssDecreaseStep) == (point | btn::DLeft));
+  assert(binds().mask(Command::HssIncreaseStep) == (point | btn::DRight));
+  assert(binds().mask(Command::HssCreatePointHere) == (point | btn::DUp));
+
+  put(fs, kSettingsPath,
+      "settings_version=5\nbind_hss_push=R + ZL + d-up\nbind_hss_push_backward=R + ZL + d-down\n"
+      "bind_hss_push_left=R + ZL + d-left\nbind_hss_push_right=R + ZL + d-right\n"
+      "bind_hss_decrease_step=R + ZR + d-left\nbind_hss_increase_step=L + d-right\n"
+      "bind_hss_set_new_point=R + ZR + d-up\nbind_hss_set_point_at_link=R + ZR + d-down\n");
+  binds().reset_defaults();
+  assert(load_settings(fs).has_value());
+  assert(binds().mask(Command::HssPushForward) == (push | btn::DUp));
+  assert(binds().mask(Command::HssPushBackward) == (push | btn::DDown));
+  assert(binds().mask(Command::HssPushLeft) == (push | btn::DLeft));
+  assert(binds().mask(Command::HssPushRight) == (push | btn::DRight));
+  assert(binds().mask(Command::HssDecreaseStep) == (point | btn::DLeft));
+  assert(binds().mask(Command::HssIncreaseStep) == (btn::L | btn::DRight));
+  assert(binds().mask(Command::HssCreatePointHere) == (point | btn::DUp));
+  assert(binds().mask(Command::HssSetPointAtLink) == (point | btn::DDown));
+
+  put(fs, kSettingsPath, "settings_version=3\nbind_ragdoll=Y\nbind_hss_push=L + d-up\n");
+  binds().reset_defaults();
+  assert(load_settings(fs).has_value());
+  assert(binds().mask(Command::Ragdoll) == btn::Y);
+  assert(binds().mask(Command::HssPushForward) == (btn::L | btn::DUp));
+
+  put(fs, kSettingsPath, "settings_version=6\nbind_ragdoll=unbound\n");
+  binds().reset_defaults();
+  assert(load_settings(fs).has_value());
+  assert(binds().bind(Command::Ragdoll) == kBindNone);
+  binds().reset_defaults();
+}
+
 }  // namespace
 
 int main() {
   test_round_trip_and_debounce();
   test_legacy_migration_and_clamping();
+  test_hss_bind_migration();
   std::printf("test_settings: all checks passed\n");
   return 0;
 }

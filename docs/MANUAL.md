@@ -75,6 +75,8 @@ With the menu closed (the defaults; **settings > rebind commands** changes them)
 | **X / B** held | Levitate up / down; release to hover |
 | **R3** held | Levitate: hold height even if X/B is held |
 | **R3** | Ragdoll (as a bomb hit) when not levitating |
+| **R + X + D-pad** | HSS editor (1.0.0). Push one step in the chosen direction relative to Link's facing. |
+| **R + X + A + D-pad** | HSS editor (1.0.0). Left/right change the step. Up copies the current point and down sets the selected point at Link's feet. |
 | **L** | Frame advance (if enabled, [2.9.3](#293-frame-advance)) |
 | **L + L3** (either order) | Frame advance: run again |
 | **R + right stick up** | Free camera on / off ([2.8](#28-debug)) |
@@ -102,8 +104,16 @@ Five submenus (**equips** the last), then **lank / lonk mode** and **reset jump 
 | Item | What it does |
 |---|---|
 | **no void outs** | The game never voids Link out, whatever the cause (out-of-bounds ground, a bottomless pit, the fall-down areas in dungeons). He keeps falling instead: levitate, load a position or warp to get back. A void-out already under way when it's ticked still finishes. Off when the game restarts. |
+| **show HSS status** | Shows whether either hookshot holds storage, including storage from loading a save two frames after releasing the item button. **Have HSS: yes** is green, **no** is red, and **?** (cannot tell) or **carried** (last known storage) is amber. On 1.0.0 it also shows **hookable**, **clank**, **no** or **unknown** for the current contact. After a paused edit it can show **pending** while waiting for physics to refresh the contact set. **Have HSS: yes** can appear with **Contact: no**. **show stored coordinates** shows the stored X, Y and Z in metres. Storage can survive a map change; the contact is checked again in the new map. Off at first. |
+| **HSS editor** | (1.0.0) Save, browse and rename HSS points, adjust X/Y/Z, or set the selected point and live HSS at Link's feet. Rename is under **point**. Choose a **push** direction with D-up/down and press L to move one step relative to Link's facing. The shortcuts also work while R holds the game's item wheel open. The list is saved on the SD card. See [Hookshot storage tools](HOOKSHOT-STORAGE.md#editing-a-stored-point). |
+| **HSS predictor** | (1.0.0, standard Hookshot) While Link stands and aims, shows **Contact: hookable**, **Contact: clank**, **Contact: no** or **Contact: unknown** for storage obtained if he releases the shot now. Moving or rotating objects near the estimated point can give **Contact: unknown**. Fire the hookshot once to initialize it. **waiting for hookshot** means the predictor is still checking that the weapon is idle. The original force hookshot storage can be on or off. Longshot, airborne aiming and Force Load HSS are not supported. **show predicted coordinates** shows the estimated stored point; **show confidence** shows how well nearby collision checks agree. With **mixed nearby checks**, hold still and watch **Contact**. A steady answer was more reliable in practice than one that kept changing. Letting go of the aim or using storage stops the prediction; opening the L/R item menu keeps the last prediction visible. Off at first. |
+| **HSS diagnostic logging** | Submenu with independent accuracy trials, aim history, aim and pose, held contact, storage transition and native collision logging. Mark the last completed accuracy shot with the observed result to compare the HUD and predictor against gameplay. All diagnostic switches start off at restart; the tools still work without logging. |
+| **show hookshot hitbox** | (1.0.0) Draws the hook's collision capsule, not just its actor marker. Cyan shows the live body. Green shows confirmed stored HSS. Amber shows either the predicted capsule or retained geometry across a map change. The capsule is about 0.35 m long and 0.15 m across. It stays visible and redraws when you move the point with the L/R item wheel open. An overlap alone does not guarantee a pull. Off at first. |
 | **show hookshot hook** | Draws the hookshot in the world, through walls. **Gold** box: the hook while it's out, with a gold line (the chain) from Link's hand. **Grey** cross: where a hook was put away. **Red**: a line from where the shot started to the spot it aimed at, with a cross there, while a shot runs or while storage holds it: that's where a stored shot pulls Link to. |
 | **reload map** | Reloads the map you're in, at the age set in **status**. Changing age loads the other age's version of the map and swaps sword and shield with the ones from the other age (adult-only tunics and boots come off a child). |
+
+See [Hookshot storage tools](HOOKSHOT-STORAGE.md) for the HSS readouts and practice setups, and
+[findings, 9.16](FINDINGS.md#916-hookshot-storage-100-read-live-in-lichii) for the collision details.
 
 #### 2.1.3 Position
 
@@ -122,6 +132,7 @@ Five submenus (**equips** the last), then **lank / lonk mode** and **reset jump 
 | **ragdoll (R3)** | Knocks Link over and tumbles him backwards: the game's own reaction to a bomb, so he can't attack and doesn't sink while it lasts. He gets up by himself and it unticks then; it can't be cut short. When the game wouldn't take a hit (a map's arrival, an event) it says so and does nothing. On 1.1.1 the game caps the tumble's speed; 1.0 has no cap. |
 | **bomb t-pose** | Turns on the ocarina breath glitch: Link's arms go into a T-pose while he runs holding a bomb. In the game it comes from holding one ocarina note until Link takes a breath (about 4.5 s), and lasts until an idle animation, an attack or a boots change. While ticked it stays on through those. Unticking puts the normal pose back, which also clears the glitch if the ocarina caused it. Checked on 1.1.1 and 1.0.0 as adult Link. |
 | **force hookshot storage** | Gives hookshot storage on purpose: the moment a hookshot or longshot shot starts, Link takes a bomb's medium hit, which cancels the shot before the hook flies. The next shot then skips flying and pulls Link straight towards the spot the cancelled shot aimed at, through walls if it was behind one (on another map it crashes the game). Says "hookshot storage" when it worked. A shot that uses storage isn't hit, so it can be used with this ticked. 1.0.0 only: on 1.1.1 the game lets go when nothing real is hooked, so the option isn't in the menu there. |
+| **force load hookshot storage** | (1.0.0) Gives the kind of storage normally obtained by loading a save two frames after hookshot release, without loading the save. Fire either hookshot: the mod remembers Link's feet as the shot starts, taps B once as the hook extends, and sets storage there when the shot ends. **load HSS set** shows the point. Fire again to use it; the second shot is not cancelled or hit. Selecting this turns off **force hookshot storage**, and vice versa. Starts off each time the game starts. See [Hookshot storage tools](HOOKSHOT-STORAGE.md). |
 
 #### 2.1.5 Equips
 
@@ -797,8 +808,9 @@ They stay over the item wheel unless **hide over item wheel** is on.
 positions, the hookshot's hook) fade out while the game's item wheel is up, as they do for the pause screen and map,
 and fade in again when it closes. They fade over a third of a second rather than going and coming back at once, so
 opening and closing the wheel quickly doesn't make them flash. Off, they stay over the wheel as they were the moment
-it opened (the game turns its camera for the wheel, so they no longer line up with the picture behind it). Enemy
-health bars still go and come back at once.
+it opened (the game turns its camera for the wheel, so they no longer line up with the picture behind it). The
+hookshot capsule stays visible with either setting and updates after an HSS edit. Enemy health bars still go and
+come back at once.
 
 **watches while exploring** and **input display while exploring** (both off at first): the watches and the input
 display are hidden while the explorer, **browse currently loaded actors**, placing an actor or the free camera has the controller,
