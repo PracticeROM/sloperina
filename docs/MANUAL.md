@@ -364,6 +364,16 @@ maximum, reset it and lock the **jump height** watch: [2.6](#26-watches).)
 **misc.**: **mute bgm** silences the game's music (its background music, the music inside places and the cutscenes'
 music) with a short fade, and leaves fanfares and sound effects as they are. Unticking brings the music back.
 
+**re-enable saves** (under **misc.**) clears the active save restriction once. After leaving the
+room or event and regaining control of Link, press **L** on this row. Wait for **save lock cleared**,
+close the practice menu and save normally in a safe location. Back up your save before testing.
+Using this while trapped can leave you with a save you cannot escape from.
+
+This action leaves warp and grab restrictions, event progress and Potion Seller Storage alone.
+The game can restore the restriction on death or reload. Use the action again if needed.
+**No active save lock** means the safety manager is not blocking saving. Other conditions may
+still prevent a save. The action itself never writes a save file.
+
 ### 2.5 Inventory
 
 | Menu | What's in it |

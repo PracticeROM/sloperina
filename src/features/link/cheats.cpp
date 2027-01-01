@@ -7,12 +7,41 @@
 #include "core/hash.hpp"
 #include "core/string.hpp"
 #include "game/env.hpp"
+#include "game/events.hpp"
 #include "game/gamedata.hpp"
 #include "game/link.hpp"
+#include "game/safety_mgr.hpp"
+#include "render/ui_frame.hpp"
 
 namespace gz::features {
 
 namespace {
+
+void act_unlock_saving() noexcept {
+  const auto gd = game::active_gamedata();
+  if (!gd || !gd->ready() || gd->get(game::field::kIsLoadingBanc).value_or(true) ||
+      !game::link_actor() || game::event_active_or_busy()) {
+    render::post_notice("wait until you control Link");
+    return;
+  }
+  switch (game::unlock_saving()) {
+    case game::SaveUnlock::Cleared:
+      render::post_notice("save lock cleared");
+      break;
+    case game::SaveUnlock::NoLock:
+      render::post_notice("no active save lock");
+      break;
+    case game::SaveUnlock::Unavailable:
+      render::post_notice("save state unavailable");
+      break;
+    case game::SaveUnlock::WriteFailed:
+      render::post_notice("could not clear save lock");
+      break;
+    case game::SaveUnlock::Unconfirmed:
+      render::post_notice("save unlock unconfirmed");
+      break;
+  }
+}
 
 struct AmmoField {
   Cheat cheat;
@@ -207,6 +236,8 @@ void CheatsFeature::on_menu(app::MenuBuilder& root) noexcept {
     toggle(Cheat::WalkThroughWalls);
     sub.heading("misc.");
     toggle(Cheat::MuteBgm);
+    sub.action("re-enable saves", act_unlock_saving)
+        .hint("L: clear the save lock once after leaving the room or event");
     sub.end_group();
   });
 }
